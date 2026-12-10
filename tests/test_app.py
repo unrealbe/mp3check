@@ -41,7 +41,7 @@ def _frame(marker=None, version=3, mono=False, crc=False):
     # MPEG-1 Layer III, 44.1 kHz, 128 kbps. Xing/Info follows side information.
     channel_mode = 0xC0 if mono else 0x00
     protection = 0 if crc else 1
-    header = bytes((0xFF, 0xFB | protection, 0x90, channel_mode))
+    header = bytes((0xFF, 0xFA | protection, 0x90, channel_mode))
     side_info = 17 if mono else 32
     payload = b"\x00" * ((0 if protection else 2) + side_info)
     return header + payload + (marker or b"") + b"\x00" * 100
