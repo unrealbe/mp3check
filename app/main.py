@@ -78,7 +78,7 @@ def render(S, sr, cutoff):
     ax.imshow(S.T, origin="lower", aspect="auto", cmap="magma",
               vmin=vmax - 110, vmax=vmax,
               extent=[0, S.shape[0] * HOP / sr, 0, nyq])
-    ax.axhline(cutoff / 1000, color="cyan", ls="--", lw=1)
+    if cutoff is not None:\n        ax.axhline(cutoff / 1000, color="cyan", ls="--", lw=1)
     ax.set_xlabel("seconds")
     ax.set_ylabel("kHz")
     fig.tight_layout()
@@ -106,7 +106,7 @@ def analyze(file: UploadFile = File(...)):
             **measurements,
             **assessment,
             "message": assessment["explanation"],
-            "spectrogram_png": render(S, info["sample_rate"], cutoff or 0),
+            "spectrogram_png": render(S, info["sample_rate"], cutoff),
         }
     finally:
         os.unlink(path)
