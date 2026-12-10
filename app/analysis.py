@@ -181,6 +181,20 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "explanation": "A spectral drop was detected, but it varies too much between time segments for a reliable bitrate comparison.",
         }
 
+    if estimated is None:
+        findings.append({
+            "key": "calibration_range",
+            "label": "Cutoff is below the calibrated MP3 range",
+            "level": "uncertain",
+            "detail": "The detector found a stable cutoff, but MP3Check does not have a sufficiently reliable bitrate profile for this low-frequency range.",
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": None,
+            "findings": findings,
+            "explanation": "A stable spectral cutoff was detected below the currently calibrated MP3 range. No source-bitrate estimate or transcode verdict is made.",
+        }
+
     findings.append({
         "key": "mp3_equivalent",
         "label": f"Cutoff resembles a common MP3/LAME setting near {estimated} kbps",

@@ -102,3 +102,21 @@ def test_non_mp3_lossy_codec_does_not_use_mp3_bitrate_mapping():
 
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
+
+
+
+def test_mp3_cutoff_below_calibrated_range_is_inconclusive():
+    measurements = {
+        "cutoff_hz": 15_200,
+        "cutoff_stable": True,
+        "valid_segment_ratio": 1.0,
+        "cutoff_spread_hz": 0,
+    }
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320},
+        measurements,
+    )
+
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert any(item["key"] == "calibration_range" for item in result["findings"])
