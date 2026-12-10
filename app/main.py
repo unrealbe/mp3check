@@ -19,10 +19,6 @@ app = FastAPI(title="MP3Check")
 
 MAX_SECONDS = 120
 N_FFT, HOP = 4096, 2048
-LOSSLESS = {"flac", "alac", "wavpack", "ape"}
-# (cutoff Hz upper bound, likely original kbps) - typical LAME lowpass points
-TIERS = [(15500, 112), (16700, 128), (18200, 160), (19300, 192), (20300, 256)]
-FULL_BAND_HZ = 20500
 
 
 def probe(path):
@@ -78,7 +74,8 @@ def render(S, sr, cutoff):
     ax.imshow(S.T, origin="lower", aspect="auto", cmap="magma",
               vmin=vmax - 110, vmax=vmax,
               extent=[0, S.shape[0] * HOP / sr, 0, nyq])
-    if cutoff is not None:\n        ax.axhline(cutoff / 1000, color="cyan", ls="--", lw=1)
+    if cutoff is not None:
+        ax.axhline(cutoff / 1000, color="cyan", ls="--", lw=1)
     ax.set_xlabel("seconds")
     ax.set_ylabel("kHz")
     fig.tight_layout()
