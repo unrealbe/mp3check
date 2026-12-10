@@ -13,6 +13,8 @@ import numpy as np
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.staticfiles import StaticFiles
 
+from app.analysis import analyze_segments, assess_file
+
 app = FastAPI(title="MP3Check")
 
 MAX_SECONDS = 120
@@ -69,40 +71,6 @@ def stft_db(x):
     return out
 
 
-def find_cutoff(S, sr):
-    freqs = np.fft.rfftfreq(N_FFT, 1 / sr)
-    level = np.percentile(S, 95, axis=0)
-    level = np.convolve(np.pad(level, 4, mode="edge"), np.ones(9) / 9, mode="valid")
-    floor = np.median(level[int(len(level) * 0.97):])
-    above = np.where(level > floor + 10)[0]
-    return float(freqs[above[-1]]) if len(above) else 0.0
-
-
-def tier_for(cutoff):
-    for limit, kbps in TIERS:
-        if cutoff < limit:
-            return kbps
-    return 320
-
-
-def verdict(info, cutoff):
-    nyq = info["sample_rate"] / 2
-    full = cutoff >= FULL_BAND_HZ or cutoff >= 0.93 * nyq
-    est = None if full else tier_for(cutoff)
-    claimed = info["claimed_kbps"]
-    if info["lossless"]:
-        if info["sample_rate"] > 48000 and cutoff < 23000:
-            return "fake", est, f"Hi-res file but nothing above {cutoff/1000:.1f} kHz - likely upsampled."
-        if not full:
-            return "fake", est, f"Lossless container but hard lowpass at {cutoff/1000:.1f} kHz - looks like a ~{est} kbps lossy transcode."
-        return "ok", None, "Full-band spectrum, consistent with genuine lossless."
-    if full:
-        return "ok", None, "Full-band spectrum, no lowpass found."
-    if claimed and est and claimed >= est * 1.25:
-        return "fake", est, f"Claims {claimed} kbps but spectrum cuts off at {cutoff/1000:.1f} kHz (typical of ~{est} kbps)."
-    return "ok", est, f"Cutoff at {cutoff/1000:.1f} kHz is consistent with ~{est} kbps."
-
-
 def render(S, sr, cutoff):
     nyq = sr / 2000
     fig, ax = plt.subplots(figsize=(10, 4), dpi=100)
@@ -129,11 +97,17 @@ def analyze(file: UploadFile = File(...)):
     try:
         info = probe(path)
         S = stft_db(decode(path, info["sample_rate"]))
-        cutoff = find_cutoff(S, info["sample_rate"])
-        status, est, msg = verdict(info, cutoff)
-        return {**info, "filename": file.filename, "cutoff_hz": round(cutoff),
-                "estimated_kbps": est, "status": status, "message": msg,
-                "spectrogram_png": render(S, info["sample_rate"], cutoff)}
+        measurements = analyze_segments(S, info["sample_rate"], HOP, N_FFT)
+        assessment = assess_file(info, measurements)
+        cutoff = measurements["cutoff_hz"]
+        return {
+            **info,
+            "filename": file.filename,
+            **measurements,
+            **assessment,
+            "message": assessment["explanation"],
+            "spectrogram_png": render(S, info["sample_rate"], cutoff or 0),
+        }
     finally:
         os.unlink(path)
 
