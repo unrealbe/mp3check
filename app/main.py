@@ -33,7 +33,7 @@ def probe(path):
     s = next((s for s in j["streams"] if s["codec_type"] == "audio"), None)
     if not s:
         raise HTTPException(400, "No audio stream found")
-    br = s.get("bit_rate") or j["format"].get("bit_rate")
+    br = j["format"].get("bit_rate") or s.get("bit_rate")  # container average is preferable for VBR
     codec = s["codec_name"]
     return {
         "codec": codec,

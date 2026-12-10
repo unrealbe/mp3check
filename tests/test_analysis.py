@@ -47,13 +47,16 @@ def test_segment_analysis_marks_inconsistent_cutoffs_unstable():
 
 
 def test_mp3_bitrate_estimate_is_only_a_tier_lookup():
-    assert estimate_mp3_bitrate(16_000) == 128
+    assert estimate_mp3_bitrate(17_400) == 128
     assert estimate_mp3_bitrate(None) is None
+    assert estimate_mp3_bitrate(15_200) is None
+    assert estimate_mp3_bitrate(18_900) == 192
+    assert estimate_mp3_bitrate(20_000) == 256
 
 
 def test_mp3_metadata_mismatch_is_flagged_with_explanation():
     measurements = {
-        "cutoff_hz": 16_000,
+        "cutoff_hz": 17_400,
         "cutoff_stable": True,
         "valid_segment_ratio": 1.0,
         "cutoff_spread_hz": 0,

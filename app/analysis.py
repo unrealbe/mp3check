@@ -9,13 +9,15 @@ import numpy as np
 
 # Typical low-pass points for common MP3/LAME settings. This is an indicative
 # lookup, not a universal mapping and not suitable for AAC/Opus estimates.
+# Conservative profile boundaries based on the current 44.1 kHz LAME calibration.
+# Values are heuristic equivalents, not recovered source bitrates. Below 16 kHz
+# the current calibration is insufficient, so no estimate is returned.
 MP3_TIERS = (
-    (15_500, 112),
-    (16_700, 128),
-    (18_200, 160),
-    (19_300, 192),
-    (20_300, 256),
+    (18_300, 128),
+    (19_600, 192),
+    (20_200, 256),
 )
+MIN_CALIBRATED_CUTOFF_HZ = 16_000
 MIN_REFERENCE_HZ = 6_000
 SEARCH_START_HZ = 12_000
 SUSTAINED_DROP_HZ = 1_000
@@ -99,7 +101,7 @@ def analyze_segments(
 
 def estimate_mp3_bitrate(cutoff_hz: float | None) -> int | None:
     """Return a rough MP3/LAME-equivalent tier, never an exact source bitrate."""
-    if cutoff_hz is None:
+    if cutoff_hz is None or cutoff_hz < MIN_CALIBRATED_CUTOFF_HZ:
         return None
     for limit, kbps in MP3_TIERS:
         if cutoff_hz < limit:
