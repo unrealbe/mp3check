@@ -13,7 +13,7 @@ h1{margin:0 0 4px}p.sub{color:var(--mut);margin:0 0 24px}
 .row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
 .name{font-weight:600;word-break:break-all}
 .badge{padding:2px 12px;border-radius:99px;font-weight:700;font-size:13px}
-.ok{background:#12372a;color:var(--ok)}.fake{background:#44181e;color:var(--bad)}.wait{background:#252840;color:var(--mut)}
+.consistent{background:#12372a;color:var(--ok)}.likely_transcoded{background:#44181e;color:var(--bad)}.inconclusive{background:#4a3a19;color:#ffd27a}.wait{background:#252840;color:var(--mut)}
 .stats{display:flex;gap:24px;flex-wrap:wrap;margin:12px 0;color:var(--mut)}.stats b{display:block;color:var(--fg);font-size:18px}
 img{width:100%;border-radius:8px;display:block}
 </style></head><body><main>
@@ -39,14 +39,19 @@ async function handle(files){
       const r=await fetch('/api/analyze',{method:'POST',body:fd});
       const d=await r.json();
       if(!r.ok)throw new Error(d.detail||'failed');
+      const labels={consistent:'CONSISTENT',likely_transcoded:'LIKELY TRANSCODED',inconclusive:'INCONCLUSIVE'};
+      const findings=(d.findings||[]).map(x=>`<li><b>${esc(x.label)}</b><br><span style="color:var(--mut)">${esc(x.detail)}</span></li>`).join('');
       card.innerHTML=`<div class="row"><span class="name">${esc(d.filename)}</span>
-        <span class="badge ${d.status}">${d.status==='ok'?'LOOKS GOOD':'SUSPECT'}</span></div>
+        <span class="badge ${d.status}">${labels[d.status]||'INCONCLUSIVE'}</span></div>
         <div class="stats">
-         <span>Claimed bitrate<b>${d.claimed_kbps?d.claimed_kbps+' kbps':'n/a'} · ${esc(d.codec)}</b></span>
-         <span>Estimated source<b>${d.estimated_kbps?'~'+d.estimated_kbps+' kbps':'full band'}</b></span>
-         <span>Cutoff<b>${(d.cutoff_hz/1000).toFixed(1)} kHz</b></span>
+         <span>Reported bitrate<b>${d.claimed_kbps?d.claimed_kbps+' kbps':'n/a'} · ${esc(d.codec)}</b></span>
+         <span>MP3-equivalent estimate<b>${d.estimated_kbps?'~'+d.estimated_kbps+' kbps':'not available'}</b></span>
+         <span>Measured cutoff<b>${d.cutoff_hz?(d.cutoff_hz/1000).toFixed(1)+' kHz':'not detected'}</b></span>
          <span>Sample rate<b>${d.sample_rate} Hz</b></span></div>
-        <p>${esc(d.message)}</p>
+        <p>${esc(d.explanation||d.message)}</p>
+        <details><summary>Why did MP3Check reach this result?</summary><ul>${findings}</ul>
+          <p style="color:var(--mut)">Cutoff measurements by segment: ${(d.segment_cutoffs_hz||[]).map(v=>v===null?'n/a':(v/1000).toFixed(1)+' kHz').join(' · ')||'n/a'}</p>
+          <p style="color:var(--mut)">Valid segments: ${Math.round((d.valid_segment_ratio||0)*100)}% · Cutoff spread: ${d.cutoff_spread_hz===null?'n/a':d.cutoff_spread_hz+' Hz'}</p></details>
         <img alt="Audio spectrogram" src="data:image/png;base64,${d.spectrogram_png}">`;
     }catch(e){card.innerHTML=`<div class="row"><span class="name">${esc(f.name)}</span><span class="badge fake">${esc(e.message)}</span></div>`}
   }
