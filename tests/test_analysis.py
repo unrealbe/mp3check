@@ -15,10 +15,7 @@ def spectrum_with_cutoff(cutoff_hz, frames=430):
 
 
 def test_segment_analysis_detects_stable_cutoff():
-    result = analyze_segments(
-        spectrum_with_cutoff(16_000), SAMPLE_RATE, HOP, N_FFT
-    )
-
+    result = analyze_segments(spectrum_with_cutoff(16_000), SAMPLE_RATE, HOP, N_FFT)
     assert result["cutoff_hz"] is not None
     assert abs(result["cutoff_hz"] - 16_000) < 500
     assert result["cutoff_stable"] is True
@@ -27,9 +24,7 @@ def test_segment_analysis_detects_stable_cutoff():
 
 def test_segment_analysis_reports_no_cutoff_for_full_band_signal():
     spectrum = np.full((430, N_FFT // 2 + 1), -10.0, dtype=np.float32)
-
     result = analyze_segments(spectrum, SAMPLE_RATE, HOP, N_FFT)
-
     assert result["cutoff_hz"] is None
     assert result["cutoff_stable"] is False
     assert result["valid_segment_ratio"] == 0.0
@@ -38,34 +33,36 @@ def test_segment_analysis_reports_no_cutoff_for_full_band_signal():
 def test_segment_analysis_marks_inconsistent_cutoffs_unstable():
     first = spectrum_with_cutoff(15_000, frames=215)
     second = spectrum_with_cutoff(19_000, frames=215)
-    result = analyze_segments(
-        np.vstack((first, second)), SAMPLE_RATE, HOP, N_FFT
-    )
-
+    result = analyze_segments(np.vstack((first, second)), SAMPLE_RATE, HOP, N_FFT)
     assert result["cutoff_spread_hz"] > 1_200
     assert result["cutoff_stable"] is False
 
 
-def test_mp3_bitrate_estimate_is_only_a_tier_lookup():
-    assert estimate_mp3_bitrate(17_400) == 128
+def test_mp3_bitrate_estimate_is_only_a_lame_cbr_tier_lookup():
+    measured = {
+        15_300: 112, 16_677: 128, 17_377: 160,
+        18_750: 192, 19_434: 256, 20_123: 320,
+    }
+    for cutoff, expected in measured.items():
+        assert estimate_mp3_bitrate(cutoff) == expected
     assert estimate_mp3_bitrate(None) is None
-    assert estimate_mp3_bitrate(15_200) is None
-    assert estimate_mp3_bitrate(18_900) == 192
-    assert estimate_mp3_bitrate(20_000) == 256
+    assert estimate_mp3_bitrate(14_000) is None
 
 
-def test_mp3_metadata_mismatch_is_flagged_with_explanation():
-    measurements = {
-        "cutoff_hz": 17_400,
+def _mp3_measurements(cutoff=16_700):
+    return {
+        "cutoff_hz": cutoff,
         "cutoff_stable": True,
         "valid_segment_ratio": 1.0,
         "cutoff_spread_hz": 0,
     }
-    result = assess_file(
-        {"codec": "mp3", "lossless": False, "claimed_kbps": 320},
-        measurements,
-    )
 
+
+def test_mp3_metadata_mismatch_is_flagged_with_explanation():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(),
+    )
     assert result["status"] == "likely_transcoded"
     assert result["estimated_kbps"] == 128
     assert result["findings"]
@@ -73,50 +70,83 @@ def test_mp3_metadata_mismatch_is_flagged_with_explanation():
 
 
 def test_lossless_file_with_cutoff_is_inconclusive_not_fake():
-    measurements = {
-        "cutoff_hz": 16_000,
-        "cutoff_stable": True,
-        "valid_segment_ratio": 1.0,
-        "cutoff_spread_hz": 0,
-    }
     result = assess_file(
         {"codec": "flac", "lossless": True, "claimed_kbps": 900},
-        measurements,
+        _mp3_measurements(),
     )
-
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
 
 
 def test_non_mp3_lossy_codec_does_not_use_mp3_bitrate_mapping():
-    measurements = {
-        "cutoff_hz": 16_000,
-        "cutoff_stable": True,
-        "valid_segment_ratio": 1.0,
-        "cutoff_spread_hz": 0,
-    }
     result = assess_file(
         {"codec": "aac", "lossless": False, "claimed_kbps": 256},
-        measurements,
+        _mp3_measurements(),
     )
-
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
-
 
 
 def test_mp3_cutoff_below_calibrated_range_is_inconclusive():
-    measurements = {
-        "cutoff_hz": 15_200,
-        "cutoff_stable": True,
-        "valid_segment_ratio": 1.0,
-        "cutoff_spread_hz": 0,
-    }
     result = assess_file(
-        {"codec": "mp3", "lossless": False, "claimed_kbps": 320},
-        measurements,
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(14_000),
     )
-
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
     assert any(item["key"] == "calibration_range" for item in result["findings"])
+
+
+def _profile_spectrum(db_at_hz, frames=430):
+    freqs = np.fft.rfftfreq(N_FFT, 1 / SAMPLE_RATE)
+    return np.tile(db_at_hz(freqs), (frames, 1)).astype(np.float32)
+
+
+def test_gradual_natural_rolloff_is_not_detected_as_a_cutoff():
+    spectrum = _profile_spectrum(lambda f: -10.0 - 4.0 * np.maximum(f - 10_000, 0) / 1_000)
+    result = analyze_segments(spectrum, SAMPLE_RATE, HOP, N_FFT)
+    assert result["cutoff_hz"] is None
+
+
+def test_cliff_on_top_of_gradual_rolloff_is_detected():
+    spectrum = _profile_spectrum(
+        lambda f: np.where(f <= 18_800, -10.0 - 3.0 * np.maximum(f - 10_000, 0) / 1_000, -85.0)
+    )
+    result = analyze_segments(spectrum, SAMPLE_RATE, HOP, N_FFT)
+    assert abs(result["cutoff_hz"] - 18_800) < 300
+    assert result["cutoff_stable"] is True
+
+
+def test_cliff_near_nyquist_is_treated_as_anti_alias_filter_not_mp3_lowpass():
+    spectrum = _profile_spectrum(lambda f: np.where(f <= 21_500, -10.0, -90.0))
+    assert analyze_segments(spectrum, SAMPLE_RATE, HOP, N_FFT)["cutoff_hz"] is None
+
+
+def test_vbr_mp3_gets_no_cbr_estimate_or_transcode_verdict():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": True, "sample_rate": 44_100},
+        _mp3_measurements(),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert any(f["key"] == "vbr_not_calibrated" for f in result["findings"])
+
+
+def test_unknown_mp3_encoding_mode_gets_no_cbr_estimate_or_verdict():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        _mp3_measurements(),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert any(f["key"] == "encoding_mode_unknown" for f in result["findings"])
+
+
+def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 48_000},
+        _mp3_measurements(),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert any(f["key"] == "sample_rate_not_calibrated" for f in result["findings"])
