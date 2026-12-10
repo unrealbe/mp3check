@@ -1,0 +1,9 @@
+services:
+  mp3check:
+    build: .
+    ports:
+      - "8080:8000"
+    # Future: mount your music library read-only for scanning.
+    # volumes:
+    #   - /path/to/music:/music:ro
+    restart: unless-stopped
