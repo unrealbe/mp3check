@@ -7,21 +7,35 @@ from __future__ import annotations
 
 import numpy as np
 
-# Typical low-pass points for common MP3/LAME settings. This is an indicative
-# lookup, not a universal mapping and not suitable for AAC/Opus estimates.
-# Conservative profile boundaries based on the current 44.1 kHz LAME calibration.
-# Values are heuristic equivalents, not recovered source bitrates. Below 16 kHz
-# the current calibration is insufficient, so no estimate is returned.
+# Indicative lookup from the detected low-pass cliff to the nearest common
+# MP3/LAME CBR setting (44.1 kHz). Boundaries are midpoints between cliff
+# frequencies measured with this detector on LAME encodes of three different
+# test signals (flat, natural roll-off, CD brick-wall; results agreed within
+# ~50 Hz): 96/112k = 15.3 kHz, 128k = 16.7, 160k = 17.4, 192k = 18.75,
+# 224/256k = 19.4, 320k = 20.1. 96k and 112k (and 224k and 256k) are not
+# separable. Heuristic only; not for AAC/Opus; other encoders differ.
 MP3_TIERS = (
-    (18_300, 128),
-    (19_600, 192),
-    (20_200, 256),
+    (16_000, 112),
+    (17_030, 128),
+    (18_060, 160),
+    (19_090, 192),
+    (19_780, 256),
 )
-MIN_CALIBRATED_CUTOFF_HZ = 16_000
-MIN_REFERENCE_HZ = 6_000
+MIN_CALIBRATED_CUTOFF_HZ = 14_500
 SEARCH_START_HZ = 12_000
-SUSTAINED_DROP_HZ = 1_000
-DROP_DB = 25.0
+# An encoder low-pass is a cliff: tens of dB lost within a few hundred Hz.
+# A natural high-frequency roll-off loses a few dB per 500 Hz.
+CLIFF_WINDOW_HZ = 500
+CLIFF_DB = 30.0
+# Check up to this much spectrum after the cliff for a sustained low level.
+# Only MIN_SUSTAIN_HZ must be available and remain low; cliffs close to
+# Nyquist have less room above them.
+SUSTAIN_CHECK_HZ = 1_000
+MIN_SUSTAIN_HZ = 300
+# The tier lookup was measured on 44.1 kHz LAME CBR encodes only.
+CALIBRATED_SAMPLE_RATES = (44_100,)
+# Cliffs at or above this are anti-alias filters / Nyquist, not MP3 low-passes.
+MAX_CLIFF_HZ = 21_000
 
 
 def _smooth(values: np.ndarray, width: int = 9) -> np.ndarray:
@@ -37,23 +51,30 @@ def _smooth(values: np.ndarray, width: int = 9) -> np.ndarray:
 
 
 def _segment_cutoff(segment: np.ndarray, sample_rate: int, n_fft: int) -> float | None:
-    """Find a sustained spectral drop relative to the segment's mid/high band."""
+    """Find a steep encoder-style spectral cliff, not gradual natural roll-off.
+
+    Returns the frequency halfway down a qualifying cliff, or None when no
+    steep, sustained cliff is found or the cliff is at/above MAX_CLIFF_HZ.
+    """
     if segment.size == 0:
         return None
-    profile = np.percentile(segment, 95, axis=0)
-    profile = _smooth(profile, 9)
+    profile = _smooth(np.percentile(segment, 95, axis=0), 9)
     freqs = np.fft.rfftfreq(n_fft, 1.0 / sample_rate)
-    reference = (freqs >= MIN_REFERENCE_HZ) & (freqs <= 14_000)
-    if not np.any(reference):
-        return None
-    reference_level = float(np.max(profile[reference]))
-    threshold = reference_level - DROP_DB
-    candidates = np.where((freqs >= SEARCH_START_HZ) & (profile <= threshold))[0]
-    bins_for_sustain = max(1, int(round(SUSTAINED_DROP_HZ / (sample_rate / n_fft))))
-    for index in candidates:
-        end = min(len(profile), index + bins_for_sustain)
-        if end - index >= bins_for_sustain and np.all(profile[index:end] <= threshold):
-            return float(freqs[index])
+    bin_hz = sample_rate / n_fft
+    window = max(1, int(round(CLIFF_WINDOW_HZ / bin_hz)))
+    sustain = max(1, int(round(SUSTAIN_CHECK_HZ / bin_hz)))
+    min_sustain = max(1, int(round(MIN_SUSTAIN_HZ / bin_hz)))
+    for i in np.where((freqs >= SEARCH_START_HZ) & (freqs < MAX_CLIFF_HZ))[0]:
+        if i + window >= len(profile):
+            break
+        if profile[i] - profile[i + window] < CLIFF_DB:
+            continue
+        tail = profile[i + window : i + window + sustain]
+        if len(tail) < min_sustain or np.any(tail > profile[i] - 0.8 * CLIFF_DB):
+            continue
+        midpoint = (profile[i] + profile[i + window]) / 2
+        j = i + int(np.argmax(profile[i : i + window + 1] <= midpoint))
+        return float(freqs[j]) if freqs[j] < MAX_CLIFF_HZ else None
     return None
 
 
@@ -100,7 +121,7 @@ def analyze_segments(
 
 
 def estimate_mp3_bitrate(cutoff_hz: float | None) -> int | None:
-    """Return a rough MP3/LAME-equivalent tier, never an exact source bitrate."""
+    """Return a LAME CBR-calibrated tier indication, never a source bitrate."""
     if cutoff_hz is None or cutoff_hz < MIN_CALIBRATED_CUTOFF_HZ:
         return None
     for limit, kbps in MP3_TIERS:
@@ -114,35 +135,34 @@ def assess_file(info: dict, measurements: dict) -> dict:
     codec = str(info.get("codec", "")).lower()
     cutoff = measurements.get("cutoff_hz")
     stable = bool(measurements.get("cutoff_stable"))
-    estimated = estimate_mp3_bitrate(cutoff) if codec == "mp3" else None
     claimed = info.get("claimed_kbps")
     findings = []
 
     if cutoff is None:
         findings.append({
             "key": "spectral_cutoff",
-            "label": "No sustained high-frequency cutoff detected",
+            "label": "No encoder-style high-frequency cliff detected",
             "level": "neutral",
-            "detail": "The sampled spectrum did not contain a sustained drop matching the detector's criteria. This does not prove lossless or original-quality audio.",
+            "detail": "The sampled spectrum did not contain a steep, sustained drop matching the detector's criteria. This does not prove lossless or original-quality audio.",
         })
         return {
             "status": "inconclusive",
             "estimated_kbps": None,
             "findings": findings,
-            "explanation": "No clear spectral cutoff was detected. There is not enough evidence to infer the source bitrate.",
+            "explanation": "No clear encoder-style spectral cliff was detected. There is not enough evidence to infer the source bitrate.",
         }
 
     findings.append({
         "key": "spectral_cutoff",
-        "label": f"Spectral drop detected near {cutoff / 1000:.1f} kHz",
+        "label": f"Steep spectral cliff detected near {cutoff / 1000:.1f} kHz",
         "level": "warning",
         "detail": "This is a measured spectral feature, not a direct measurement of the encoder bitrate.",
     })
     findings.append({
         "key": "cutoff_stability",
-        "label": "Cutoff is stable across sampled segments" if stable else "Cutoff is not sufficiently stable across sampled segments",
+        "label": "Cliff is stable across sampled segments" if stable else "Cliff is not sufficiently stable across sampled segments",
         "level": "supporting" if stable else "uncertain",
-        "detail": f"{measurements.get('valid_segment_ratio', 0) * 100:.0f}% of segments had a detectable drop; interquartile spread: {measurements.get('cutoff_spread_hz') if measurements.get('cutoff_spread_hz') is not None else 'n/a'} Hz.",
+        "detail": f"{measurements.get('valid_segment_ratio', 0) * 100:.0f}% of segments had a detectable cliff; interquartile spread: {measurements.get('cutoff_spread_hz') if measurements.get('cutoff_spread_hz') is not None else 'n/a'} Hz.",
     })
 
     if info.get("lossless"):
@@ -164,47 +184,93 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "key": "codec_mapping",
             "label": f"No calibrated bitrate mapping for {codec or 'unknown codec'}",
             "level": "uncertain",
-            "detail": "The MP3/LAME cutoff lookup is not applied to this codec.",
+            "detail": "The LAME CBR cutoff lookup is not applied to this codec.",
         })
         return {
             "status": "inconclusive",
             "estimated_kbps": None,
             "findings": findings,
-            "explanation": f"A spectral drop was detected, but MP3Check does not currently have a calibrated bitrate mapping for {codec or 'this codec'}.",
+            "explanation": f"A spectral cliff was detected, but MP3Check does not currently have a calibrated bitrate mapping for {codec or 'this codec'}.",
         }
 
+    # Only an explicitly identified CBR stream may use this CBR calibration.
+    # True means VBR; None means the encoding mode could not be established.
+    if info.get("vbr") is not False:
+        is_vbr = info.get("vbr") is True
+        findings.append({
+            "key": "vbr_not_calibrated" if is_vbr else "encoding_mode_unknown",
+            "label": "Variable-bitrate (VBR) MP3" if is_vbr else "MP3 encoding mode unknown",
+            "level": "uncertain",
+            "detail": (
+                "The cutoff lookup was measured on constant-bitrate (CBR) LAME encodes. "
+                "VBR presets have their own low-pass points and a reported average bitrate."
+                if is_vbr else
+                "No recognized Xing/Info frame marker established CBR encoding. MP3Check "
+                "does not apply its CBR calibration when the encoding mode is unknown."
+            ),
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": None,
+            "findings": findings,
+            "explanation": (
+                f"This is a VBR MP3 with a spectral cliff near {cutoff / 1000:.1f} kHz "
+                f"(reported average {claimed or 'unknown'} kbps). MP3Check has no calibrated "
+                "VBR profile, so it makes no bitrate estimate or transcode verdict."
+                if is_vbr else
+                f"A spectral cliff near {cutoff / 1000:.1f} kHz was detected, but the MP3 "
+                "encoding mode could not be established. No CBR estimate or transcode verdict is made."
+            ),
+        }
+
+    sample_rate = int(info.get("sample_rate") or 0)
+    if sample_rate not in CALIBRATED_SAMPLE_RATES:
+        findings.append({
+            "key": "sample_rate_not_calibrated",
+            "label": f"No calibrated profile for {sample_rate} Hz",
+            "level": "uncertain",
+            "detail": "The cutoff lookup was measured on 44.1 kHz LAME CBR encodes only.",
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": None,
+            "findings": findings,
+            "explanation": f"A spectral cliff near {cutoff / 1000:.1f} kHz was detected, but MP3Check only has a calibrated bitrate profile for 44.1 kHz files.",
+        }
+
+    estimated = estimate_mp3_bitrate(cutoff)
     if not stable:
         return {
             "status": "inconclusive",
             "estimated_kbps": estimated,
             "findings": findings,
-            "explanation": "A spectral drop was detected, but it varies too much between time segments for a reliable bitrate comparison.",
+            "explanation": "A spectral cliff was detected, but it varies too much between time segments for a reliable bitrate comparison.",
         }
 
     if estimated is None:
         findings.append({
             "key": "calibration_range",
-            "label": "Cutoff is below the calibrated MP3 range",
+            "label": "Cliff is below the calibrated MP3 range",
             "level": "uncertain",
-            "detail": "The detector found a stable cutoff, but MP3Check does not have a sufficiently reliable bitrate profile for this low-frequency range.",
+            "detail": "The detector found a stable cliff, but MP3Check does not have a sufficiently reliable bitrate profile for this low-frequency range.",
         })
         return {
             "status": "inconclusive",
             "estimated_kbps": None,
             "findings": findings,
-            "explanation": "A stable spectral cutoff was detected below the currently calibrated MP3 range. No source-bitrate estimate or transcode verdict is made.",
+            "explanation": "A stable spectral cliff was detected below the currently calibrated MP3 range. No source-bitrate estimate or transcode verdict is made.",
         }
 
     findings.append({
         "key": "mp3_equivalent",
-        "label": f"Cutoff resembles a common MP3/LAME setting near {estimated} kbps",
+        "label": f"LAME CBR-calibrated indication: cutoff resembles about {estimated} kbps",
         "level": "supporting",
-        "detail": "This is a heuristic encoder-profile comparison, not a recovered source bitrate.",
+        "detail": "Heuristic comparison with LAME CBR cutoffs measured at 44.1 kHz. Other encoders, earlier filtering or processing can shift the cutoff. This is not a recovered source bitrate.",
     })
     if claimed and estimated and claimed >= estimated * 1.25:
         findings.append({
             "key": "bitrate_mismatch",
-            "label": f"Reported {claimed} kbps is substantially higher than the spectral estimate",
+            "label": f"Reported {claimed} kbps is substantially higher than the spectral indication",
             "level": "warning",
             "detail": "A higher-bitrate re-encode can retain the spectral limitations of a lower-bitrate source.",
         })
@@ -212,18 +278,18 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "status": "likely_transcoded",
             "estimated_kbps": estimated,
             "findings": findings,
-            "explanation": f"The file reports {claimed} kbps, while its stable spectral cutoff resembles a common MP3/LAME setting near {estimated} kbps. This mismatch is consistent with a lower-bitrate source being re-encoded at a higher bitrate, but does not prove that history.",
+            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. This mismatch is consistent with a lower-bitrate source being re-encoded at a higher bitrate, but does not prove that history.",
         }
 
     findings.append({
         "key": "bitrate_comparison",
         "label": "No substantial reported-versus-estimated bitrate mismatch",
         "level": "supporting",
-        "detail": "The reported bitrate is broadly compatible with this rough MP3/LAME spectral estimate.",
+        "detail": "The reported bitrate is broadly compatible with this rough LAME CBR spectral indication.",
     })
     return {
         "status": "consistent",
         "estimated_kbps": estimated,
         "findings": findings,
-        "explanation": f"The observed cutoff is stable and broadly compatible with a common MP3/LAME profile near {estimated} kbps. This is not proof that the file is an original encode.",
+        "explanation": f"The observed cliff is stable and broadly compatible with a common LAME CBR profile near {estimated} kbps. This is not proof that the file is an original encode.",
     }
