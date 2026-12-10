@@ -22,6 +22,59 @@ LOSSLESS = {"flac", "alac", "ape", "wavpack", "tta", "tak"}
 N_FFT, HOP = 4096, 2048
 
 
+def mp3_is_vbr(path):
+    """Return True for Xing/VBR, False for Info/CBR, or None when unknown.
+
+    The marker is checked at its MPEG Layer III frame position rather than
+    searching arbitrary frame bytes. VBRI and unrecognized layouts remain
+    unknown and therefore cannot receive a CBR-calibrated verdict.
+    """
+    try:
+        with open(path, "rb") as f:
+            head = f.read(10)
+            skip = 0
+            if head[:3] == b"ID3" and len(head) == 10:
+                # ID3v2 size is a 28-bit syncsafe integer. Account for v2.4 footer.
+                size_bytes = head[6:10]
+                if any(value & 0x80 for value in size_bytes):
+                    return None
+                tag_size = (
+                    (size_bytes[0] << 21) | (size_bytes[1] << 14)
+                    | (size_bytes[2] << 7) | size_bytes[3]
+                )
+                skip = 10 + tag_size + (10 if head[5] & 0x10 else 0)
+            f.seek(skip)
+            data = f.read(8192)
+    except OSError:
+        return None
+
+    for i in range(max(0, len(data) - 3)):
+        header = data[i:i + 4]
+        if header[0] != 0xFF or (header[1] & 0xE0) != 0xE0:
+            continue
+        version = (header[1] >> 3) & 0x03
+        layer = (header[1] >> 1) & 0x03
+        protection_absent = header[1] & 0x01
+        bitrate_index = (header[2] >> 4) & 0x0F
+        sample_index = (header[2] >> 2) & 0x03
+        channel_mode = (header[3] >> 6) & 0x03
+        if version == 0x01 or layer != 0x01 or bitrate_index in (0, 15) or sample_index == 3:
+            continue
+
+        # Side-information sizes for Layer III: MPEG-1 mono/stereo 17/32,
+        # MPEG-2/2.5 mono/stereo 9/17 bytes.
+        mono = channel_mode == 0x03
+        side_info = (17 if mono else 32) if version == 0x03 else (9 if mono else 17)
+        marker_offset = i + 4 + (0 if protection_absent else 2) + side_info
+        marker = data[marker_offset:marker_offset + 4]
+        if marker == b"Xing":
+            return True
+        if marker == b"Info":
+            return False
+        return None
+    return None
+
+
 def probe(path):
     r = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json",
@@ -37,6 +90,7 @@ def probe(path):
     codec = s["codec_name"]
     return {
         "codec": codec,
+        "vbr": mp3_is_vbr(path) if codec == "mp3" else None,
         "lossless": codec in LOSSLESS or codec.startswith("pcm_"),
         "sample_rate": int(s["sample_rate"]),
         "channels": s.get("channels"),
