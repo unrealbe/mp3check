@@ -30,9 +30,10 @@ Open [http://localhost:8080](http://localhost:8080).
 1. **Metadata:** FFprobe reads the codec, reported bitrate, sample rate, channels and duration.
 2. **Decode:** FFmpeg decodes up to 120 seconds to mono PCM.
 3. **Spectrum:** NumPy computes a short-time Fourier transform (STFT).
-4. **Cutoff:** MP3Check estimates the highest frequency that remains meaningfully above the spectral noise floor.
-5. **Estimate:** The detected cutoff is compared with typical MP3/LAME low-pass points to estimate a likely source bitrate.
-6. **Verdict:** The estimate is compared with the file's reported bitrate and codec.
+4. **Segment analysis:** The spectrum is split into time windows. Each window is checked for a sustained high-frequency drop, then the median cutoff, valid-window ratio and interquartile spread are calculated.
+5. **Evidence:** MP3Check records the measured cutoff, how consistently it appears across windows, and whether a codec-specific interpretation is available.
+6. **Assessment:** For MP3 only, a stable cutoff is compared with typical MP3/LAME low-pass profiles. The reported bitrate is compared with this rough equivalent. Other codecs and restricted-spectrum lossless files are treated cautiously.
+7. **Explanation:** The API returns a structured list of findings and a plain-language explanation. The UI exposes both alongside the spectrogram.
 
 A low-pass cutoff can be evidence of a lossy transcode, but it is not conclusive on its own. Source material, encoder settings, genre, mastering, resampling and other codecs can all affect the spectrum.
 
@@ -46,8 +47,10 @@ A low-pass cutoff can be evidence of a lossy transcode, but it is not conclusive
 
 ## Roadmap
 
-- [ ] Improve cutoff detection and add confidence/uncertainty reporting.
-- [ ] Add automated tests and CI.
+- [x] Add segmented spectral measurements and structured evidence-based assessments.
+- [x] Add initial automated tests and GitHub Actions CI.
+- [ ] Validate detection against a labelled corpus of known encodes and transcodes.
+- [ ] Calibrate codec-specific analysis and improve uncertainty reporting.
 - [ ] Add a library scanner with read-only music-folder mounting and SQLite.
 - [ ] Add collection dashboard, filtering and suspicious-file reports.
 - [ ] Add duplicate detection and richer audio-quality diagnostics.
