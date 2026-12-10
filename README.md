@@ -13,17 +13,17 @@ MP3Check helps you investigate whether an audio file's spectrum is consistent wi
 - Decode up to 120 seconds for analysis.
 - Generate a spectrogram and detect a likely high-frequency cutoff.
 - Compare the detected spectrum with a heuristic estimate of likely source bitrate.
-- Run locally using Docker Compose; no cloud service or account required.
+- Run locally using Docker Compose or Synology Container Manager; no application account or cloud service required.
 
 ## Quick start
 
 ```bash
 git clone https://github.com/unrealbe/mp3check.git
 cd mp3check
-docker compose up --build -d
+docker compose up -d
 ```
 
-Open [http://localhost:8080](http://localhost:8080).
+Open [http://localhost:8081](http://localhost:8080).
 
 ## How the analysis works
 
@@ -55,6 +55,22 @@ A low-pass cutoff can be evidence of a lossy transcode, but it is not conclusive
 - [ ] Add collection dashboard, filtering and suspicious-file reports.
 - [ ] Add duplicate detection and richer audio-quality diagnostics.
 - [ ] Explore MusicBrainz integration and user-controlled replacement/ripping workflows.
+
+## Synology Container Manager
+
+Create a Project and use the following Compose configuration (or upload `docker-compose.yml`):
+
+```yaml
+services:
+  mp3check:
+    image: ghcr.io/unrealbe/mp3check:latest
+    pull_policy: always
+    ports:
+      - "8081:8000"
+    restart: unless-stopped
+```
+
+The NAS pulls the prebuilt image; it does not need the source code or a local Docker build toolchain. GitHub Actions publishes the image after the test suite passes on `main`. The GHCR package must be public for unauthenticated pulls from Synology.
 
 ## Development
 
