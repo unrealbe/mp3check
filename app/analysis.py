@@ -124,7 +124,7 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "detail": "The sampled spectrum did not contain a sustained drop matching the detector's criteria. This does not prove lossless or original-quality audio.",
         })
         return {
-            "status": "inconclusive" if codec != "mp3" or info.get("lossless") else "consistent",
+            "status": "inconclusive",
             "estimated_kbps": None,
             "findings": findings,
             "explanation": "No clear spectral cutoff was detected. There is not enough evidence to infer the source bitrate.",
