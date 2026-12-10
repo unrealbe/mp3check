@@ -1,9 +1,7 @@
 services:
   mp3check:
-    build: .
+    image: ghcr.io/unrealbe/mp3check:latest
+    pull_policy: always
     ports:
       - "8081:8000"
-    # Future: mount your music library read-only for scanning.
-    # volumes:
-    #   - /path/to/music:/music:ro
     restart: unless-stopped
