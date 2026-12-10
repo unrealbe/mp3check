@@ -1,59 +1,170 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="en">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MP3Check</title>
 <style>
-:root{--bg:#0e0f13;--card:#171922;--fg:#e8e9ee;--mut:#8b8fa3;--ok:#3ddc97;--bad:#ff5d6c;--acc:#7c8cff}
-*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
-main{max-width:900px;margin:0 auto;padding:32px 16px}
-h1{margin:0 0 4px}p.sub{color:var(--mut);margin:0 0 24px}
-#drop{border:2px dashed #333852;border-radius:14px;padding:48px 16px;text-align:center;color:var(--mut);cursor:pointer;transition:.15s}
-#drop.over{border-color:var(--acc);color:var(--fg);background:#151833}
-.card{background:var(--card);border-radius:14px;padding:16px;margin-top:16px}
-.row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
-.name{font-weight:600;word-break:break-all}
-.badge{padding:2px 12px;border-radius:99px;font-weight:700;font-size:13px}
-.consistent{background:#12372a;color:var(--ok)}.likely_transcoded{background:#44181e;color:var(--bad)}.inconclusive{background:#4a3a19;color:#ffd27a}.wait{background:#252840;color:var(--mut)}
-.stats{display:flex;gap:24px;flex-wrap:wrap;margin:12px 0;color:var(--mut)}.stats b{display:block;color:var(--fg);font-size:18px}
-img{width:100%;border-radius:8px;display:block}
-</style></head><body><main>
-<h1>MP3Check</h1>
-<p class="sub">Is it really what it claims to be? Drop audio files to check.</p>
-<div id="drop">Drop files here or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
+:root{color-scheme:light dark;--bg:#f5f6fa;--surface:#fff;--line:#e2e5ee;--fg:#171a26;--mut:#5b6379;--acc:#4452d6;--ok:#0d7a50;--ok-bg:#dcf4ea;--bad:#b3222e;--bad-bg:#fde2e4;--warn:#855600;--warn-bg:#fcefcf;--shadow:0 1px 2px rgba(20,24,40,.06)}
+@media(prefers-color-scheme:dark){:root{--bg:#0e0f13;--surface:#171922;--line:#292d40;--fg:#e8e9ee;--mut:#9aa2ba;--acc:#8d9bff;--ok:#3ddc97;--ok-bg:#12372a;--bad:#ff7a86;--bad-bg:#44181e;--warn:#ffd27a;--warn-bg:#4a3a19;--shadow:none}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:960px;margin:0 auto;padding:28px 16px 64px}header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+h1{margin:0;font-size:26px;letter-spacing:-.02em}h1 span{color:var(--acc)}.sub{color:var(--mut);margin:0}
+button{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 12px;cursor:pointer}
+button:hover{border-color:var(--acc)}button:focus-visible,summary:focus-visible,#drop:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#drop{border:2px dashed var(--line);border-radius:14px;padding:44px 16px;text-align:center;color:var(--mut);cursor:pointer;transition:.15s;background:var(--surface)}
+#drop strong{color:var(--fg)}#drop.over{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 10%,var(--surface))}#drop.compact{padding:14px}
+#bar{display:none;margin-top:16px;gap:8px;flex-wrap:wrap;align-items:center}#bar.show{display:flex}
+.chip{border-radius:99px;padding:3px 12px}.chip[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}.spacer{flex:1}
+select{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
+#progress{display:none;margin-top:12px;color:var(--mut);font-size:13px}#progress.show{display:block}
+#progress i{display:block;height:4px;border-radius:2px;background:var(--line);margin-top:4px;overflow:hidden}#progress b{display:block;height:100%;background:var(--acc);width:0;transition:width .2s}
+.item{background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-top:10px;box-shadow:var(--shadow)}.item[hidden]{display:none}
+summary{list-style:none;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 14px;cursor:pointer}
+summary::-webkit-details-marker{display:none}summary::after{content:"";width:8px;height:8px;border-right:2px solid var(--mut);border-bottom:2px solid var(--mut);transform:rotate(45deg);transition:.15s;margin:0 4px 3px 2px}
+details[open]>summary::after{transform:rotate(225deg);margin-bottom:-3px}
+.fname{font-weight:600;flex:1 1 220px;min-width:0;overflow-wrap:anywhere}.num{color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}.num b{color:var(--fg);font-weight:600}
+.pill{padding:1px 10px;border-radius:99px;font-size:12px;font-weight:700;white-space:nowrap;text-transform:uppercase;letter-spacing:.03em}
+.s-consistent{background:var(--ok-bg);color:var(--ok)}.s-likely_transcoded,.s-error{background:var(--bad-bg);color:var(--bad)}.s-inconclusive{background:var(--warn-bg);color:var(--warn)}.s-wait{background:var(--line);color:var(--mut)}
+.icon{padding:1px 8px;line-height:1.4}.body{padding:2px 14px 14px;border-top:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0}
+.stat{background:var(--bg);border-radius:10px;padding:8px 12px}.stat small{display:block;color:var(--mut)}.stat b{font-size:17px}
+ul.find{list-style:none;padding:0;margin:8px 0}ul.find li{display:flex;gap:10px;margin:8px 0}.lv{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700}
+.lv-supporting{background:var(--ok-bg);color:var(--ok)}.lv-warning{background:var(--bad-bg);color:var(--bad)}.lv-uncertain,.lv-neutral{background:var(--warn-bg);color:var(--warn)}.find small{color:var(--mut);display:block}
+.seg{display:flex;align-items:flex-end;gap:3px;height:48px;margin:6px 0 2px}.seg i{flex:1;max-width:26px;min-width:5px;background:var(--acc);border-radius:3px 3px 0 0;opacity:.85}.seg i.na{background:var(--line);height:4px!important}
+.muted{color:var(--mut);font-size:13px}img.spec{width:100%;border-radius:8px;display:block;cursor:zoom-in;margin-top:10px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+dialog{border:0;padding:0;background:transparent;max-width:96vw}dialog::backdrop{background:rgba(0,0,0,.7)}dialog img{max-width:96vw;max-height:92vh;border-radius:8px;cursor:zoom-out}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);background:var(--fg);color:var(--bg);padding:8px 16px;border-radius:99px;opacity:0;pointer-events:none;transition:.2s}#toast.show{opacity:1;transform:translate(-50%,0)}
+footer{margin-top:28px;color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<header><h1>MP3<span>Check</span></h1><p class="sub">Is it really what it claims to be? Drop audio files to check.</p></header>
+<div id="drop" role="button" tabindex="0"><strong>Drop audio files here</strong> or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
+<div id="progress"><span id="ptext"></span><i><b id="pbar"></b></i></div>
+<div id="bar" role="toolbar" aria-label="Results">
+<span id="chips"></span><span class="spacer"></span>
+<label class="muted">Sort <select id="sort"><option value="upload">Upload order</option><option value="worst">Suspect first</option><option value="cutoff">Cutoff</option></select></label>
+<button id="copy-tsv" title="Paste straight into Excel / Sheets">Copy table</button><button id="copy-md" title="For GitHub issues or notes">Copy Markdown</button>
+<button id="dl-csv">CSV</button><button id="dl-json">JSON</button><button id="clear">Clear</button>
+</div>
 <div id="results"></div>
+<footer>Spectral analysis gives indications, not proof. Bitrate estimates are calibrated on LAME CBR encodes at 44.1 kHz.</footer>
+<dialog id="zoom"><img alt="Spectrogram (enlarged)"></dialog><div id="toast" role="status"></div>
+</main>
 <script>
-const drop=document.getElementById('drop'),pick=document.getElementById('pick'),results=document.getElementById('results');
-drop.onclick=()=>pick.click();
-pick.onchange=()=>handle(pick.files);
-['dragover','dragenter'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over')}));
-['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('over')}));
-drop.addEventListener('drop',ev=>handle(ev.dataTransfer.files));
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function handle(files){
-  for(const f of files){
-    const card=document.createElement('div');card.className='card';
-    card.innerHTML=`<div class="row"><span class="name">${esc(f.name)}</span><span class="badge wait">analysing…</span></div>`;
-    results.prepend(card);
-    try{
-      const fd=new FormData();fd.append('file',f);
-      const r=await fetch('/api/analyze',{method:'POST',body:fd});
-      const d=await r.json();
-      if(!r.ok)throw new Error(d.detail||'failed');
-      const labels={consistent:'CONSISTENT',likely_transcoded:'LIKELY TRANSCODED',inconclusive:'INCONCLUSIVE'};
-      const findings=(d.findings||[]).map(x=>`<li><b>${esc(x.label)}</b><br><span style="color:var(--mut)">${esc(x.detail)}</span></li>`).join('');
-      card.innerHTML=`<div class="row"><span class="name">${esc(d.filename)}</span>
-        <span class="badge ${d.status}">${labels[d.status]||'INCONCLUSIVE'}</span></div>
-        <div class="stats">
-         <span>Reported bitrate<b>${d.claimed_kbps?d.claimed_kbps+' kbps':'n/a'} · ${esc(d.codec)}</b></span>
-         <span>MP3-equivalent estimate<b>${d.estimated_kbps?'~'+d.estimated_kbps+' kbps':'not available'}</b></span>
-         <span>Measured cutoff<b>${d.cutoff_hz?(d.cutoff_hz/1000).toFixed(1)+' kHz':'not detected'}</b></span>
-         <span>Sample rate<b>${d.sample_rate} Hz</b></span></div>
-        <p>${esc(d.explanation||d.message)}</p>
-        <details><summary>Why did MP3Check reach this result?</summary><ul>${findings}</ul>
-          <p style="color:var(--mut)">Cutoff measurements by segment: ${(d.segment_cutoffs_hz||[]).map(v=>v===null?'n/a':(v/1000).toFixed(1)+' kHz').join(' · ')||'n/a'}</p>
-          <p style="color:var(--mut)">Valid segments: ${Math.round((d.valid_segment_ratio||0)*100)}% · Cutoff spread: ${d.cutoff_spread_hz===null?'n/a':d.cutoff_spread_hz+' Hz'}</p></details>
-        <img alt="Audio spectrogram" src="data:image/png;base64,${d.spectrogram_png}">`;
-    }catch(e){card.innerHTML=`<div class="row"><span class="name">${esc(f.name)}</span><span class="badge fake">${esc(e.message)}</span></div>`}
-  }
+const LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive'};
+const RANK={likely_transcoded:0,inconclusive:1,consistent:2};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
+const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
+const estimate=d=>d.estimated_kbps?'~'+d.estimated_kbps+' kbps':'not available';
+const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s)%60)).padStart(2,'0'):'';
+function summaryLine(d){return d.filename+' — '+(LABEL[d.status]||'INCONCLUSIVE').toUpperCase()+' — reported '+reported(d)+' ('+d.codec+'), cutoff '+kHz(d.cutoff_hz)+', estimate '+estimate(d)+', '+d.sample_rate+' Hz'}
+function reportText(d){
+ const f=(d.findings||[]).map(x=>'- '+x.label+': '+x.detail).join('\n');
+ const seg=(d.segment_cutoffs_hz||[]).map(v=>v==null?'n/a':(Number(v)/1000).toFixed(1)).join(' · ');
+ return d.filename+'\nStatus: '+(LABEL[d.status]||'Inconclusive')+'\nReported: '+reported(d)+' · '+d.codec+' · '+d.sample_rate+' Hz\nMeasured cutoff: '+kHz(d.cutoff_hz)+' (spread '+(d.cutoff_spread_hz==null?'n/a':d.cutoff_spread_hz+' Hz')+', valid segments '+Math.round((d.valid_segment_ratio||0)*100)+'%)\nEstimate: '+estimate(d)+' (LAME CBR-calibrated indication)\n\n'+(d.explanation||d.message||'')+'\n\nEvidence:\n'+f+'\n\nCutoff per segment (kHz): '+(seg||'n/a');
 }
-</script></main></body></html>
+const COLS=[['File',d=>d.filename],['Status',d=>LABEL[d.status]||d.status],['Codec',d=>d.codec],['Reported kbps',d=>d.claimed_kbps],['Estimated kbps',d=>d.estimated_kbps],['Cutoff Hz',d=>d.cutoff_hz],['Spread Hz',d=>d.cutoff_spread_hz],['Sample rate',d=>d.sample_rate],['VBR',d=>d.vbr==null?'':d.vbr],['Explanation',d=>d.explanation||d.message]];
+const cell=v=>String(v??'');
+const toTSV=l=>[COLS.map(c=>c[0]),...l.map(d=>COLS.map(c=>c[1](d)))].map(r=>r.map(v=>cell(v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n');
+const toCSV=l=>[COLS.map(c=>c[0]),...l.map(d=>COLS.map(c=>c[1](d)))].map(r=>r.map(v=>'"'+cell(v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+const toMD=l=>{const r=x=>'| '+x.map(v=>cell(v).replace(/\|/g,'\\|').replace(/[\r\n]+/g,' ')).join(' | ')+' |';return [r(COLS.slice(0,8).map(c=>c[0])),r(COLS.slice(0,8).map(()=>'---')),...l.map(d=>r(COLS.slice(0,8).map(c=>c[1](d))))].join('\n')};
+const slim=l=>l.map(({spectrogram_png,message,...rest})=>rest);
+const drop=$('drop'),pick=$('pick'),results=$('results');
+let items=[],nextId=1,filter='all',running=false,toastTimer;
+drop.onclick=()=>pick.click();
+drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick.click()}};
+pick.onchange=()=>{add(pick.files);pick.value=''};
+['dragover','dragenter'].forEach(e=>window.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(e=>window.addEventListener(e,ev=>{ev.preventDefault();if(e==='drop'||!ev.relatedTarget)drop.classList.remove('over')}));
+window.addEventListener('drop',ev=>{if(ev.dataTransfer&&ev.dataTransfer.files.length)add(ev.dataTransfer.files)});
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),1800)}
+async function copyText(text,msg){
+ try{
+  if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(text);
+  else{const ta=document.createElement('textarea');ta.value=text;ta.style.cssText='position:fixed;opacity:0';document.body.appendChild(ta);ta.select();const ok=document.execCommand('copy');ta.remove();if(!ok)throw new Error('copy failed')}
+  toast(msg||'Copied');
+ }catch(e){toast('Copy failed — select the text manually')}
+}
+function download(name,text,type){const a=document.createElement('a');const url=URL.createObjectURL(new Blob([text],{type}));a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+const done=()=>items.filter(i=>i.data).map(i=>i.data);
+function add(files){
+ for(const f of files){const it={id:nextId++,file:f,data:null,error:null,state:'wait'};const el=document.createElement('details');el.className='item';el.dataset.id=it.id;it.el=el;items.push(it);results.appendChild(el);render(it)}
+ if(files.length){drop.classList.add('compact');$('bar').classList.add('show');run()}
+}
+async function run(){
+ if(running)return;running=true;
+ for(;;){
+  const it=items.find(i=>i.state==='wait');if(!it)break;
+  it.state='run';render(it);progress();
+  try{
+   const fd=new FormData();fd.append('file',it.file);
+   const r=await fetch('/api/analyze',{method:'POST',body:fd});
+   const d=await r.json().catch(()=>({}));
+   if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));
+   it.data=d;it.state='done';
+  }catch(e){it.error=e.message;it.state='error'}
+  render(it);progress();
+ }
+ running=false;progress();refresh();
+}
+function progress(){
+ const total=items.length,fin=items.filter(i=>i.state==='done'||i.state==='error').length,p=$('progress');
+ if(!total||fin===total){p.classList.remove('show');return}
+ p.classList.add('show');$('ptext').textContent='Analysing '+Math.min(fin+1,total)+' of '+total+'…';$('pbar').style.width=(fin/total*100)+'%';
+}
+function segBars(d){
+ const v=d.segment_cutoffs_hz||[];if(!v.length)return '';
+ return '<div class="seg" aria-label="Cutoff per segment">'+v.map(x=>{
+  if(x==null||!Number.isFinite(Number(x)))return '<i class="na" title="no cutoff detected"></i>';
+  const n=Number(x);return '<i style="height:'+Math.max(8,Math.min(100,(n-12000)/10050*100))+'%" title="'+(n/1000).toFixed(1)+' kHz"></i>';
+ }).join('')+'</div>';
+}
+function render(it){
+ const el=it.el,d=it.data;el.hidden=false;
+ if(it.state==='wait'||it.state==='run'){el.innerHTML='<summary><span class="fname">'+esc(it.file.name)+'</span><span class="pill s-wait">'+(it.state==='run'?'analysing…':'queued')+'</span></summary>';return}
+ if(it.state==='error'){el.innerHTML='<summary><span class="fname">'+esc(it.file.name)+'</span><span class="pill s-error">'+esc(it.error)+'</span><button class="icon" data-act="retry">Retry</button><button class="icon" data-act="remove" title="Remove">✕</button></summary>';return}
+ const status=['consistent','likely_transcoded','inconclusive'].includes(d.status)?d.status:'inconclusive';
+ const lv={supporting:'✓',warning:'!',uncertain:'?',neutral:'i'};
+ const find=(d.findings||[]).map(x=>{const level=['supporting','warning','uncertain','neutral'].includes(x.level)?x.level:'neutral';return '<li><span class="lv lv-'+level+'">'+lv[level]+'</span><div><b>'+esc(x.label)+'</b><small>'+esc(x.detail)+'</small></div></li>'}).join('');
+ const spread=d.cutoff_spread_hz==null?'n/a':esc(d.cutoff_spread_hz)+' Hz';
+ el.innerHTML='<summary><span class="fname">'+esc(d.filename||it.file.name)+'</span><span class="pill s-'+status+'">'+esc(LABEL[status])+'</span><span class="num"><b>'+esc(reported(d))+'</b> → '+esc(estimate(d))+'</span><span class="num">'+esc(kHz(d.cutoff_hz))+'</span><button class="icon" data-act="copy-line" title="Copy one-line summary">Copy</button></summary>'+
+ '<div class="body"><div class="stats"><div class="stat"><small>Reported</small><b>'+esc(reported(d))+'</b><small>'+esc(d.codec)+'</small></div><div class="stat"><small>Estimate (LAME CBR-calibrated)</small><b>'+esc(estimate(d))+'</b></div><div class="stat"><small>Measured cutoff</small><b>'+esc(kHz(d.cutoff_hz))+'</b></div><div class="stat"><small>Format</small><b>'+esc(d.sample_rate)+' Hz</b><small>'+esc(dur(d.duration))+'</small></div></div>'+
+ '<p>'+esc(d.explanation||d.message||'')+'</p><ul class="find">'+find+'</ul><div class="muted">Cutoff per segment · spread '+spread+' · valid '+Math.round((d.valid_segment_ratio||0)*100)+'%</div>'+segBars(d)+
+ '<img class="spec" data-act="zoom" alt="Audio spectrogram" src="data:image/png;base64,'+(d.spectrogram_png||'')+'"><div class="actions"><button data-act="copy-line">Copy summary</button><button data-act="copy-report">Copy full report</button><button data-act="remove">Remove</button></div></div>';
+}
+results.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]');if(!b)return;e.preventDefault();
+ const it=items.find(i=>String(i.id)===b.closest('.item').dataset.id);if(!it)return;
+ const act=b.dataset.act;
+ if(act==='copy-line'&&it.data)copyText(summaryLine(it.data),'Summary copied');
+ else if(act==='copy-report'&&it.data)copyText(reportText(it.data),'Report copied');
+ else if(act==='zoom'){ $('zoom').querySelector('img').src=b.src;$('zoom').showModal() }
+ else if(act==='remove'){it.el.remove();items=items.filter(i=>i!==it);refresh();progress()}
+ else if(act==='retry'){it.state='wait';it.error=null;it.data=null;render(it);run()}
+});
+$('zoom').onclick=()=>$('zoom').close();
+function refresh(){
+ const l=done(),n=s=>l.filter(d=>d.status===s).length;
+ const defs=[['all','All '+l.length],['likely_transcoded','Likely transcoded '+n('likely_transcoded')],['inconclusive','Inconclusive '+n('inconclusive')],['consistent','Consistent '+n('consistent')]];
+ $('chips').innerHTML=defs.map(([k,t])=>'<button class="chip" data-f="'+k+'" aria-pressed="'+(filter===k)+'">'+t+'</button>').join(' ');
+ for(const it of items)if(it.data)it.el.hidden=!(filter==='all'||it.data.status===filter);
+ const mode=$('sort').value,key=i=>mode==='worst'?(RANK[i.data?.status]??3):mode==='cutoff'?(Number(i.data?.cutoff_hz)||1e12):i.id;
+ [...items].sort((a,b)=>key(a)-key(b)||a.id-b.id).forEach(i=>results.appendChild(i.el));
+ if(!items.length){$('bar').classList.remove('show');drop.classList.remove('compact')}
+}
+$('chips').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(b){filter=b.dataset.f;refresh()}});
+$('sort').onchange=refresh;
+$('copy-tsv').onclick=()=>done().length?copyText(toTSV(done()),'Table copied — paste into a spreadsheet'):toast('Nothing to copy yet');
+$('copy-md').onclick=()=>done().length?copyText(toMD(done()),'Markdown copied'):toast('Nothing to copy yet');
+$('dl-csv').onclick=()=>done().length?download('mp3check.csv',toCSV(done()),'text/csv'):toast('Nothing to export yet');
+$('dl-json').onclick=()=>done().length?download('mp3check.json',JSON.stringify(slim(done()),null,2),'application/json'):toast('Nothing to export yet');
+$('clear').onclick=()=>{items=[];results.innerHTML='';filter='all';refresh();progress()};
+</script>
+</body>
+</html>
