@@ -18,6 +18,7 @@ from app.analysis import analyze_segments, assess_file
 app = FastAPI(title="MP3Check")
 
 MAX_SECONDS = 120
+LOSSLESS = {"flac", "alac", "ape", "wavpack", "tta", "tak"}
 N_FFT, HOP = 4096, 2048
 
 
