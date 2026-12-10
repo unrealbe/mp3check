@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MP3Check</title>
+<style>
+:root{--bg:#0e0f13;--card:#171922;--fg:#e8e9ee;--mut:#8b8fa3;--ok:#3ddc97;--bad:#ff5d6c;--acc:#7c8cff}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:900px;margin:0 auto;padding:32px 16px}
+h1{margin:0 0 4px}p.sub{color:var(--mut);margin:0 0 24px}
+#drop{border:2px dashed #333852;border-radius:14px;padding:48px 16px;text-align:center;color:var(--mut);cursor:pointer;transition:.15s}
+#drop.over{border-color:var(--acc);color:var(--fg);background:#151833}
+.card{background:var(--card);border-radius:14px;padding:16px;margin-top:16px}
+.row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
+.name{font-weight:600;word-break:break-all}
+.badge{padding:2px 12px;border-radius:99px;font-weight:700;font-size:13px}
+.ok{background:#12372a;color:var(--ok)}.fake{background:#44181e;color:var(--bad)}.wait{background:#252840;color:var(--mut)}
+.stats{display:flex;gap:24px;flex-wrap:wrap;margin:12px 0;color:var(--mut)}.stats b{display:block;color:var(--fg);font-size:18px}
+img{width:100%;border-radius:8px;display:block}
+</style></head><body><main>
+<h1>MP3Check</h1>
+<p class="sub">Is it really what it claims to be? Drop audio files to check.</p>
+<div id="drop">Drop files here or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
+<div id="results"></div>
+<script>
+const drop=document.getElementById('drop'),pick=document.getElementById('pick'),results=document.getElementById('results');
+drop.onclick=()=>pick.click();
+pick.onchange=()=>handle(pick.files);
+['dragover','dragenter'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('over')}));
+drop.addEventListener('drop',ev=>handle(ev.dataTransfer.files));
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function handle(files){
+  for(const f of files){
+    const card=document.createElement('div');card.className='card';
+    card.innerHTML=`<div class="row"><span class="name">${esc(f.name)}</span><span class="badge wait">analysing…</span></div>`;
+    results.prepend(card);
+    try{
+      const fd=new FormData();fd.append('file',f);
+      const r=await fetch('/api/analyze',{method:'POST',body:fd});
+      const d=await r.json();
+      if(!r.ok)throw new Error(d.detail||'failed');
+      card.innerHTML=`<div class="row"><span class="name">${esc(d.filename)}</span>
+        <span class="badge ${d.status}">${d.status==='ok'?'LOOKS GOOD':'SUSPECT'}</span></div>
+        <div class="stats">
+         <span>Claimed bitrate<b>${d.claimed_kbps?d.claimed_kbps+' kbps':'n/a'} · ${esc(d.codec)}</b></span>
+         <span>Estimated source<b>${d.estimated_kbps?'~'+d.estimated_kbps+' kbps':'full band'}</b></span>
+         <span>Cutoff<b>${(d.cutoff_hz/1000).toFixed(1)} kHz</b></span>
+         <span>Sample rate<b>${d.sample_rate} Hz</b></span></div>
+        <p>${esc(d.message)}</p>
+        <img alt="Audio spectrogram" src="data:image/png;base64,${d.spectrogram_png}">`;
+    }catch(e){card.innerHTML=`<div class="row"><span class="name">${esc(f.name)}</span><span class="badge fake">${esc(e.message)}</span></div>`}
+  }
+}
+</script></main></body></html>
