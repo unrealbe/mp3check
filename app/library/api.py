@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.library.scanner import ScanBusy, ScanError
@@ -100,35 +101,56 @@ def make_router(get_library):
 
     def _export_rows(status, q, sort, order):
         lib = get_library()
-        rows, _ = lib.db.list_files(status, q, sort, order, None, 0, with_result=True)
-        out = []
-        for r in rows:
-            item = _item(lib, r)
-            detail = json.loads(r["result_json"]) if r["result_json"] else {}
-            out.append({**{k: item.get(k) for k in EXPORT_FIELDS if k != "explanation"},
-                        "explanation": detail.get("explanation"), "findings": detail.get("findings")})
-        return out
+        offset = 0
+        while True:
+            rows, _ = lib.db.list_files(status, q, sort, order, 500, offset, with_result=True)
+            if not rows:
+                break
+            for r in rows:
+                item = _item(lib, r)
+                detail = json.loads(r["result_json"]) if r["result_json"] else {}
+                yield {**{k: item.get(k) for k in EXPORT_FIELDS if k != "explanation"},
+                       "explanation": detail.get("explanation"), "findings": detail.get("findings")}
+            offset += len(rows)
+
+    Sort = Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"]
+    Order = Literal["asc", "desc"]
 
     @router.get("/export.json")
-    def export_json(status: str | None = None, q: str | None = None, sort: str = "path", order: str = "asc"):
-        return Response(json.dumps(_export_rows(status, q, sort, order), indent=2),
-                        media_type="application/json",
-                        headers={"Content-Disposition": "attachment; filename=mp3check-library.json"})
+    def export_json(status: str | None = None, q: str | None = None, sort: Sort = "path", order: Order = "asc"):
+        def generate():
+            yield "["
+            first = True
+            for row in _export_rows(status, q, sort, order):
+                if not first:
+                    yield ","
+                yield json.dumps(row, ensure_ascii=False)
+                first = False
+            yield "]"
+        return StreamingResponse(generate(), media_type="application/json",
+                                 headers={"Content-Disposition": "attachment; filename=mp3check-library.json"})
 
     @router.get("/export.csv")
-    def export_csv(status: str | None = None, q: str | None = None, sort: str = "path", order: str = "asc"):
-        buf = io.StringIO()
-        writer = csv.DictWriter(buf, fieldnames=EXPORT_FIELDS, extrasaction="ignore")
-        writer.writeheader()
-        for row in _export_rows(status, q, sort, order):
-            # Prevent spreadsheet formula execution from filesystem-controlled text.
-            safe = {
-                key: ("'" + value if isinstance(value, str)
-                      and value.lstrip(" \\t\\r\\n")[:1] in ("=", "+", "-", "@") else value)
-                for key, value in row.items()
-            }
-            writer.writerow(safe)
-        return Response(buf.getvalue(), media_type="text/csv",
-                        headers={"Content-Disposition": "attachment; filename=mp3check-library.csv"})
+    def export_csv(status: str | None = None, q: str | None = None, sort: Sort = "path", order: Order = "asc"):
+        def generate():
+            buf = io.StringIO()
+            writer = csv.DictWriter(buf, fieldnames=EXPORT_FIELDS, extrasaction="ignore")
+            writer.writeheader()
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+            for row in _export_rows(status, q, sort, order):
+                # Prevent spreadsheet formula execution from filesystem-controlled text.
+                safe = {
+                    key: ("'" + value if isinstance(value, str)
+                          and value.lstrip(" \\t\\r\\n")[:1] in ("=", "+", "-", "@") else value)
+                    for key, value in row.items()
+                }
+                writer.writerow(safe)
+                yield buf.getvalue()
+                buf.seek(0)
+                buf.truncate(0)
+        return StreamingResponse(generate(), media_type="text/csv",
+                                 headers={"Content-Disposition": "attachment; filename=mp3check-library.csv"})
 
     return router
