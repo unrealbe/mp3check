@@ -1,0 +1,116 @@
+"""HTTP API for the library scanner (read-only with respect to the music files)."""
+import csv
+import io
+import json
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel
+
+from app.library.scanner import ScanBusy, ScanError
+
+EXPORT_FIELDS = ["path", "status", "reported_bitrate_kbps", "estimated_source_bitrate_kbps", "cutoff_hz",
+                 "codec", "vbr", "sample_rate", "duration_s", "analyzed_at", "explanation", "error"]
+
+
+class ScanRequest(BaseModel):
+    path: str | None = None
+
+
+def _item(lib, row):
+    p = Path(row["path"])
+    try:
+        rel = str(p.relative_to(lib.root.resolve()))
+    except ValueError:
+        rel = str(p)
+    return {
+        "id": row["id"], "path": rel, "status": row["status"],
+        "reported_bitrate_kbps": row["reported_kbps"], "estimated_source_bitrate_kbps": row["estimated_kbps"],
+        "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
+        "vbr": None if row["vbr"] is None else bool(row["vbr"]),
+        "sample_rate": row["sample_rate"], "duration_s": row["duration"],
+        "analyzed_at": row["analyzed_at"], "error": row["error"],
+    }
+
+
+def make_router(get_library):
+    router = APIRouter(prefix="/api/library", tags=["library"])
+
+    @router.get("")
+    def overview():
+        lib = get_library()
+        return {"root": str(lib.root), "root_exists": lib.root.is_dir(), "counts": lib.db.counts(),
+                "scan": lib.manager.status(), "last_scan": lib.db.last_scan()}
+
+    @router.post("/scan", status_code=202)
+    def start_scan(body: ScanRequest | None = None):
+        try:
+            get_library().manager.start(body.path if body else None)
+        except ScanBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ScanError as exc:
+            raise HTTPException(400, str(exc))
+        return get_library().manager.status()
+
+    @router.get("/scan")
+    def scan_status():
+        return get_library().manager.status()
+
+    @router.post("/scan/cancel")
+    def cancel_scan():
+        get_library().manager.cancel()
+        return get_library().manager.status()
+
+    @router.get("/files")
+    def files(status: str | None = None, q: str | None = None, sort: str = "path", order: str = "asc",
+              limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+        lib = get_library()
+        rows, total = lib.db.list_files(status, q, sort, order, limit, offset)
+        return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, r) for r in rows]}
+
+    @router.get("/files/{file_id}")
+    def file_detail(file_id: int):
+        lib = get_library()
+        row = lib.db.get(file_id)
+        if not row:
+            raise HTTPException(404, "Unknown file id")
+        result = json.loads(row["result_json"]) if row["result_json"] else None
+        return {**_item(lib, row), "result": result}
+
+    @router.get("/files/{file_id}/spectrogram.png")
+    def spectrogram(file_id: int):
+        lib = get_library()
+        row = lib.db.get(file_id)
+        if not row:
+            raise HTTPException(404, "Unknown file id")
+        if not Path(row["path"]).is_file():
+            raise HTTPException(404, "File no longer exists")
+        return Response(lib.spectrogram_fn(row["path"]), media_type="image/png")
+
+    def _export_rows(status, q, sort, order):
+        lib = get_library()
+        rows, _ = lib.db.list_files(status, q, sort, order, None, 0, with_result=True)
+        out = []
+        for r in rows:
+            item = _item(lib, r)
+            detail = json.loads(r["result_json"]) if r["result_json"] else {}
+            out.append({**{k: item.get(k) for k in EXPORT_FIELDS if k != "explanation"},
+                        "explanation": detail.get("explanation"), "findings": detail.get("findings")})
+        return out
+
+    @router.get("/export.json")
+    def export_json(status: str | None = None, q: str | None = None, sort: str = "path", order: str = "asc"):
+        return Response(json.dumps(_export_rows(status, q, sort, order), indent=2),
+                        media_type="application/json",
+                        headers={"Content-Disposition": "attachment; filename=mp3check-library.json"})
+
+    @router.get("/export.csv")
+    def export_csv(status: str | None = None, q: str | None = None, sort: str = "path", order: str = "asc"):
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=EXPORT_FIELDS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(_export_rows(status, q, sort, order))
+        return Response(buf.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": "attachment; filename=mp3check-library.csv"})
+
+    return router
