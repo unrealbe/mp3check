@@ -28,15 +28,21 @@ def analyzer_version():
     return hashlib.sha1(payload.encode()).hexdigest()[:10]
 
 
+def _raise_walk_error(error):
+    raise error
+
+
 def iter_audio_files(root):
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    # A partial traversal must fail the scan: pruning after an unreadable subtree
+    # could otherwise erase valid records from the index.
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_raise_walk_error):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(SKIP_PREFIXES))
         for name in sorted(filenames):
             path = Path(dirpath) / name
             # Do not follow file symlinks: a link inside the library could point outside it.
             if path.is_symlink():
                 continue
-            if not name.startswith(SKIP_PREFIXES) and path.suffix.lower() in AUDIO_EXT:
+            if not name.startswith(".") and path.suffix.lower() in AUDIO_EXT:
                 yield path
 
 
@@ -111,10 +117,10 @@ class ScanManager:
                     final = "cancelled"
                     break
                 key = str(path)
-                seen.add(key)
                 self._set(current=str(path.relative_to(self.root.resolve())) if self.root.resolve() in path.parents else path.name)
                 try:
                     st = path.stat()
+                    seen.add(key)
                     prev = self.db.stamp(key)
                     if (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
                             and prev["analyzer_version"] == version and prev["error"] is None):
@@ -122,17 +128,23 @@ class ScanManager:
                     else:
                         try:
                             result = self.analyze_fn(key)
-                            # Re-stat after analysis so a concurrently changed file is re-analysed next time.
+                            # Do not associate an analysis with a file version that changed mid-run.
                             after = path.stat()
-                            self.db.save_result(key, after.st_size, after.st_mtime_ns, version, result)
-                            self._inc("analyzed")
+                            if (after.st_size, after.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
+                                self.db.save_error(key, st.st_size, st.st_mtime_ns, version,
+                                                   "File changed during analysis; retry on next scan.")
+                                self._inc("errors")
+                            else:
+                                self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result)
+                                self._inc("analyzed")
                         except Exception as exc:
                             self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc))
                             self._inc("errors")
                 except OSError:
                     self._inc("errors")
                 self._inc("done")
-            if final == "done":
+            # An empty/missing mount must never be interpreted as "everything deleted".
+            if final == "done" and files:
                 self._set(removed=self.db.remove_missing(seen, str(target)))
         except Exception as exc:
             final = "error"
