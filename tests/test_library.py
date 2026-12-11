@@ -200,6 +200,7 @@ def test_cancel_stops_between_files_without_pruning_unseen_rows(tmp_path):
     assert scan(lib)["state"] == "done"
     missing = root / "4.mp3"
     missing.unlink()
+    touch(root / "0.mp3", b"changed")  # Force an analysis while cancellation is enabled.
     cancel["enabled"] = True
     state = scan(lib)
     assert state["state"] == "cancelled"
