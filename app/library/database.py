@@ -64,7 +64,14 @@ class Database:
         with self._lock:
             if str(path) != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(SCHEMA)
+            # A process restart can leave a scan marked as running forever.
+            self._conn.execute(
+                "UPDATE scans SET state='interrupted', finished_at=? WHERE state='running'",
+                (now(),),
+            )
+            self._conn.commit()
 
     def _all(self, sql, args=()):
         with self._lock:
@@ -110,8 +117,11 @@ class Database:
     def remove_missing(self, seen, under):
         """Delete rows below under whose files were not seen in a completed scan."""
         prefix = under.rstrip("/") + "/"
-        gone = [r["id"] for r in self._all("SELECT id, path FROM files")
-                if (r["path"] == under or r["path"].startswith(prefix)) and r["path"] not in seen]
+        rows = self._all(
+            "SELECT id, path FROM files WHERE path = ? OR substr(path, 1, ?) = ?",
+            (under, len(prefix), prefix),
+        )
+        gone = [r["id"] for r in rows if r["path"] not in seen]
         for i in range(0, len(gone), 500):
             chunk = gone[i:i + 500]
             self._run(f"DELETE FROM files WHERE id IN ({','.join('?' * len(chunk))})", chunk)
