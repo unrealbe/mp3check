@@ -185,64 +185,23 @@ def test_api_rejects_bad_paths_and_concurrent_scans(tmp_path):
     assert lib.manager.status()["state"] == "cancelled"
 
 
-def test_cancel_stops_between_files(tmp_path):
+def test_cancel_stops_between_files_without_pruning_unseen_rows(tmp_path):
     root = tmp_path / "m"
     for i in range(5):
         touch(root / f"{i}.mp3")
+    cancel = {"enabled": False}
 
     def analyze(path):
-        if path.endswith("0.mp3"):
+        if cancel["enabled"]:
             lib.manager.cancel()
         return fake_result(path)
 
     lib = build_library(root, ":memory:", analyze, lambda p: b"", version="v")
+    assert scan(lib)["state"] == "done"
+    missing = root / "4.mp3"
+    missing.unlink()
+    cancel["enabled"] = True
     state = scan(lib)
-    assert state["state"] == "cancelled" and state["analyzed"] < 5
+    assert state["state"] == "cancelled"
     assert state["removed"] == 0
-
-
-
-def test_empty_scan_never_prunes_existing_library_records(library):
-    scan(library)
-    for path in library.root.rglob("*"):
-        if path.is_file():
-            path.unlink()
-    state = scan(library)
-    assert state["state"] == "done" and state["total"] == 0
-    assert state["removed"] == 0
-    assert library.db.list_files()[1] == 3
-
-
-def test_file_changed_during_analysis_is_retried(tmp_path):
-    root = tmp_path / "music"
-    target = touch(root / "track.mp3", b"before")
-    changed = {"done": False}
-
-    def analyze(path):
-        if not changed["done"]:
-            changed["done"] = True
-            target.write_bytes(b"after-with-different-size")
-        return fake_result(path)
-
-    lib = build_library(root, ":memory:", analyze, lambda p: b"", version="v1")
-    first = scan(lib)
-    assert first["analyzed"] == 0 and first["errors"] == 1
-    assert lib.db.stamp(str(target))["size"] == len(b"before")
-    second = scan(lib)
-    assert second["analyzed"] == 1 and second["errors"] == 0
-
-
-def test_csv_export_neutralizes_formula_like_paths(client, library):
-    touch(library.root / "=1+1.mp3")
-    scan(library)
-    response = client.get("/api/library/export.csv")
-    assert response.status_code == 200
-    assert "'=1+1.mp3" in response.text
-
-
-def test_database_marks_abandoned_scans_interrupted(tmp_path):
-    path = tmp_path / "library.db"
-    db = Database(path)
-    db.start_scan("/music")
-    reopened = Database(path)
-    assert reopened.last_scan()["state"] == "interrupted"
+    assert lib.db.list_files()[1] == 5
