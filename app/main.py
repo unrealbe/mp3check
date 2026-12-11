@@ -1,11 +1,11 @@
 import base64
-import functools
 import io
 import json
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 
 import matplotlib
 matplotlib.use("Agg")
@@ -179,12 +179,22 @@ def analyze(file: UploadFile = File(...)):
         os.unlink(path)
 
 
-@functools.lru_cache(maxsize=1)
+_library_instance = None
+_library_lock = threading.Lock()
+
+
 def get_library():
-    """Open the library database lazily on the first library request."""
-    return build_library(os.environ.get("MP3CHECK_LIBRARY", "/music"),
-                         os.environ.get("MP3CHECK_DB", "/data/mp3check.db"),
-                         analyze_path, spectrogram_png)
+    """Open one shared library instance, even under concurrent first requests."""
+    global _library_instance
+    if _library_instance is None:
+        with _library_lock:
+            if _library_instance is None:
+                _library_instance = build_library(
+                    os.environ.get("MP3CHECK_LIBRARY", "/music"),
+                    os.environ.get("MP3CHECK_DB", "/data/mp3check.db"),
+                    analyze_path, spectrogram_png,
+                )
+    return _library_instance
 
 
 app.include_router(make_library_router(get_library))
