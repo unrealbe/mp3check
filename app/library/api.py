@@ -143,7 +143,7 @@ def make_router(get_library):
                 # Prevent spreadsheet formula execution from filesystem-controlled text.
                 safe = {
                     key: ("'" + value if isinstance(value, str)
-                          and value.lstrip(" \\t\\r\\n")[:1] in ("=", "+", "-", "@") else value)
+                          and value.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@") else value)
                     for key, value in row.items()
                 }
                 writer.writerow(safe)
