@@ -140,8 +140,12 @@ class ScanManager:
                         except Exception as exc:
                             self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc))
                             self._inc("errors")
-                except OSError:
+                except OSError as exc:
+                    # Do not prune rows if a discovered file could not be inspected.
+                    final = "error"
+                    self._set(error=f"Could not stat {key}: {_message(exc)}")
                     self._inc("errors")
+                    break
                 self._inc("done")
             # An empty/missing mount must never be interpreted as "everything deleted".
             if final == "done" and files:
