@@ -147,8 +147,12 @@ class ScanManager:
                     self._inc("errors")
                     break
                 self._inc("done")
-            # An empty/missing mount must never be interpreted as "everything deleted".
-            if final == "done" and files:
+            # A cancellation during the final file still makes this scan incomplete.
+            if final == "done" and self._cancel.is_set():
+                final = "cancelled"
+            # An empty root may be an unmounted NAS share; never prune it automatically.
+            # Empty subfolders are safe to reconcile because the parent library was resolved.
+            if final == "done" and (files or target != self.root.resolve()):
                 self._set(removed=self.db.remove_missing(seen, str(target)))
         except Exception as exc:
             final = "error"
