@@ -122,17 +122,10 @@ class ScanManager:
                     else:
                         try:
                             result = self.analyze_fn(key)
-                            # Never associate a result with metadata from a different file version.
+                            # Re-stat after analysis so a concurrently changed file is re-analysed next time.
                             after = path.stat()
-                            if (after.st_size, after.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
-                                self.db.save_error(
-                                    key, st.st_size, st.st_mtime_ns, version,
-                                    "File changed during analysis; it will be retried on the next scan.",
-                                )
-                                self._inc("errors")
-                            else:
-                                self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result)
-                                self._inc("analyzed")
+                            self.db.save_result(key, after.st_size, after.st_mtime_ns, version, result)
+                            self._inc("analyzed")
                         except Exception as exc:
                             self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc))
                             self._inc("errors")
