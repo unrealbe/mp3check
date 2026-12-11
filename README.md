@@ -83,9 +83,8 @@ SQLite should be kept on a local filesystem volume, not NFS/SMB, because SQLite 
 
 - [x] Add segmented spectral measurements and structured evidence-based assessments.
 - [x] Add initial automated tests and GitHub Actions CI.
-- [x] Validate the current detector against a small labelled four-source real-music corpus.
+- [ ] Validate detection against a broader labelled corpus of genuine encodes and transcodes.
 - [x] Add a read-only library scanner with incremental scans, SQLite and exports.
-- [ ] Expand validation to a broader corpus of genuine encodes and transcodes.
 - [ ] Calibrate additional encoders, VBR profiles and sample rates.
 - [ ] Add a collection dashboard, filtering and suspicious-file reports.
 - [ ] Add duplicate detection and richer audio-quality diagnostics.
