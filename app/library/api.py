@@ -83,15 +83,9 @@ def make_router(get_library):
         row = lib.db.get(file_id)
         if not row:
             raise HTTPException(404, "Unknown file id")
-        candidate = Path(row["path"])
-        root = lib.root.resolve()
-        try:
-            resolved = candidate.resolve(strict=True)
-        except OSError:
+        if not Path(row["path"]).is_file():
             raise HTTPException(404, "File no longer exists")
-        if candidate.is_symlink() or root not in resolved.parents or not resolved.is_file():
-            raise HTTPException(404, "File is outside the library or no longer available")
-        return Response(lib.spectrogram_fn(str(resolved)), media_type="image/png")
+        return Response(lib.spectrogram_fn(row["path"]), media_type="image/png")
 
     def _export_rows(status, q, sort, order):
         lib = get_library()
