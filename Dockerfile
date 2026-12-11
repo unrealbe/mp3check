@@ -11,6 +11,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
+ENV MP3CHECK_LIBRARY=/music \
+    MP3CHECK_DB=/data/mp3check.db
+RUN mkdir -p /data
+VOLUME ["/data"]
+
 EXPOSE 8000
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -1,0 +1,156 @@
+"""HTTP API for the library scanner (read-only with respect to the music files)."""
+import csv
+import io
+import json
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from app.library.scanner import ScanBusy, ScanError
+
+EXPORT_FIELDS = ["path", "status", "reported_bitrate_kbps", "estimated_source_bitrate_kbps", "cutoff_hz",
+                 "codec", "vbr", "sample_rate", "duration_s", "analyzed_at", "explanation", "error"]
+
+
+class ScanRequest(BaseModel):
+    path: str | None = None
+
+
+def _item(lib, row):
+    p = Path(row["path"])
+    try:
+        rel = str(p.relative_to(lib.root.resolve()))
+    except ValueError:
+        rel = str(p)
+    return {
+        "id": row["id"], "path": rel, "status": row["status"],
+        "reported_bitrate_kbps": row["reported_kbps"], "estimated_source_bitrate_kbps": row["estimated_kbps"],
+        "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
+        "vbr": None if row["vbr"] is None else bool(row["vbr"]),
+        "sample_rate": row["sample_rate"], "duration_s": row["duration"],
+        "analyzed_at": row["analyzed_at"], "error": row["error"],
+    }
+
+
+def make_router(get_library):
+    router = APIRouter(prefix="/api/library", tags=["library"])
+
+    @router.get("")
+    def overview():
+        lib = get_library()
+        return {"root": str(lib.root), "root_exists": lib.root.is_dir(), "counts": lib.db.counts(),
+                "scan": lib.manager.status(), "last_scan": lib.db.last_scan()}
+
+    @router.post("/scan", status_code=202)
+    def start_scan(body: ScanRequest | None = None):
+        try:
+            get_library().manager.start(body.path if body else None)
+        except ScanBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        return get_library().manager.status()
+
+    @router.get("/scan")
+    def scan_status():
+        return get_library().manager.status()
+
+    @router.post("/scan/cancel")
+    def cancel_scan():
+        get_library().manager.cancel()
+        return get_library().manager.status()
+
+    @router.get("/files")
+    def files(status: str | None = None, q: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
+              limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+        lib = get_library()
+        rows, total = lib.db.list_files(status, q, sort, order, limit, offset)
+        return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, r) for r in rows]}
+
+    @router.get("/files/{file_id}")
+    def file_detail(file_id: int):
+        if file_id < 1 or file_id > 9223372036854775807:
+            raise HTTPException(404, "Unknown file id")
+        lib = get_library()
+        row = lib.db.get(file_id)
+        if not row:
+            raise HTTPException(404, "Unknown file id")
+        result = json.loads(row["result_json"]) if row["result_json"] else None
+        return {**_item(lib, row), "result": result}
+
+    @router.get("/files/{file_id}/spectrogram.png")
+    def spectrogram(file_id: int):
+        if file_id < 1 or file_id > 9223372036854775807:
+            raise HTTPException(404, "Unknown file id")
+        lib = get_library()
+        row = lib.db.get(file_id)
+        if not row:
+            raise HTTPException(404, "Unknown file id")
+        candidate = Path(row["path"])
+        root = lib.root.resolve()
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise HTTPException(404, "File no longer exists")
+        if candidate.is_symlink() or root not in resolved.parents or not resolved.is_file():
+            raise HTTPException(404, "File is outside the library or no longer available")
+        return Response(lib.spectrogram_fn(str(resolved)), media_type="image/png")
+
+    def _export_rows(status, q, sort, order):
+        lib = get_library()
+        offset = 0
+        while True:
+            rows, _ = lib.db.list_files(status, q, sort, order, 500, offset, with_result=True)
+            if not rows:
+                break
+            for r in rows:
+                item = _item(lib, r)
+                detail = json.loads(r["result_json"]) if r["result_json"] else {}
+                yield {**{k: item.get(k) for k in EXPORT_FIELDS if k != "explanation"},
+                       "explanation": detail.get("explanation"), "findings": detail.get("findings")}
+            offset += len(rows)
+
+    Sort = Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"]
+    Order = Literal["asc", "desc"]
+
+    @router.get("/export.json")
+    def export_json(status: str | None = None, q: str | None = None, sort: Sort = "path", order: Order = "asc"):
+        def generate():
+            yield "["
+            first = True
+            for row in _export_rows(status, q, sort, order):
+                if not first:
+                    yield ","
+                yield json.dumps(row, ensure_ascii=False)
+                first = False
+            yield "]"
+        return StreamingResponse(generate(), media_type="application/json",
+                                 headers={"Content-Disposition": "attachment; filename=mp3check-library.json"})
+
+    @router.get("/export.csv")
+    def export_csv(status: str | None = None, q: str | None = None, sort: Sort = "path", order: Order = "asc"):
+        def generate():
+            buf = io.StringIO()
+            writer = csv.DictWriter(buf, fieldnames=EXPORT_FIELDS, extrasaction="ignore")
+            writer.writeheader()
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+            for row in _export_rows(status, q, sort, order):
+                # Prevent spreadsheet formula execution from filesystem-controlled text.
+                safe = {
+                    key: ("'" + value if isinstance(value, str)
+                          and value.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@") else value)
+                    for key, value in row.items()
+                }
+                writer.writerow(safe)
+                yield buf.getvalue()
+                buf.seek(0)
+                buf.truncate(0)
+        return StreamingResponse(generate(), media_type="text/csv",
+                                 headers={"Content-Disposition": "attachment; filename=mp3check-library.csv"})
+
+    return router

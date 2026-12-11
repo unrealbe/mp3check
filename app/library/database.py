@@ -1,0 +1,167 @@
+"""SQLite storage for library scan results.
+
+Keep the database file on a local volume (not NFS/SMB): SQLite locking is
+unreliable on network filesystems.
+"""
+import json
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS files(
+  id INTEGER PRIMARY KEY,
+  path TEXT UNIQUE NOT NULL,
+  size INTEGER NOT NULL,
+  mtime_ns INTEGER NOT NULL,
+  analyzer_version TEXT,
+  analyzed_at TEXT,
+  status TEXT,
+  reported_kbps INTEGER,
+  estimated_kbps INTEGER,
+  cutoff_hz INTEGER,
+  codec TEXT,
+  vbr INTEGER,
+  sample_rate INTEGER,
+  duration REAL,
+  error TEXT,
+  result_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_files_status ON files(status);
+CREATE TABLE IF NOT EXISTS scans(
+  id INTEGER PRIMARY KEY,
+  target TEXT, state TEXT, started_at TEXT, finished_at TEXT,
+  total INTEGER, analyzed INTEGER, skipped INTEGER, errors INTEGER, removed INTEGER
+);
+"""
+
+SORTS = {
+    "path": "path COLLATE NOCASE",
+    "status": "status",
+    "reported_kbps": "reported_kbps",
+    "estimated_kbps": "estimated_kbps",
+    "cutoff_hz": "cutoff_hz",
+    "analyzed_at": "analyzed_at",
+    "duration": "duration",
+    "suspicion": "CASE status WHEN 'likely_transcoded' THEN 0 WHEN 'inconclusive' THEN 1 WHEN 'error' THEN 2 ELSE 3 END",
+}
+COLUMNS = ("id, path, size, status, reported_kbps, estimated_kbps, cutoff_hz, codec, vbr, "
+           "sample_rate, duration, analyzed_at, error")
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Database:
+    def __init__(self, path):
+        if str(path) != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        with self._lock:
+            if str(path) != ":memory:":
+                self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA busy_timeout=5000")
+            self._conn.executescript(SCHEMA)
+            # A process restart can leave a scan marked as running forever.
+            self._conn.execute(
+                "UPDATE scans SET state='interrupted', finished_at=? WHERE state='running'",
+                (now(),),
+            )
+            self._conn.commit()
+
+    def _all(self, sql, args=()):
+        with self._lock:
+            return self._conn.execute(sql, args).fetchall()
+
+    def _run(self, sql, args=()):
+        with self._lock:
+            cur = self._conn.execute(sql, args)
+            self._conn.commit()
+            return cur
+
+    def stamp(self, path):
+        rows = self._all("SELECT size, mtime_ns, analyzer_version, error FROM files WHERE path=?", (path,))
+        return rows[0] if rows else None
+
+    def _upsert(self, path, size, mtime_ns, version, **cols):
+        values = {"path": path, "size": size, "mtime_ns": mtime_ns, "analyzer_version": version,
+                  "analyzed_at": now(), "status": None, "reported_kbps": None, "estimated_kbps": None,
+                  "cutoff_hz": None, "codec": None, "vbr": None, "sample_rate": None, "duration": None,
+                  "error": None, "result_json": None, **cols}
+        names = list(values)
+        updates = ", ".join(f"{n}=excluded.{n}" for n in names if n != "path")
+        self._run(
+            f"INSERT INTO files({', '.join(names)}) VALUES({', '.join('?' * len(names))}) "
+            f"ON CONFLICT(path) DO UPDATE SET {updates}",
+            [values[n] for n in names],
+        )
+
+    def save_result(self, path, size, mtime_ns, version, result):
+        vbr = result.get("vbr")
+        self._upsert(
+            path, size, mtime_ns, version,
+            status=result.get("status"), reported_kbps=result.get("claimed_kbps"),
+            estimated_kbps=result.get("estimated_kbps"), cutoff_hz=result.get("cutoff_hz"),
+            codec=result.get("codec"), vbr=None if vbr is None else int(bool(vbr)),
+            sample_rate=result.get("sample_rate"), duration=result.get("duration"),
+            result_json=json.dumps(result, default=str),
+        )
+
+    def save_error(self, path, size, mtime_ns, version, message):
+        self._upsert(path, size, mtime_ns, version, status="error", error=str(message)[:500])
+
+    def remove_missing(self, seen, under):
+        """Delete rows below under whose files were not seen in a completed scan."""
+        prefix = under.rstrip("/") + "/"
+        rows = self._all(
+            "SELECT id, path FROM files WHERE path = ? OR substr(path, 1, ?) = ?",
+            (under, len(prefix), prefix),
+        )
+        gone = [r["id"] for r in rows if r["path"] not in seen]
+        for i in range(0, len(gone), 500):
+            chunk = gone[i:i + 500]
+            self._run(f"DELETE FROM files WHERE id IN ({','.join('?' * len(chunk))})", chunk)
+        return len(gone)
+
+    def get(self, file_id):
+        rows = self._all("SELECT *, id FROM files WHERE id=?", (file_id,))
+        return rows[0] if rows else None
+
+    def counts(self):
+        return {r["status"] or "unknown": r["n"] for r in
+                self._all("SELECT status, COUNT(*) AS n FROM files GROUP BY status")}
+
+    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False):
+        where, args = [], []
+        if status:
+            where.append("status = ?")
+            args.append(status)
+        if q:
+            where.append("path LIKE ? ESCAPE '\\'")
+            args.append("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        key = SORTS.get(sort, SORTS["path"])
+        direction = "DESC" if str(order).lower() == "desc" else "ASC"
+        total = self._all(f"SELECT COUNT(*) AS n FROM files{clause}", args)[0]["n"]
+        limit_sql = " LIMIT ? OFFSET ?" if limit is not None else ""
+        extra = [limit, offset] if limit is not None else []
+        columns = COLUMNS + ", result_json" if with_result else COLUMNS
+        rows = self._all(f"SELECT {columns} FROM files{clause} ORDER BY {key} {direction}, id{limit_sql}", args + extra)
+        return rows, total
+
+    def start_scan(self, target):
+        return self._run("INSERT INTO scans(target, state, started_at) VALUES(?, 'running', ?)",
+                         (target, now())).lastrowid
+
+    def finish_scan(self, scan_id, state, stats):
+        self._run("UPDATE scans SET state=?, finished_at=?, total=?, analyzed=?, skipped=?, errors=?, removed=? WHERE id=?",
+                  (state, now(), stats.get("total"), stats.get("analyzed"), stats.get("skipped"),
+                   stats.get("errors"), stats.get("removed"), scan_id))
+
+    def last_scan(self):
+        rows = self._all("SELECT * FROM scans ORDER BY id DESC LIMIT 1")
+        return dict(rows[0]) if rows else None

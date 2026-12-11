@@ -13,6 +13,7 @@ MP3Check helps you investigate whether an audio file's spectrum is consistent wi
 - Decode up to 120 seconds for analysis.
 - Generate a spectrogram and detect a steep, sustained high-frequency cliff rather than ordinary gradual spectral roll-off.
 - Compare eligible MP3 files with a limited LAME CBR calibration profile.
+- Scan a mounted music library read-only, with persistent SQLite results and incremental rescans.
 - Run locally using Docker Compose or Synology Container Manager; no application account or cloud service required.
 
 ## Quick start
@@ -46,31 +47,51 @@ MP3Check detects an encoder-style low-pass as a steep spectral cliff and compare
 - Other encoders (FhG, iTunes, etc.), earlier filtering or processing can move the cutoff.
 - 96k/112k and 224k/256k produce similar cutoffs in the current calibration and cannot reliably be distinguished.
 - AAC/Opus and lossless files are never given an MP3 bitrate estimate.
-- The current calibration is based on controlled test signals. It must be validated against a broader corpus of real music before its tier boundaries are treated as robust.
+- The current calibration is based on controlled test signals and a small labelled real-music test set. It must be validated against a broader corpus before its tier boundaries are treated as robust.
 
 Generate a controlled test set with `bash scripts/make_testset.sh [source.flac] [outdir]`, then evaluate it with `python scripts/evaluate_testset.py [outdir]`. The evaluator checks only file types with explicit expectations; an arbitrary source FLAC is not assumed to have no spectral cliff.
+
+## Library scanning (API)
+
+Mount your music read-only at `/music` and keep `/data` on a persistent local volume. MP3Check never writes to, renames, moves or deletes music files. Scan results and metadata are stored separately in SQLite at `/data/mp3check.db`.
+
+Example requests:
+
+```bash
+curl -X POST localhost:8081/api/library/scan
+curl -X POST localhost:8081/api/library/scan \
+  -H 'content-type: application/json' -d '{"path":"Artist/Album"}'
+curl localhost:8081/api/library
+curl 'localhost:8081/api/library/files?status=likely_transcoded&sort=suspicion&limit=50'
+curl -OJ 'localhost:8081/api/library/export.csv?status=likely_transcoded'
+```
+
+Rescans are incremental: files with the same size, modification time and analyzer version are skipped. A change to the detection constants or analyzer revision triggers re-analysis. Hidden folders and Synology `@eaDir` / `#recycle` folders are ignored. File symlinks are skipped so a link cannot make the scanner read outside the library root. Missing-file records are removed only after a completed scan, never after a cancelled or failed scan.
+
+The API provides an overview, scan start/status/cancel, file listing with filters/search/sorting/pagination, per-file details, on-demand spectrograms, and JSON/CSV exports. Interactive API documentation is available at `/docs`.
+
+SQLite should be kept on a local filesystem volume, not NFS/SMB, because SQLite locking may be unreliable on network filesystems.
 
 ## Current limitations
 
 - The analysis uses only the first 120 seconds.
 - The bitrate lookup is a heuristic based on a limited LAME CBR calibration.
 - A full-band spectrum does not prove a file is lossless.
-- The current implementation is a single-file analysis workflow; library scanning and persistent history are not implemented yet.
+- The library scanner currently exposes its functionality through an API; a dedicated collection dashboard is not implemented yet.
 
 ## Roadmap
 
 - [x] Add segmented spectral measurements and structured evidence-based assessments.
 - [x] Add initial automated tests and GitHub Actions CI.
-- [ ] Validate detection against a labelled corpus of known real-music encodes and transcodes.
+- [ ] Validate detection against a broader labelled corpus of genuine encodes and transcodes.
+- [x] Add a read-only library scanner with incremental scans, SQLite and exports.
 - [ ] Calibrate additional encoders, VBR profiles and sample rates.
-- [ ] Add a library scanner with read-only music-folder mounting and SQLite.
-- [ ] Add collection dashboard, filtering and suspicious-file reports.
+- [ ] Add a collection dashboard, filtering and suspicious-file reports.
 - [ ] Add duplicate detection and richer audio-quality diagnostics.
-- [ ] Explore MusicBrainz integration and user-controlled replacement/ripping workflows.
 
 ## Synology Container Manager
 
-Create a Project and use the following Compose configuration (or upload `docker-compose.yml`):
+Create a Project and use this Compose configuration (or upload `docker-compose.yml`):
 
 ```yaml
 services:
@@ -79,6 +100,10 @@ services:
     pull_policy: always
     ports:
       - "8081:8000"
+    volumes:
+      - ./data:/data
+      # Change this path to your music folder:
+      - /volume1/music:/music:ro
     restart: unless-stopped
 ```
 
@@ -87,6 +112,13 @@ The NAS pulls the prebuilt image; it does not need the source code or a local Do
 ## Development
 
 The application consists of a FastAPI backend and a small static browser UI. FFmpeg/FFprobe are installed in the container; Python dependencies are listed in `requirements.txt`.
+
+Run the tests with:
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
 
 ## License
 

@@ -4,4 +4,9 @@ services:
     pull_policy: always
     ports:
       - "8081:8000"
+    volumes:
+      # Persistent SQLite database on a local NAS volume.
+      - ./data:/data
+      # Mount the music library read-only; adjust the host path.
+      # - /volume1/music:/music:ro
     restart: unless-stopped
