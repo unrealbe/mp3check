@@ -3,6 +3,7 @@ import csv
 import io
 import json
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel
@@ -48,7 +49,7 @@ def make_router(get_library):
             get_library().manager.start(body.path if body else None)
         except ScanBusy as exc:
             raise HTTPException(409, str(exc))
-        except ScanError as exc:
+        except ValueError as exc:
             raise HTTPException(400, str(exc))
         return get_library().manager.status()
 
@@ -62,7 +63,7 @@ def make_router(get_library):
         return get_library().manager.status()
 
     @router.get("/files")
-    def files(status: str | None = None, q: str | None = None, sort: str = "path", order: str = "asc",
+    def files(status: str | None = None, q: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
         lib = get_library()
         rows, total = lib.db.list_files(status, q, sort, order, limit, offset)
@@ -70,6 +71,8 @@ def make_router(get_library):
 
     @router.get("/files/{file_id}")
     def file_detail(file_id: int):
+        if file_id < 1 or file_id > 9223372036854775807:
+            raise HTTPException(404, "Unknown file id")
         lib = get_library()
         row = lib.db.get(file_id)
         if not row:
@@ -79,13 +82,21 @@ def make_router(get_library):
 
     @router.get("/files/{file_id}/spectrogram.png")
     def spectrogram(file_id: int):
+        if file_id < 1 or file_id > 9223372036854775807:
+            raise HTTPException(404, "Unknown file id")
         lib = get_library()
         row = lib.db.get(file_id)
         if not row:
             raise HTTPException(404, "Unknown file id")
-        if not Path(row["path"]).is_file():
+        candidate = Path(row["path"])
+        root = lib.root.resolve()
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (OSError, RuntimeError):
             raise HTTPException(404, "File no longer exists")
-        return Response(lib.spectrogram_fn(row["path"]), media_type="image/png")
+        if candidate.is_symlink() or root not in resolved.parents or not resolved.is_file():
+            raise HTTPException(404, "File is outside the library or no longer available")
+        return Response(lib.spectrogram_fn(str(resolved)), media_type="image/png")
 
     def _export_rows(status, q, sort, order):
         lib = get_library()
@@ -109,7 +120,14 @@ def make_router(get_library):
         buf = io.StringIO()
         writer = csv.DictWriter(buf, fieldnames=EXPORT_FIELDS, extrasaction="ignore")
         writer.writeheader()
-        writer.writerows(_export_rows(status, q, sort, order))
+        for row in _export_rows(status, q, sort, order):
+            # Prevent spreadsheet formula execution from filesystem-controlled text.
+            safe = {
+                key: ("'" + value if isinstance(value, str)
+                      and value.lstrip(" \\t\\r\\n")[:1] in ("=", "+", "-", "@") else value)
+                for key, value in row.items()
+            }
+            writer.writerow(safe)
         return Response(buf.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": "attachment; filename=mp3check-library.csv"})
 
