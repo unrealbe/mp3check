@@ -181,6 +181,9 @@ class Database:
         rows = self._all("SELECT * FROM scans WHERE state IN ('paused','interrupted') ORDER BY id DESC LIMIT 1")
         return dict(rows[0]) if rows else None
 
+    def resume_scan(self, scan_id):
+        self._run("UPDATE scans SET state='running', finished_at=NULL WHERE id=?", (scan_id,))
+
     def progress_count(self, scan_id):
         return self._all('SELECT COUNT(*) AS n FROM scan_progress WHERE scan_id=?', (scan_id,))[0]['n']
 
