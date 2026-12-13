@@ -97,15 +97,15 @@ class ScanManager:
         return target
 
     def _count_files(self, target):
-        return sum(1 for _ in iter_audio_files(target))
+        count = 0
+        for _ in iter_audio_files(target):
+            count += 1
+            if self._pause.is_set() or self._cancel.is_set():
+                break
+        return count
 
     def start(self, subpath=None):
         target = self._resolve(subpath)
-        with self._lock:
-            if self._thread and self._thread.is_alive():
-                raise ScanBusy("A scan is already running")
-            if self.db.resumable_scan():
-                raise ScanBusy("A paused or interrupted scan must be resumed first")
         with self._lock:
             if self._thread and self._thread.is_alive():
                 raise ScanBusy("A scan is already running")
