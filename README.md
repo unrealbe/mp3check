@@ -66,9 +66,9 @@ curl 'localhost:8081/api/library/files?status=likely_transcoded&sort=suspicion&l
 curl -OJ 'localhost:8081/api/library/export.csv?status=likely_transcoded'
 ```
 
-Rescans are incremental: files with the same size, modification time and analyzer version are skipped. A change to the detection constants or analyzer revision triggers re-analysis. Hidden folders and Synology `@eaDir` / `#recycle` folders are ignored. File symlinks are skipped so a link cannot make the scanner read outside the library root. Missing-file records are removed only after a completed scan, never after a cancelled or failed scan.
+Rescans are incremental: files with the same size, modification time and analyzer version are skipped. A change to the detection constants or analyzer revision triggers re-analysis. Scanning is streaming and does not load the full list of audio paths into memory. You can pause after the current file and resume later; per-file checkpoints are stored in SQLite, so a NAS or container restart can recover an interrupted scan. Files completed before the pause are not analysed again unless they have changed. Hidden folders and Synology `@eaDir` / `#recycle` folders are ignored. File symlinks are skipped so a link cannot make the scanner read outside the library root. Missing-file records are removed only after a completed scan, never after a paused, cancelled or failed scan.
 
-The browser dashboard provides scan start/cancel controls, live progress, collection counts, path search, assessment filters, sorting, pagination and per-file analysis details. The API also provides an overview, scan start/status/cancel, file listing with filters/search/sorting/pagination, per-file details, on-demand spectrograms, and JSON/CSV exports. Interactive API documentation is available at `/docs`.
+The browser dashboard provides scan start, pause, resume and stop controls, live progress, collection counts, path search, assessment filters, sorting, pagination and per-file analysis details. The API also provides an overview, scan start/status/pause/resume/cancel, file listing with filters/search/sorting/pagination, per-file details, on-demand spectrograms, and JSON/CSV exports. Interactive API documentation is available at `/docs`.
 
 SQLite should be kept on a local filesystem volume, not NFS/SMB, because SQLite locking may be unreliable on network filesystems.
 
