@@ -169,21 +169,20 @@ class Database:
         """Aggregate indexed descendants into immediate child folders."""
         upper = prefix + "\uffff"
         rows = self._all(
-            "SELECT path, status FROM files WHERE path >= ? AND path < ?",
-            (prefix, upper),
+            "SELECT substr(path, length(?) + 1, instr(substr(path, length(?) + 1), '/') - 1) AS name, "
+            "status, COUNT(*) AS n FROM files WHERE path >= ? AND path < ? "
+            "AND instr(substr(path, length(?) + 1), '/') > 0 GROUP BY name, status",
+            (prefix, prefix, prefix, upper, prefix),
         )
         folders = {}
         for row in rows:
-            relative = row["path"][len(prefix):]
-            if "/" not in relative:
-                continue
-            name = relative.split("/", 1)[0]
-            item = folders.setdefault(name, {"name": name, "total": 0, "likely_transcoded": 0,
-                                             "inconclusive": 0, "consistent": 0, "error": 0,
-                                             "unknown": 0})
+            item = folders.setdefault(row["name"], {"name": row["name"], "total": 0,
+                                                     "likely_transcoded": 0, "inconclusive": 0,
+                                                     "consistent": 0, "error": 0, "unknown": 0})
             status = row["status"] or "unknown"
-            item["total"] += 1
-            item[status if status in ("likely_transcoded", "inconclusive", "consistent", "error") else "unknown"] += 1
+            key = status if status in ("likely_transcoded", "inconclusive", "consistent", "error") else "unknown"
+            item["total"] += row["n"]
+            item[key] += row["n"]
         return sorted(folders.values(), key=lambda item: item["name"].casefold())
 
     def remove_missing_for_scan(self, scan_id, under):
