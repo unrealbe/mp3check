@@ -106,19 +106,17 @@ class ScanManager:
                 raise ScanBusy("A scan is already running")
             if self.db.resumable_scan():
                 raise ScanBusy("A paused or interrupted scan must be resumed first")
-        # Count without holding the status lock; the dashboard remains responsive.
-        total = self._count_files(target)
         with self._lock:
             if self._thread and self._thread.is_alive():
                 raise ScanBusy("A scan is already running")
             if self.db.resumable_scan():
                 raise ScanBusy("A paused or interrupted scan must be resumed first")
-            scan_id = self.db.start_scan(str(target), total)
+            scan_id = self.db.start_scan(str(target), 0)
             self._scan_id = scan_id
             self._pause.clear()
             self._cancel.clear()
             self._state = self._fresh("running")
-            self._state.update(target=str(target), total=total, started_at=now())
+            self._state.update(target=str(target), total=0, started_at=now())
             self._thread = threading.Thread(target=self._run, args=(target, scan_id), daemon=True)
             self._thread.start()
 
@@ -164,7 +162,16 @@ class ScanManager:
         version = self.version or analyzer_version()
         final = "done"
         try:
-            for path in iter_audio_files(target):
+            # Count in the worker, not in the HTTP request, so the dashboard can
+            # immediately expose pause/stop even for very large NAS libraries.
+            total = self._count_files(target)
+            self._set(total=total)
+            self.db.update_scan_total(scan_id, total)
+            if self._cancel.is_set():
+                final = "cancelled"
+            elif self._pause.is_set():
+                final = "paused"
+            for path in iter_audio_files(target) if final == "done" else ():
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
