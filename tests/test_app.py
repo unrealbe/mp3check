@@ -122,7 +122,7 @@ def test_mp3_claimed_bitrate_ignores_cover_art_and_id3v1(monkeypatch, tmp_path):
 
 def test_mp3_claimed_bitrate_ignores_apev2_footer(monkeypatch, tmp_path):
     audio = b"\\xff\\xfb\\x90\\x00" + b"\\x00" * 99_996
-    ape_footer = (b"APETAGEX" + (2000).to_bytes(4, "little")
+    ape_footer = (b"APETAGEX" + (1032).to_bytes(4, "little")
                   + (1032).to_bytes(4, "little") + b"\\x00" * 16)
     data = audio + b"\\x00" * 1000 + ape_footer
 
