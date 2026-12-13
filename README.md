@@ -1,97 +1,91 @@
 # MP3Check
 
-**A self-hosted, open-source audio authenticity checker.**
+**Find out whether your “320 kbps” MP3s really look like 320 kbps.**
 
-MP3Check helps you investigate whether an audio file's spectrum is consistent with its claimed or expected quality. Upload a file, inspect its metadata and spectrogram, and review a cautious assessment of its spectral characteristics.
+MP3Check is a free, open-source, self-hosted tool for investigating suspicious audio files and checking an entire music library. It looks for spectral evidence that a file may have been transcoded from a lower-quality lossy source—for example, an old 128 or 192 kbps MP3 re-encoded as 320 kbps.
 
-> **Important:** Spectral analysis cannot prove an audio file's provenance or determine its original bitrate exactly. MP3Check reports clues and estimates, not forensic certainty.
+It combines file metadata, segmented spectral analysis and a cautious assessment in a browser-based interface. You can upload individual files or scan a mounted music collection, including on a Synology NAS.
+
+> **MP3Check is an investigation tool, not a forensic guarantee.** A spectral cutoff can be evidence of a lossy transcode, but it cannot prove a file's history or recover its original bitrate. When the evidence is insufficient, MP3Check reports **Inconclusive** rather than guessing.
+
+## Why MP3Check?
+
+A file can report **320 kbps** and still have been created by re-encoding a much lower-bitrate source. The reported bitrate describes the current file—not necessarily the quality of the source it came from.
+
+MP3Check helps answer a more useful question:
+
+**Does the audio spectrum look consistent with the quality the file claims to have?**
+
+Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks for a steep, sustained high-frequency cutoff that may indicate an earlier lossy encode. It analyses multiple time segments so that a single unusual section does not automatically determine the result.
 
 ## Features
 
-- Upload audio files through a browser (MP3, FLAC, M4A, WAV, OGG, Opus, and formats supported by FFmpeg).
-- Read codec, sample rate, channel count, duration and reported bitrate using FFprobe.
-- Decode up to 120 seconds for analysis.
-- Generate a spectrogram and detect a steep, sustained high-frequency cliff rather than ordinary gradual spectral roll-off.
-- Compare eligible MP3 files with a limited LAME CBR calibration profile.
-- Scan a mounted music library read-only from the browser dashboard, with progress, filters, file details, persistent SQLite results and incremental rescans.
-- Run locally using Docker Compose or Synology Container Manager; no application account or cloud service required.
+- **Individual file analysis** — upload an audio file in your browser and inspect its metadata, spectrum, spectrogram and assessment.
+- **Whole-library scanning** — scan a mounted music collection from the browser dashboard.
+- **Read-only by design** — music files are never modified, converted, renamed, moved or deleted.
+- **Incremental rescans** — unchanged files are skipped; changed files and new analyzer versions are re-analysed.
+- **Pause and resume** — scanning progress is checkpointed in SQLite, so large scans can be paused and resumed later, including after a container restart.
+- **Folder-based overview** — browse artists and albums, with status indicators for suspicious, inconclusive and consistent results.
+- **File-level explanations** — inspect reported bitrate, estimated source-bitrate indication, codec, cutoff measurements and analysis findings.
+- **Search, filter, sort and export** — explore results and export CSV or JSON.
+- **Self-hosted** — run it with Docker Compose or Synology Container Manager. Your music library and analysis database stay on your own system.
 
-## Quick start
+## Assessment results
+
+MP3Check uses three main assessment categories:
+
+| Result | Meaning |
+|---|---|
+| **Likely transcoded** | The available spectral evidence and supported calibration indicate that the file may have been encoded from a lower-bitrate lossy source. |
+| **Inconclusive** | The evidence is insufficient for a responsible classification. This is expected for unsupported encoding modes and ambiguous spectra. |
+| **Consistent** | The analysed spectrum is consistent with the supported quality profile; this does not prove the file's provenance or guarantee lossless quality. |
+
+For folder summaries, a red status means at least one likely-transcoded file was found. Orange means the folder still contains inconclusive, failed or not-yet-checked files, or the scan has not fully covered it. Green is shown only when the folder has been fully checked and all indexed files are consistent. Grey indicates that no files have been indexed there yet.
+
+## How the analysis works
+
+1. **Read the file metadata.** FFprobe extracts codec, reported bitrate, sample rate, channel count and duration.
+2. **Decode audio for analysis.** FFmpeg decodes up to the first 120 seconds to mono PCM.
+3. **Measure the spectrum.** NumPy computes a short-time Fourier transform (STFT).
+4. **Inspect multiple segments.** MP3Check looks for a steep, sustained high-frequency cliff across time windows, rather than treating every gradual high-frequency roll-off as an encoder cutoff.
+5. **Evaluate the evidence.** The measured cutoff and its consistency are recorded as structured findings.
+6. **Apply supported calibration.** Eligible 44.1 kHz constant-bitrate MP3s can be compared with the current LAME CBR calibration profile.
+7. **Explain the result.** The dashboard and API expose the assessment, measurements and a plain-language explanation.
+
+### What does “estimated source bitrate” mean?
+
+For supported MP3 files, MP3Check can compare a measured cutoff with a limited LAME CBR calibration profile. This produces a **calibrated indication**, not a recovered or guaranteed original bitrate. For example, the evidence may be more consistent with a lower-bitrate LAME CBR encode than with a genuine 320 kbps encode.
+
+The estimate is deliberately limited to encoding conditions for which the project has calibration data. MP3Check does not invent a bitrate estimate when those conditions are not met.
+
+## Accuracy, calibration and limitations
+
+The current bitrate indication is based on measured cutoffs from **LAME constant-bitrate (CBR) MP3 encodes at 44.1 kHz**. It is not a universal encoder detector.
+
+- VBR MP3s (such as LAME V0/V2) and files whose encoding mode cannot be identified are reported as inconclusive.
+- Sample rates other than 44.1 kHz are not assigned a LAME CBR bitrate indication.
+- Other encoders, mastering choices, earlier filtering, resampling and source material can affect the spectrum.
+- The current calibration cannot reliably distinguish every neighbouring bitrate tier; in particular, 96/112 kbps and 224/256 kbps have similar measured cutoffs.
+- AAC, Opus and lossless files are not assigned an MP3 source-bitrate estimate.
+- A full-band spectrum does not prove that a file is lossless.
+- Analysis is limited to the first 120 seconds of each file.
+
+The project includes controlled test tooling, but its calibration has not yet been validated against a sufficiently broad real-world corpus. Treat results as useful leads for review—not as definitive proof. False accusations of transcoding are worse than an inconclusive result, so the tool is intentionally conservative.
+
+## Run with Docker Compose
+
+Docker is the easiest way to try MP3Check. The default Compose file starts the web application and keeps its database in a persistent `./data` folder.
 
 ```bash
 git clone https://github.com/unrealbe/mp3check.git
 cd mp3check
+mkdir -p data
 docker compose up -d
 ```
 
-Open [http://localhost:8081](http://localhost:8081).
+Open **[http://localhost:8081](http://localhost:8081)**.
 
-## How the analysis works
-
-1. **Metadata:** FFprobe reads the codec, reported bitrate, sample rate, channels and duration.
-2. **Decode:** FFmpeg decodes up to 120 seconds to mono PCM.
-3. **Spectrum:** NumPy computes a short-time Fourier transform (STFT).
-4. **Segment analysis:** The spectrum is split into time windows. Each window is checked for a steep, sustained high-frequency cliff. A gradual natural roll-off is not by itself treated as an encoder low-pass.
-5. **Evidence:** MP3Check records the measured cliff, how consistently it appears across windows, and whether a codec-specific interpretation is available.
-6. **Assessment:** Only recognized 44.1 kHz CBR MP3s are compared with the current LAME CBR calibration. VBR, unknown encoding modes, other sample rates, other codecs and restricted-spectrum lossless files remain inconclusive.
-7. **Explanation:** The API returns structured findings and a plain-language explanation alongside the spectrogram.
-
-A steep spectral cliff can be evidence of a lossy transcode, but it is not conclusive. Source material, encoder settings, genre, mastering, resampling and earlier filtering can all affect the spectrum.
-
-## Calibration and limitations
-
-MP3Check detects an encoder-style low-pass as a steep spectral cliff and compares its frequency with cutoffs measured on **LAME constant-bitrate (CBR) encodes at 44.1 kHz**. The resulting bitrate is a *LAME CBR-calibrated indication*, never a recovered source bitrate.
-
-- VBR MP3s (e.g. LAME V0/V2) and MP3s whose encoding mode cannot be identified are reported as inconclusive.
-- Sample rates other than 44.1 kHz are not assigned a bitrate estimate.
-- Other encoders (FhG, iTunes, etc.), earlier filtering or processing can move the cutoff.
-- 96k/112k and 224k/256k produce similar cutoffs in the current calibration and cannot reliably be distinguished.
-- AAC/Opus and lossless files are never given an MP3 bitrate estimate.
-- The current calibration is based on controlled test signals and a small labelled real-music test set. It must be validated against a broader corpus before its tier boundaries are treated as robust.
-
-Generate a controlled test set with `bash scripts/make_testset.sh [source.flac] [outdir]`, then evaluate it with `python scripts/evaluate_testset.py [outdir]`. The evaluator checks only file types with explicit expectations; an arbitrary source FLAC is not assumed to have no spectral cliff.
-
-## Library dashboard and scanning
-
-Mount your music read-only at `/music` and keep `/data` on a persistent local volume. MP3Check never writes to, renames, moves or deletes music files. Scan results and metadata are stored separately in SQLite at `/data/mp3check.db`.
-
-Example requests:
-
-```bash
-curl -X POST localhost:8081/api/library/scan
-curl -X POST localhost:8081/api/library/scan \
-  -H 'content-type: application/json' -d '{"path":"Artist/Album"}'
-curl localhost:8081/api/library
-curl 'localhost:8081/api/library/files?status=likely_transcoded&sort=suspicion&limit=50'
-curl -OJ 'localhost:8081/api/library/export.csv?status=likely_transcoded'
-```
-
-Rescans are incremental: files with the same size, modification time and analyzer version are skipped. A change to the detection constants or analyzer revision triggers re-analysis. Scanning is streaming and does not load the full list of audio paths into memory. You can pause after the current file and resume later; per-file checkpoints are stored in SQLite, so a NAS or container restart can recover an interrupted scan. Files completed before the pause are not analysed again unless they have changed. Hidden folders and Synology `@eaDir` / `#recycle` folders are ignored. File symlinks are skipped so a link cannot make the scanner read outside the library root. Missing-file records are removed only after a completed scan, never after a paused, cancelled or failed scan.
-
-The browser dashboard provides scan start, pause, resume and stop controls, live progress, collection counts, path search, assessment filters, sorting, pagination and per-file analysis details. The API also provides an overview, scan start/status/pause/resume/cancel, file listing with filters/search/sorting/pagination, per-file details, on-demand spectrograms, and JSON/CSV exports. Interactive API documentation is available at `/docs`.
-
-SQLite should be kept on a local filesystem volume, not NFS/SMB, because SQLite locking may be unreliable on network filesystems.
-
-## Current limitations
-
-- The analysis uses only the first 120 seconds.
-- The bitrate lookup is a heuristic based on a limited LAME CBR calibration.
-- A full-band spectrum does not prove a file is lossless.
-
-## Roadmap
-
-- [x] Add segmented spectral measurements and structured evidence-based assessments.
-- [x] Add initial automated tests and GitHub Actions CI.
-- [ ] Validate detection against a broader labelled corpus of genuine encodes and transcodes.
-- [x] Add a read-only library scanner with incremental scans, SQLite and exports.
-- [ ] Calibrate additional encoders, VBR profiles and sample rates.
-- [x] Add a collection dashboard with scan controls, progress, filtering and per-file details.
-- [ ] Add richer suspicious-file reports and audio-quality diagnostics.
-- [ ] Add duplicate detection.
-
-## Synology Container Manager
-
-Create a Project and use this Compose configuration (or upload `docker-compose.yml`):
+To scan a music library, edit `docker-compose.yml` and add a read-only mount under `volumes`. For example:
 
 ```yaml
 services:
@@ -102,23 +96,124 @@ services:
       - "8081:8000"
     volumes:
       - ./data:/data
-      # Change this path to your music folder:
+      - /path/to/your/music:/music:ro
+    restart: unless-stopped
+```
+
+Replace `/path/to/your/music` with the actual path to your music folder on the host. The `:ro` suffix mounts it read-only.
+
+## Synology NAS (Container Manager)
+
+MP3Check can run as a Container Manager Project on a Synology NAS. Use this Compose configuration and adjust the music path to match your NAS:
+
+```yaml
+services:
+  mp3check:
+    image: ghcr.io/unrealbe/mp3check:latest
+    pull_policy: always
+    ports:
+      - "8081:8000"
+    environment:
+      - MP3CHECK_LIBRARY=/music
+      - MP3CHECK_DB=/data/mp3check.db
+    volumes:
+      - ./data:/data
       - /volume1/music:/music:ro
     restart: unless-stopped
 ```
 
-The NAS pulls the prebuilt image; it does not need the source code or a local Docker build toolchain. GitHub Actions publishes the image after the test suite passes on `main`. The GHCR package must be public for unauthenticated pulls from Synology.
+**Important:**
+- Change `/volume1/music` to the real folder containing your music.
+- Keep `./data` persistent. It stores the SQLite database and scan checkpoints.
+- The music mount is read-only. MP3Check does not change your audio files.
+- The container uses the prebuilt image from GitHub Container Registry; you do not need to build the application on the NAS.
+- The GHCR package must be public for unauthenticated image pulls.
+
+After starting the Project, open `http://<your-nas-ip>:8081`, check that the library is visible, and start a scan from the dashboard.
+
+## Library scanning and data safety
+
+The scanner is designed for large collections:
+
+- Audio paths are discovered incrementally instead of loading the entire library into memory.
+- A scan can be paused and resumed from its saved per-file checkpoints.
+- Unchanged files are skipped on later scans, based on file size, modification time and analyzer version.
+- A completed scan can remove database entries for files that no longer exist. This only affects MP3Check's index—not the music files.
+- Missing-file cleanup is not performed after a paused, cancelled or failed scan.
+- Hidden folders and common Synology system folders such as `@eaDir` and `#recycle` are ignored.
+- File symlinks are skipped to prevent scanning outside the configured library root.
+
+The SQLite database should be stored on a local filesystem volume rather than an NFS/SMB network share, where SQLite locking may be unreliable.
+
+## API
+
+The application exposes a FastAPI backend. Interactive API documentation is available at **`/docs`**.
+
+Examples:
+
+```bash
+# Library overview
+curl http://localhost:8081/api/library
+
+# Start a full library scan
+curl -X POST http://localhost:8081/api/library/scan
+
+# Start a scan of a subfolder
+curl -X POST http://localhost:8081/api/library/scan \
+  -H 'content-type: application/json' \
+  -d '{"path":"Artist/Album"}'
+
+# List likely-transcoded files
+curl 'http://localhost:8081/api/library/files?status=likely_transcoded&sort=suspicion&limit=50'
+
+# Export likely-transcoded results
+curl -OJ 'http://localhost:8081/api/library/export.csv?status=likely_transcoded'
+```
+
+The API also supports scan status, pause, resume and cancellation; folder summaries; file details; on-demand spectrograms; filtering, search, sorting, pagination; and CSV/JSON exports.
+
+## Roadmap
+
+- [x] Segmented spectral measurements and structured evidence-based assessments
+- [x] Initial automated tests and GitHub Actions CI
+- [x] Read-only library scanner with incremental scans and SQLite persistence
+- [x] Pause/resume with durable scan checkpoints
+- [x] Browser dashboard with folder navigation, scan controls, filters and file details
+- [x] CSV and JSON exports
+- [ ] Validate detection against a broader labelled corpus of genuine encodes and transcodes
+- [ ] Calibrate additional encoders, VBR profiles and sample rates
+- [ ] Add richer suspicious-file reports and audio-quality diagnostics
+- [ ] Add duplicate detection
+
+## Contributing and feedback
+
+MP3Check is an open-source project and feedback is welcome. If you test it, please share:
+- The type of files and encoders you tested.
+- Whether you believe a result is correct or incorrect.
+- Relevant metadata and analysis findings (avoid sharing copyrighted audio files).
+- Reproducible bugs, feature requests or ideas for improving calibration.
+
+Please remember that real-world test cases are especially valuable for improving confidence and identifying false positives.
 
 ## Development
 
-The application consists of a FastAPI backend and a small static browser UI. FFmpeg/FFprobe are installed in the container; Python dependencies are listed in `requirements.txt`.
+The application uses FastAPI, a static browser interface, FFmpeg/FFprobe and Python dependencies listed in `requirements.txt`.
 
-Run the tests with:
+Run the test suite with:
 
 ```bash
 pip install -r requirements-dev.txt
 pytest -q
 ```
+
+Controlled test tooling is available in `scripts/`. For example:
+
+```bash
+bash scripts/make_testset.sh [source.flac] [outdir]
+python scripts/evaluate_testset.py [outdir]
+```
+
+The evaluator checks only file types with explicit expectations; an arbitrary source FLAC is not assumed to have no spectral cutoff.
 
 ## License
 
