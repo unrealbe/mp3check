@@ -32,7 +32,13 @@ CREATE INDEX IF NOT EXISTS idx_files_status ON files(status);
 CREATE TABLE IF NOT EXISTS scans(
   id INTEGER PRIMARY KEY,
   target TEXT, state TEXT, started_at TEXT, finished_at TEXT,
-  total INTEGER, analyzed INTEGER, skipped INTEGER, errors INTEGER, removed INTEGER
+  total INTEGER, analyzed INTEGER, skipped INTEGER, errors INTEGER, removed INTEGER,
+  done INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS scan_progress(
+  scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  PRIMARY KEY(scan_id, path)
 );
 """
 
@@ -66,6 +72,9 @@ class Database:
                 self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(SCHEMA)
+            columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
+            if 'done' not in columns:
+                self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
             # A process restart can leave a scan marked as running forever.
             self._conn.execute(
                 "UPDATE scans SET state='interrupted', finished_at=? WHERE state='running'",
@@ -153,14 +162,36 @@ class Database:
         rows = self._all(f"SELECT {columns} FROM files{clause} ORDER BY {key} {direction}, id{limit_sql}", args + extra)
         return rows, total
 
-    def start_scan(self, target):
-        return self._run("INSERT INTO scans(target, state, started_at) VALUES(?, 'running', ?)",
-                         (target, now())).lastrowid
+    def start_scan(self, target, total):
+        return self._run("INSERT INTO scans(target, state, started_at, total) VALUES(?, 'running', ?, ?)",
+                         (target, now(), total)).lastrowid
+
+    def resumable_scan(self):
+        rows = self._all("SELECT * FROM scans WHERE state IN ('paused','interrupted') ORDER BY id DESC LIMIT 1")
+        return dict(rows[0]) if rows else None
+
+    def progress_count(self, scan_id):
+        return self._all('SELECT COUNT(*) AS n FROM scan_progress WHERE scan_id=?', (scan_id,))[0]['n']
+
+    def is_processed(self, scan_id, path):
+        return bool(self._all('SELECT 1 FROM scan_progress WHERE scan_id=? AND path=?', (scan_id, path)))
+
+    def checkpoint_scan(self, scan_id, path, stats):
+        with self._lock:
+            self._conn.execute('INSERT OR IGNORE INTO scan_progress(scan_id,path) VALUES(?,?)', (scan_id, path))
+            self._conn.execute('UPDATE scans SET done=?, analyzed=?, skipped=?, errors=? WHERE id=?',
+                               (stats.get('done', 0), stats.get('analyzed', 0), stats.get('skipped', 0),
+                                stats.get('errors', 0), scan_id))
+            self._conn.commit()
 
     def finish_scan(self, scan_id, state, stats):
-        self._run("UPDATE scans SET state=?, finished_at=?, total=?, analyzed=?, skipped=?, errors=?, removed=? WHERE id=?",
-                  (state, now(), stats.get("total"), stats.get("analyzed"), stats.get("skipped"),
-                   stats.get("errors"), stats.get("removed"), scan_id))
+        with self._lock:
+            self._conn.execute("UPDATE scans SET state=?, finished_at=?, total=?, done=?, analyzed=?, skipped=?, errors=?, removed=? WHERE id=?",
+                               (state, now(), stats.get('total'), stats.get('done'), stats.get('analyzed'),
+                                stats.get('skipped'), stats.get('errors'), stats.get('removed'), scan_id))
+            if state in ('done', 'cancelled', 'error'):
+                self._conn.execute('DELETE FROM scan_progress WHERE scan_id=?', (scan_id,))
+            self._conn.commit()
 
     def last_scan(self):
         rows = self._all("SELECT * FROM scans ORDER BY id DESC LIMIT 1")
