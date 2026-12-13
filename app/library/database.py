@@ -177,6 +177,9 @@ class Database:
         return self._run("INSERT INTO scans(target, state, started_at, total) VALUES(?, 'running', ?, ?)",
                          (target, now(), total)).lastrowid
 
+    def update_scan_total(self, scan_id, total):
+        self._run("UPDATE scans SET total=? WHERE id=?", (total, scan_id))
+
     def resumable_scan(self):
         rows = self._all("SELECT * FROM scans WHERE state IN ('paused','interrupted') ORDER BY id DESC LIMIT 1")
         return dict(rows[0]) if rows else None
