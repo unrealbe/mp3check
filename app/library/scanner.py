@@ -100,11 +100,19 @@ class ScanManager:
         return sum(1 for _ in iter_audio_files(target))
 
     def start(self, subpath=None):
+        target = self._resolve(subpath)
         with self._lock:
             if self._thread and self._thread.is_alive():
                 raise ScanBusy("A scan is already running")
-            target = self._resolve(subpath)
-            total = self._count_files(target)
+            if self.db.resumable_scan():
+                raise ScanBusy("A paused or interrupted scan must be resumed first")
+        # Count without holding the status lock; the dashboard remains responsive.
+        total = self._count_files(target)
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                raise ScanBusy("A scan is already running")
+            if self.db.resumable_scan():
+                raise ScanBusy("A paused or interrupted scan must be resumed first")
             scan_id = self.db.start_scan(str(target), total)
             self._scan_id = scan_id
             self._pause.clear()
@@ -121,8 +129,12 @@ class ScanManager:
             saved = self.db.resumable_scan()
             if not saved:
                 raise ScanError("There is no paused or interrupted scan to resume")
-            target = self._resolve(str(Path(saved["target"]).relative_to(self.root.resolve()))
-                                   if Path(saved["target"]) != self.root.resolve() else None)
+            saved_target = Path(saved["target"])
+            try:
+                relative = saved_target.relative_to(self.root.resolve()) if saved_target != self.root.resolve() else None
+            except ValueError as exc:
+                raise ScanError("Saved scan target is outside the configured library") from exc
+            target = self._resolve(str(relative) if relative is not None else None)
             scan_id = saved["id"]
             self._scan_id = scan_id
             self._pause.clear()
