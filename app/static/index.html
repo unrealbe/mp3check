@@ -131,7 +131,6 @@ async function libLoadFiles(){
  const rows=$('lib-rows');
  if(!d.items.length){rows.innerHTML='<tr><td class="lib-empty" colspan="6">No matching files. Start a scan or change the filters.</td></tr>'}
  else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span></td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(x.codec||'—')+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button></td></tr>').join('');
- $('lib-page-label')=(libOffset+1)+'–'+Math.min(libOffset+d.items.length,libTotal)+' of '+libTotal;
  $('lib-page-label').textContent=libTotal?((libOffset+1)+'–'+Math.min(libOffset+d.items.length,libTotal)+' of '+libTotal):'0 files';
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
 }
