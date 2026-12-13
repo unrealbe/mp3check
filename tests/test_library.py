@@ -294,3 +294,50 @@ def test_audio_walk_errors_abort_scan_instead_of_pruning(tmp_path, monkeypatch):
     state = scan(lib)
     assert state["state"] == "error"
     assert lib.db.list_files()[1] == 1
+
+
+
+def test_folder_browser_aggregates_status_and_lists_direct_files(client, library):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+
+    folders = client.get("/api/library/folders").json()["items"]
+    by_name = {item["name"]: item for item in folders}
+    assert by_name["A"]["total"] == 2
+    assert by_name["A"]["likely_transcoded"] == 1
+    assert by_name["A"]["assessment"] == "red"
+    assert by_name["B"]["total"] == 1
+    assert by_name["B"]["consistent"] == 1
+    assert by_name["B"]["assessment"] == "green"
+
+    nested = client.get("/api/library/folders", params={"path": "A"}).json()
+    assert nested["items"] == []
+    files = client.get("/api/library/files", params={"path": "A"}).json()
+    assert files["total"] == 2
+    assert {item["path"] for item in files["items"]} == {"A/fake.mp3", "A/real.mp3"}
+    assert client.get("/api/library/folders", params={"path": "../.."}).status_code == 400
+    assert client.get("/api/library/files", params={"path": "../.."}).status_code == 400
+
+
+def test_folder_assessment_never_marks_partial_scan_green(library):
+    # Existing rows from a previous complete scan remain amber while a new scan is active.
+    assert scan(library)["state"] == "done"
+    library.manager._set(state="running")
+    app = FastAPI()
+    app.include_router(make_router(lambda: library))
+    response = TestClient(app).get("/api/library/folders").json()
+    assert all(item["assessment"] in ("red", "orange") for item in response["items"])
+
+
+
+def test_partial_subfolder_scan_does_not_make_other_folders_green(client, library):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    assert client.post("/api/library/scan", json={"path": "A"}).status_code == 202
+    library.manager.join(10)
+
+    folders = client.get("/api/library/folders").json()["items"]
+    by_name = {item["name"]: item for item in folders}
+    assert by_name["A"]["assessment"] == "red"
+    # B was not covered by the latest scan, so old consistent results cannot make it green.
+    assert by_name["B"]["assessment"] == "orange"

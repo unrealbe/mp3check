@@ -51,6 +51,16 @@ footer{margin-top:28px;color:var(--mut);font-size:13px}
 #lib-table tr.lib-detail td{white-space:normal;background:var(--bg);line-height:1.55}
 .lib-pager{display:flex;align-items:center;gap:8px;justify-content:flex-end;margin-top:10px;font-size:13px;color:var(--mut)}
 #lib-search{min-width:180px;flex:1}
+#lib-folders{margin-top:14px;border:1px solid var(--line);border-radius:10px;padding:10px}
+#lib-breadcrumb{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:13px}
+#lib-breadcrumb button{border:0;background:transparent;padding:2px 4px;color:var(--acc)}
+.lib-folder-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:7px}
+.lib-folder{display:flex;align-items:center;gap:9px;text-align:left;padding:9px 10px;min-width:0}
+.lib-folder-name{font-weight:600;overflow-wrap:anywhere;flex:1}
+.lib-folder-meta{font-size:12px;color:var(--mut);white-space:nowrap}
+.lib-dot{width:11px;height:11px;border-radius:50%;flex:none;background:var(--mut)}
+.lib-dot.green{background:var(--ok)}.lib-dot.red{background:var(--bad)}.lib-dot.orange{background:var(--warn)}.lib-dot.grey{background:var(--mut)}
+#lib-folder-note{font-size:12px;color:var(--mut);margin-top:8px}
 .lib-empty{text-align:center;color:var(--mut);padding:22px}
 @media(max-width:600px){#library{padding:12px}.lib-head h2{font-size:17px}#lib-table{min-width:650px}}
 </style>
@@ -76,6 +86,11 @@ footer{margin-top:28px;color:var(--mut);font-size:13px}
   <div class="lib-stat"><small>Inconclusive</small><b id="lib-uncertain">0</b></div>
   <div class="lib-stat"><small>Consistent</small><b id="lib-ok">0</b></div>
   <div class="lib-stat"><small>Errors</small><b id="lib-errors">0</b></div>
+ </div>
+ <div id="lib-folders">
+  <div id="lib-breadcrumb"><button type="button" data-lib-path="">Music library</button></div>
+  <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
+  <div id="lib-folder-note"><span class="lib-dot green" style="display:inline-block;vertical-align:middle"></span> Green: no suspect files after a complete scan · <span class="lib-dot red" style="display:inline-block;vertical-align:middle"></span> Red: at least one likely transcode · <span class="lib-dot orange" style="display:inline-block;vertical-align:middle"></span> Orange: scan incomplete or uncertain results. Counts show indexed files only.</div>
  </div>
  <div id="lib-progress"><div id="lib-progress-text" class="muted"></div><div id="lib-progress-track"><div id="lib-progress-fill"></div></div></div>
  <div id="lib-message" role="status">Your music is mounted read-only. Start a scan to build the index.</div>
@@ -106,7 +121,7 @@ const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s
 
 
 const LIB_PAGE_SIZE=50;
-let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false;
+let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="";
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
 async function libRequest(url,options={}){
@@ -136,7 +151,7 @@ function libRenderScan(scan){
  else if(scan.state&&scan.state!=='idle'){$('lib-message').textContent='Scan '+scan.state+' · '+(scan.analyzed||0)+' analysed · '+(scan.skipped||0)+' skipped · '+(scan.errors||0)+' errors · '+(scan.removed||0)+' missing records removed.'}
 }
 async function libLoadFiles(){
- const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
+ const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc',path:libFolderPath});
  if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
  if($('lib-status').value)q.set('status',$('lib-status').value);
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
@@ -146,8 +161,17 @@ async function libLoadFiles(){
  $('lib-page-label').textContent=libTotal?((libOffset+1)+'–'+Math.min(libOffset+d.items.length,libTotal)+' of '+libTotal):'0 files';
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
 }
+async function libLoadFolders(){
+ const q=new URLSearchParams({path:libFolderPath});
+ const d=await libRequest('/api/library/folders?'+q);
+ const parts=libFolderPath?libFolderPath.split('/').filter(Boolean):[];
+ $('lib-breadcrumb').innerHTML='<button type="button" data-lib-path="">Music library</button>'+parts.map((part,i)=>'<span class="muted">/</span><button type="button" data-lib-path="'+esc(parts.slice(0,i+1).join('/'))+'">'+esc(part)+'</button>').join('');
+ const list=$('lib-folder-list');
+ if(!d.items.length){list.innerHTML='<div class="lib-empty">No indexed subfolders here yet.</div>';return}
+ list.innerHTML=d.items.map(x=>'<button type="button" class="lib-folder" data-lib-path="'+esc(x.path)+'"><span class="lib-dot '+esc(x.assessment)+'"></span><span class="lib-folder-name">'+esc(x.name)+'</span><span class="lib-folder-meta">'+Number(x.total)+' indexed · '+Number(x.likely_transcoded)+' suspect</span></button>').join('');
+}
 async function libRefresh(){
- try{await libLoadOverview();await libLoadFiles()}catch(e){libShowError(e)}
+ try{await libLoadOverview();await libLoadFolders();await libLoadFiles()}catch(e){libShowError(e)}
 }
 async function libStartScan(){
  try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
@@ -166,11 +190,13 @@ function libWatchScan(){
  libStopWatch();let liveRefreshTick=0;libScanTimer=setInterval(async()=>{
   try{const scan=await libRequest('/api/library/scan');libRenderScan(scan);
    if(scan.state!=='running'){libStopWatch();await libRefresh()}
-   else if(++liveRefreshTick%3===0){await libLoadOverview();await libLoadFiles()}
+   else if(++liveRefreshTick%3===0){await libLoadOverview();await libLoadFolders();await libLoadFiles()}
   }catch(e){libStopWatch();libShowError(e)}
  },1800);
 }
 $('lib-start').onclick=libStartScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
+$('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
+$('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
 $('lib-prev').onclick=()=>{libOffset=Math.max(0,libOffset-LIB_PAGE_SIZE);libLoadFiles().catch(libShowError)};
 $('lib-next').onclick=()=>{libOffset+=LIB_PAGE_SIZE;libLoadFiles().catch(libShowError)};
 $('lib-search').oninput=()=>{libOffset=0;libLoadFiles().catch(libShowError)};

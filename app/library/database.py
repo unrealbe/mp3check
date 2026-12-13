@@ -144,11 +144,14 @@ class Database:
         return {r["status"] or "unknown": r["n"] for r in
                 self._all("SELECT status, COUNT(*) AS n FROM files GROUP BY status")}
 
-    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False):
+    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None):
         where, args = [], []
         if status:
             where.append("status = ?")
             args.append(status)
+        if prefix is not None:
+            where.append("path >= ? AND path < ? AND instr(substr(path, ?), '/') = 0")
+            args.extend((prefix, prefix + "\uffff", len(prefix) + 1))
         if q:
             where.append("path LIKE ? ESCAPE '\\'")
             args.append("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
@@ -161,6 +164,26 @@ class Database:
         columns = COLUMNS + ", result_json" if with_result else COLUMNS
         rows = self._all(f"SELECT {columns} FROM files{clause} ORDER BY {key} {direction}, id{limit_sql}", args + extra)
         return rows, total
+
+    def folder_children(self, prefix):
+        """Aggregate indexed descendants into immediate child folders."""
+        upper = prefix + "\uffff"
+        rows = self._all(
+            "SELECT substr(path, length(?) + 1, instr(substr(path, length(?) + 1), '/') - 1) AS name, "
+            "status, COUNT(*) AS n FROM files WHERE path >= ? AND path < ? "
+            "AND instr(substr(path, length(?) + 1), '/') > 0 GROUP BY name, status",
+            (prefix, prefix, prefix, upper, prefix),
+        )
+        folders = {}
+        for row in rows:
+            item = folders.setdefault(row["name"], {"name": row["name"], "total": 0,
+                                                     "likely_transcoded": 0, "inconclusive": 0,
+                                                     "consistent": 0, "error": 0, "unknown": 0})
+            status = row["status"] or "unknown"
+            key = status if status in ("likely_transcoded", "inconclusive", "consistent", "error") else "unknown"
+            item["total"] += row["n"]
+            item[key] += row["n"]
+        return sorted(folders.values(), key=lambda item: item["name"].casefold())
 
     def remove_missing_for_scan(self, scan_id, under):
         prefix = under.rstrip('/') + '/'

@@ -78,11 +78,59 @@ def make_router(get_library):
         get_library().manager.cancel()
         return get_library().manager.status()
 
+    @router.get("/folders")
+    def folders(path: str = ""):
+        lib = get_library()
+        try:
+            target = lib.manager._resolve(path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc))
+        root = lib.root.resolve()
+        relative = "" if target == root else target.relative_to(root).as_posix()
+        prefix = str(target).rstrip("/") + "/"
+        live_state = lib.manager.status().get("state", "idle")
+        last_scan = lib.db.last_scan()
+        scan_state = live_state if live_state in ("running", "paused", "interrupted") else (
+            last_scan.get("state") if last_scan else live_state
+        )
+        target_relative = None
+        if last_scan and last_scan.get("state") == "done" and last_scan.get("target"):
+            try:
+                target_path = Path(last_scan["target"]).resolve()
+                target_relative = "" if target_path == root else target_path.relative_to(root).as_posix()
+            except (OSError, ValueError):
+                target_relative = None
+        items = lib.db.folder_children(prefix)
+        for item in items:
+            item["path"] = "/".join(part for part in (relative, item["name"]) if part)
+            covered = target_relative == "" or (
+                target_relative is not None and
+                (item["path"] == target_relative or item["path"].startswith(target_relative + "/"))
+            )
+            if item["likely_transcoded"]:
+                item["assessment"] = "red"
+            elif scan_state in ("running", "paused", "interrupted"):
+                item["assessment"] = "orange"
+            elif item["inconclusive"] or item["error"] or item["unknown"] or not covered:
+                item["assessment"] = "orange"
+            elif scan_state == "done" and item["total"] and item["consistent"] == item["total"]:
+                item["assessment"] = "green"
+            else:
+                item["assessment"] = "grey"
+        return {"path": relative, "scan_state": scan_state, "items": items}
+
     @router.get("/files")
-    def files(status: str | None = None, q: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
+    def files(status: str | None = None, q: str | None = None, path: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
         lib = get_library()
-        rows, total = lib.db.list_files(status, q, sort, order, limit, offset)
+        prefix = None
+        if path is not None:
+            try:
+                target = lib.manager._resolve(path)
+            except (ValueError, OSError) as exc:
+                raise HTTPException(400, str(exc))
+            prefix = str(target).rstrip("/") + "/"
+        rows, total = lib.db.list_files(status, q, sort, order, limit, offset, prefix=prefix)
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, r) for r in rows]}
 
     @router.get("/files/{file_id}")
