@@ -54,6 +54,21 @@ def make_router(get_library):
             raise HTTPException(400, str(exc))
         return get_library().manager.status()
 
+    @router.post("/scan/pause")
+    def pause_scan():
+        get_library().manager.pause()
+        return get_library().manager.status()
+
+    @router.post("/scan/resume", status_code=202)
+    def resume_scan():
+        try:
+            get_library().manager.resume()
+        except ScanBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        return get_library().manager.status()
+
     @router.get("/scan")
     def scan_status():
         return get_library().manager.status()
