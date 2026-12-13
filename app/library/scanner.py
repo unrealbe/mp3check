@@ -6,7 +6,7 @@ from pathlib import Path
 
 from app.library.database import now
 
-ANALYZER_REVISION = 1
+ANALYZER_REVISION = 2
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wv", ".ape", ".tta"}
 SKIP_PREFIXES = (".", "@", "#")
 _CONSTANTS = ("MP3_TIERS", "CLIFF_DB", "CLIFF_WINDOW_HZ", "SEARCH_START_HZ", "SUSTAIN_CHECK_HZ",
