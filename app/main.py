@@ -75,6 +75,40 @@ def mp3_is_vbr(path):
     return None
 
 
+
+def mp3_audio_bytes(path):
+    """Return MP3 payload bytes excluding ID3v2, ID3v1 and trailing APEv2 tags."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as f:
+            head = f.read(10)
+            start = 0
+            if head[:3] == b"ID3":
+                if len(head) != 10 or any(value & 0x80 for value in head[6:10]):
+                    return None
+                tag_size = ((head[6] << 21) | (head[7] << 14)
+                            | (head[8] << 7) | head[9])
+                start = 10 + tag_size + (10 if head[5] & 0x10 else 0)
+            end = size
+            if end >= 128:
+                f.seek(end - 128)
+                if f.read(3) == b"TAG":
+                    end -= 128
+            if end - start >= 32:
+                f.seek(end - 32)
+                footer = f.read(32)
+                if footer[:8] == b"APETAGEX":
+                    tag_size = int.from_bytes(footer[12:16], "little")
+                    flags = int.from_bytes(footer[20:24], "little")
+                    # Reject implausible footer sizes rather than trimming audio.
+                    extra_header = 32 if flags & (1 << 31) else 0
+                    if tag_size >= 32 and tag_size + extra_header <= end - start:
+                        end -= tag_size + extra_header
+    except OSError:
+        return None
+    return end - start if end > start else None
+
+
 def probe(path):
     r = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json",
@@ -88,14 +122,20 @@ def probe(path):
         raise HTTPException(400, "No audio stream found")
     br = j["format"].get("bit_rate") or s.get("bit_rate")
     codec = s["codec_name"]
+    duration = float(j["format"].get("duration") or 0)
+    claimed = round(int(br) / 1000) if br else None
+    if codec == "mp3" and duration > 0:
+        audio_bytes = mp3_audio_bytes(path)
+        if audio_bytes:
+            claimed = round(audio_bytes * 8 / duration / 1000)
     return {
         "codec": codec,
         "vbr": mp3_is_vbr(path) if codec == "mp3" else None,
         "lossless": codec in LOSSLESS or codec.startswith("pcm_"),
         "sample_rate": int(s["sample_rate"]),
         "channels": s.get("channels"),
-        "duration": float(j["format"].get("duration") or 0),
-        "claimed_kbps": round(int(br) / 1000) if br else None,
+        "duration": duration,
+        "claimed_kbps": claimed,
     }
 
 
