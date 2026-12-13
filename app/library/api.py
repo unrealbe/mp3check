@@ -78,6 +78,32 @@ def make_router(get_library):
         get_library().manager.cancel()
         return get_library().manager.status()
 
+    @router.get("/folders")
+    def folders(path: str = ""):
+        lib = get_library()
+        try:
+            target = lib.manager._resolve(path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc))
+        root = lib.root.resolve()
+        relative = "" if target == root else target.relative_to(root).as_posix()
+        prefix = str(target).rstrip("/") + "/"
+        scan_state = lib.manager.status().get("state", "idle")
+        items = lib.db.folder_children(prefix)
+        for item in items:
+            if item["likely_transcoded"]:
+                item["assessment"] = "red"
+            elif scan_state in ("running", "paused", "interrupted"):
+                item["assessment"] = "orange"
+            elif item["inconclusive"] or item["error"] or item["unknown"]:
+                item["assessment"] = "orange"
+            elif scan_state == "done" and item["total"] and item["consistent"] == item["total"]:
+                item["assessment"] = "green"
+            else:
+                item["assessment"] = "grey"
+            item["path"] = "/".join(part for part in (relative, item["name"]) if part)
+        return {"path": relative, "scan_state": scan_state, "items": items}
+
     @router.get("/files")
     def files(status: str | None = None, q: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
