@@ -123,11 +123,11 @@ async function libLoadOverview(){
  $('lib-uncertain').textContent=c.inconclusive||0;$('lib-ok').textContent=c.consistent||0;$('lib-errors').textContent=c.error||0;
  libTotal=total;libRenderScan(d.scan||{});
  if(!d.root_exists){$('lib-message').textContent='The configured music folder is not available inside the container.';$('lib-start').disabled=true}
- else if(!libBusy){$('lib-message').textContent=d.last_scan?'Last scan: '+(d.last_scan.state||'unknown')+' · '+(d.last_scan.finished_at||d.last_scan.started_at||''):'Ready to scan. Music files will not be modified.';$('lib-start').disabled=false}
+ else if(!libBusy&&!['paused','interrupted'].includes((d.scan||{}).state)){$('lib-message').textContent=d.last_scan?'Last scan: '+(d.last_scan.state||'unknown')+' · '+(d.last_scan.finished_at||d.last_scan.started_at||''):'Ready to scan. Music files will not be modified.';$('lib-start').disabled=false}
 }
 function libRenderScan(scan){
  const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable;
- const p=$('lib-progress');p.classList.toggle('show',running);
+ const p=$('lib-progress');p.classList.toggle('show',running||resumable);
  const total=Number(scan.total||0),done=Number(scan.done||0),pct=total?Math.min(100,done/total*100):0;
  $('lib-progress-fill').style.width=pct+'%';
  $('lib-progress-text').textContent=running?'Scanning '+(scan.current||'library')+' · '+done+' / '+total+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):resumable?'Paused at '+done+' / '+total+' · '+(scan.analyzed||0)+' analysed · Resume to continue.':'';
