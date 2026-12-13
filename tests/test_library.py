@@ -266,3 +266,31 @@ def test_api_exposes_pause_and_resume_endpoints(tmp_path):
     assert client.post("/api/library/scan/resume").status_code == 202
     lib.manager.join(10)
     assert lib.manager.status()["state"] == "done"
+
+
+def test_empty_root_does_not_prune_existing_library_records(library):
+    assert scan(library)["state"] == "done"
+    for path in library.root.rglob("*"):
+        if path.is_file():
+            path.unlink()
+    state = scan(library)
+    assert state["state"] == "done"
+    assert state["removed"] == 0
+    assert library.db.list_files()[1] == 3
+
+
+def test_audio_walk_errors_abort_scan_instead_of_pruning(tmp_path, monkeypatch):
+    root = tmp_path / "music"
+    touch(root / "existing.mp3")
+    lib = build_library(root, ":memory:", fake_result, lambda p: b"", version="v1")
+    assert scan(lib)["state"] == "done"
+
+    def broken_walk(*args, **kwargs):
+        error = PermissionError("permission denied")
+        kwargs["onerror"](error)
+        return iter(())
+
+    monkeypatch.setattr("app.library.scanner.os.walk", broken_walk)
+    state = scan(lib)
+    assert state["state"] == "error"
+    assert lib.db.list_files()[1] == 1
