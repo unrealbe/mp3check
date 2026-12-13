@@ -90,6 +90,20 @@ def mp3_audio_bytes(path):
                             | (head[8] << 7) | head[9])
                 start = 10 + tag_size + (10 if head[5] & 0x10 else 0)
             end = size
+            # ID3v2.4 may also be appended after the MPEG frames. Its footer
+            # mirrors the header and starts with "3DI".
+            if end - start >= 10:
+                f.seek(end - 10)
+                footer = f.read(10)
+                if footer[:3] == b"3DI":
+                    size_bytes = footer[6:10]
+                    if any(value & 0x80 for value in size_bytes):
+                        return None
+                    tag_size = ((size_bytes[0] << 21) | (size_bytes[1] << 14)
+                                | (size_bytes[2] << 7) | size_bytes[3])
+                    total_tag = 20 + tag_size
+                    if total_tag <= end - start:
+                        end -= total_tag
             if end >= 128:
                 f.seek(end - 128)
                 if f.read(3) == b"TAG":
