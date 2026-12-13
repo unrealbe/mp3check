@@ -163,9 +163,10 @@ async function libCancelScan(){
 }
 function libStopWatch(){if(libScanTimer){clearInterval(libScanTimer);libScanTimer=null}}
 function libWatchScan(){
- libStopWatch();libScanTimer=setInterval(async()=>{
+ libStopWatch();let liveRefreshTick=0;libScanTimer=setInterval(async()=>{
   try{const scan=await libRequest('/api/library/scan');libRenderScan(scan);
    if(scan.state!=='running'){libStopWatch();await libRefresh()}
+   else if(++liveRefreshTick%3===0){await libLoadOverview();await libLoadFiles()}
   }catch(e){libStopWatch();libShowError(e)}
  },1800);
 }
