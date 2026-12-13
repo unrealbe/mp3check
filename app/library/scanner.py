@@ -161,6 +161,7 @@ class ScanManager:
     def _run(self, target, scan_id):
         version = self.version or analyzer_version()
         final = "done"
+        iterated = 0
         try:
             # Count in the worker, not in the HTTP request, so the dashboard can
             # immediately expose pause/stop even for very large NAS libraries.
@@ -172,6 +173,7 @@ class ScanManager:
             elif self._pause.is_set():
                 final = "paused"
             for path in iter_audio_files(target) if final == "done" else ():
+                iterated += 1
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
@@ -223,7 +225,11 @@ class ScanManager:
                 elif self._pause.is_set():
                     final = "paused"
             if final == "done":
-                self._set(removed=self.db.remove_missing_for_scan(scan_id, str(target)))
+                if target == self.root.resolve() and total > 0 and iterated == 0:
+                    final = "error"
+                    self._set(error="Library became empty during scanning; refusing to remove indexed records.")
+                elif total > 0 or target != self.root.resolve():
+                    self._set(removed=self.db.remove_missing_for_scan(scan_id, str(target)))
         except Exception as exc:
             final = "error"
             self._set(error=_message(exc))
