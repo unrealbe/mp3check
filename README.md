@@ -77,7 +77,6 @@ SQLite should be kept on a local filesystem volume, not NFS/SMB, because SQLite 
 - The analysis uses only the first 120 seconds.
 - The bitrate lookup is a heuristic based on a limited LAME CBR calibration.
 - A full-band spectrum does not prove a file is lossless.
-- The library scanner currently exposes its functionality through an API; a dedicated collection dashboard is not implemented yet.
 
 ## Roadmap
 
@@ -87,8 +86,8 @@ SQLite should be kept on a local filesystem volume, not NFS/SMB, because SQLite 
 - [x] Add a read-only library scanner with incremental scans, SQLite and exports.
 - [ ] Calibrate additional encoders, VBR profiles and sample rates.
 - [x] Add a collection dashboard with scan controls, progress, filtering and per-file details.
-- [ ] Add richer suspicious-file reports and duplicate detection.
-- [ ] Add duplicate detection and richer audio-quality diagnostics.
+- [ ] Add richer suspicious-file reports and audio-quality diagnostics.
+- [ ] Add duplicate detection.
 
 ## Synology Container Manager
 
