@@ -93,6 +93,15 @@ footer{margin-top:28px;color:var(--mut);font-size:13px}
 <dialog id="zoom"><img alt="Spectrogram (enlarged)"></dialog><div id="toast" role="status"></div>
 </main>
 <script>
+const LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive'};
+const RANK={likely_transcoded:0,inconclusive:1,consistent:2};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
+const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
+const estimate=d=>d.estimated_kbps?'~'+d.estimated_kbps+' kbps':'not available';
+const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s)%60)).padStart(2,'0'):'';
+
 
 const LIB_PAGE_SIZE=50;
 let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false;
@@ -124,7 +133,7 @@ function libRenderScan(scan){
  else if(scan.state&&scan.state!=='idle'){$('lib-message').textContent='Scan '+scan.state+' · '+(scan.analyzed||0)+' analysed · '+(scan.skipped||0)+' skipped · '+(scan.errors||0)+' errors · '+(scan.removed||0)+' missing records removed.'}
 }
 async function libLoadFiles(){
- const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'?'asc':'desc'});
+ const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
  if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
  if($('lib-status').value)q.set('status',$('lib-status').value);
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
@@ -141,7 +150,7 @@ async function libStartScan(){
  try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
 }
 async function libCancelScan(){
- try{await libRequest('/api/library/scan/cancel',{method:'POST'});await libRefresh();libStopWatch()}catch(e){libShowError(e)}
+ try{await libRequest('/api/library/scan/cancel',{method:'POST'});await libRefresh();const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan();else libStopWatch()}catch(e){libShowError(e)}
 }
 function libStopWatch(){if(libScanTimer){clearInterval(libScanTimer);libScanTimer=null}}
 function libWatchScan(){
@@ -171,15 +180,7 @@ $('lib-rows').addEventListener('click',async e=>{
  }catch(err){libShowError(err)}
 });
 libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}});
-\nconst LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive'};
-const RANK={likely_transcoded:0,inconclusive:1,consistent:2};
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const $=id=>document.getElementById(id);
-const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
-const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
-const estimate=d=>d.estimated_kbps?'~'+d.estimated_kbps+' kbps':'not available';
-const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s)%60)).padStart(2,'0'):'';
-function summaryLine(d){return d.filename+' — '+(LABEL[d.status]||'INCONCLUSIVE').toUpperCase()+' — reported '+reported(d)+' ('+d.codec+'), cutoff '+kHz(d.cutoff_hz)+', estimate '+estimate(d)+', '+d.sample_rate+' Hz'}
+\nfunction summaryLine(d){return d.filename+' — '+(LABEL[d.status]||'INCONCLUSIVE').toUpperCase()+' — reported '+reported(d)+' ('+d.codec+'), cutoff '+kHz(d.cutoff_hz)+', estimate '+estimate(d)+', '+d.sample_rate+' Hz'}
 function reportText(d){
  const f=(d.findings||[]).map(x=>'- '+x.label+': '+x.detail).join('\n');
  const seg=(d.segment_cutoffs_hz||[]).map(v=>v==null?'n/a':(Number(v)/1000).toFixed(1)).join(' · ');
