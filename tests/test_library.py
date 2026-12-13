@@ -1,5 +1,6 @@
 import os
 import threading
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -206,3 +207,62 @@ def test_cancel_stops_between_files_without_pruning_unseen_rows(tmp_path):
     assert state["state"] == "cancelled"
     assert state["removed"] == 0
     assert lib.db.list_files()[1] == 5
+
+
+def test_paused_scan_resumes_after_database_restart_without_reanalysing_checkpointed_files(tmp_path):
+    root = tmp_path / "music"
+    touch(root / "a.mp3")
+    touch(root / "b.mp3")
+    db_path = tmp_path / "state" / "library.db"
+    calls = []
+    manager_box = {}
+
+    def analyze(path):
+        calls.append(Path(path).name)
+        if Path(path).name == "a.mp3" and len(calls) == 1:
+            manager_box["manager"].pause()
+        return fake_result(path)
+
+    first = build_library(root, db_path, analyze, lambda p: b"", version="v1")
+    manager_box["manager"] = first.manager
+    first.manager.start()
+    first.manager.join(10)
+    assert first.manager.status()["state"] == "paused"
+    assert first.manager.status()["done"] == 1
+    assert first.db.progress_count(first.manager._scan_id) == 1
+
+    # Simulate a process dying after its last durable checkpoint.
+    first.db._run("UPDATE scans SET state='running' WHERE id=?", (first.manager._scan_id,))
+    restarted = build_library(root, db_path, analyze, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+    restarted.manager.resume()
+    restarted.manager.join(10)
+
+    assert restarted.manager.status()["state"] == "done"
+    assert restarted.manager.status()["done"] == 2
+    assert restarted.manager.status()["analyzed"] == 2
+    assert calls == ["a.mp3", "b.mp3"]
+    assert restarted.db.progress_count(restarted.manager._scan_id) == 0
+
+
+def test_api_exposes_pause_and_resume_endpoints(tmp_path):
+    root = tmp_path / "music"
+    touch(root / "a.mp3")
+    release = threading.Event()
+
+    def slow(path):
+        release.wait(5)
+        return fake_result(path)
+
+    lib = build_library(root, ":memory:", slow, lambda p: b"", version="v1")
+    app = FastAPI()
+    app.include_router(make_router(lambda: lib))
+    client = TestClient(app)
+    assert client.post("/api/library/scan").status_code == 202
+    assert client.post("/api/library/scan/pause").status_code == 200
+    release.set()
+    lib.manager.join(10)
+    assert lib.manager.status()["state"] == "paused"
+    assert client.post("/api/library/scan/resume").status_code == 202
+    lib.manager.join(10)
+    assert lib.manager.status()["state"] == "done"
