@@ -151,7 +151,7 @@ class Database:
             args.append(status)
         if prefix is not None:
             where.append("path >= ? AND path < ? AND instr(substr(path, ?), '/') = 0")
-            args.extend((prefix, prefix + "\\uffff", len(prefix) + 1))
+            args.extend((prefix, prefix + "\uffff", len(prefix) + 1))
         if q:
             where.append("path LIKE ? ESCAPE '\\'")
             args.append("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
@@ -167,7 +167,7 @@ class Database:
 
     def folder_children(self, prefix):
         """Aggregate indexed descendants into immediate child folders."""
-        upper = prefix + "\\uffff"
+        upper = prefix + "\uffff"
         rows = self._all(
             "SELECT path, status FROM files WHERE path >= ? AND path < ?",
             (prefix, upper),
