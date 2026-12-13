@@ -1,4 +1,4 @@
-"""Read-only library scanner with incremental re-analysis and a background job."""
+"""Read-only library scanner with incremental, pause/resume checkpoints."""
 import hashlib
 import os
 import threading
@@ -6,7 +6,7 @@ from pathlib import Path
 
 from app.library.database import now
 
-ANALYZER_REVISION = 2
+ANALYZER_REVISION = 3
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wv", ".ape", ".tta"}
 SKIP_PREFIXES = (".", "@", "#")
 _CONSTANTS = ("MP3_TIERS", "CLIFF_DB", "CLIFF_WINDOW_HZ", "SEARCH_START_HZ", "SUSTAIN_CHECK_HZ",
@@ -33,13 +33,11 @@ def _raise_walk_error(error):
 
 
 def iter_audio_files(root):
-    # A partial traversal must fail the scan: pruning after an unreadable subtree
-    # could otherwise erase valid records from the index.
+    """Yield paths incrementally; never materialize the whole library in RAM."""
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_raise_walk_error):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(SKIP_PREFIXES))
         for name in sorted(filenames):
             path = Path(dirpath) / name
-            # Do not follow file symlinks: a link inside the library could point outside it.
             if path.is_symlink():
                 continue
             if not name.startswith(".") and path.suffix.lower() in AUDIO_EXT:
@@ -54,14 +52,26 @@ class ScanManager:
     def __init__(self, db, analyze_fn, root, version=None):
         self.db, self.analyze_fn, self.root, self.version = db, analyze_fn, Path(root), version
         self._lock = threading.Lock()
+        self._pause = threading.Event()
         self._cancel = threading.Event()
         self._thread = None
+        self._scan_id = None
         self._state = self._fresh("idle")
+        saved = self.db.resumable_scan()
+        if saved:
+            self._scan_id = saved["id"]
+            self._state = self._fresh(saved["state"])
+            self._state.update(target=saved["target"], total=saved["total"] or 0,
+                               done=saved["done"] or 0, analyzed=saved["analyzed"] or 0,
+                               skipped=saved["skipped"] or 0, errors=saved["errors"] or 0,
+                               removed=saved["removed"] or 0, started_at=saved["started_at"],
+                               finished_at=saved["finished_at"])
 
     @staticmethod
     def _fresh(state):
         return {"state": state, "target": None, "total": 0, "done": 0, "analyzed": 0, "skipped": 0,
-                "errors": 0, "removed": 0, "current": None, "error": None, "started_at": None, "finished_at": None}
+                "errors": 0, "removed": 0, "current": None, "error": None,
+                "started_at": None, "finished_at": None}
 
     def status(self):
         with self._lock:
@@ -86,49 +96,104 @@ class ScanManager:
             raise ScanError("Folder not found in the library")
         return target
 
+    def _count_files(self, target):
+        count = 0
+        for _ in iter_audio_files(target):
+            count += 1
+            if self._pause.is_set() or self._cancel.is_set():
+                break
+        return count
+
     def start(self, subpath=None):
+        target = self._resolve(subpath)
         with self._lock:
             if self._thread and self._thread.is_alive():
                 raise ScanBusy("A scan is already running")
-            target = self._resolve(subpath)
+            if self.db.resumable_scan():
+                raise ScanBusy("A paused or interrupted scan must be resumed first")
+            scan_id = self.db.start_scan(str(target), 0)
+            self._scan_id = scan_id
+            self._pause.clear()
             self._cancel.clear()
             self._state = self._fresh("running")
-            self._state.update(target=str(target), started_at=now())
-            self._thread = threading.Thread(target=self._run, args=(target,), daemon=True)
+            self._state.update(target=str(target), total=0, started_at=now())
+            self._thread = threading.Thread(target=self._run, args=(target, scan_id), daemon=True)
             self._thread.start()
+
+    def resume(self):
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                raise ScanBusy("A scan is already running")
+            saved = self.db.resumable_scan()
+            if not saved:
+                raise ScanError("There is no paused or interrupted scan to resume")
+            saved_target = Path(saved["target"])
+            try:
+                relative = saved_target.relative_to(self.root.resolve()) if saved_target != self.root.resolve() else None
+            except ValueError as exc:
+                raise ScanError("Saved scan target is outside the configured library") from exc
+            target = self._resolve(str(relative) if relative is not None else None)
+            scan_id = saved["id"]
+            self._scan_id = scan_id
+            self._pause.clear()
+            self._cancel.clear()
+            self._state = self._fresh("running")
+            self._state.update(target=str(target), total=saved["total"] or 0, done=saved["done"] or 0,
+                               analyzed=saved["analyzed"] or 0, skipped=saved["skipped"] or 0,
+                               errors=saved["errors"] or 0, removed=saved["removed"] or 0,
+                               started_at=saved["started_at"])
+            self.db.resume_scan(scan_id)
+            self._thread = threading.Thread(target=self._run, args=(target, scan_id), daemon=True)
+            self._thread.start()
+
+    def pause(self):
+        if self.status()["state"] == "running":
+            self._pause.set()
 
     def cancel(self):
         self._cancel.set()
+        self._pause.clear()
 
     def join(self, timeout=None):
         if self._thread:
             self._thread.join(timeout)
 
-    def _run(self, target):
+    def _run(self, target, scan_id):
         version = self.version or analyzer_version()
-        scan_id = None
-        seen, final = set(), "done"
+        final = "done"
+        iterated = 0
         try:
-            scan_id = self.db.start_scan(str(target))
-            files = list(iter_audio_files(target))
-            self._set(total=len(files))
-            for path in files:
+            # Count in the worker, not in the HTTP request, so the dashboard can
+            # immediately expose pause/stop even for very large NAS libraries.
+            total = self._count_files(target)
+            self._set(total=total)
+            self.db.update_scan_total(scan_id, total)
+            if self._cancel.is_set():
+                final = "cancelled"
+            elif self._pause.is_set():
+                final = "paused"
+            for path in iter_audio_files(target) if final == "done" else ():
+                iterated += 1
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
+                if self._pause.is_set():
+                    final = "paused"
+                    break
                 key = str(path)
-                self._set(current=str(path.relative_to(self.root.resolve())) if self.root.resolve() in path.parents else path.name)
+                self._set(current=str(path.relative_to(self.root.resolve()))
+                           if self.root.resolve() in path.parents else path.name)
+                already = self.db.is_processed(scan_id, key)
                 try:
                     st = path.stat()
-                    seen.add(key)
                     prev = self.db.stamp(key)
-                    if (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
-                            and prev["analyzer_version"] == version and prev["error"] is None):
-                        self._inc("skipped")
+                    unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
+                                 and prev["analyzer_version"] == version and prev["error"] is None)
+                    if unchanged:
+                        self._inc("skipped") if not already else None
                     else:
                         try:
                             result = self.analyze_fn(key)
-                            # Do not associate an analysis with a file version that changed mid-run.
                             after = path.stat()
                             if (after.st_size, after.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
                                 self.db.save_error(key, st.st_size, st.st_mtime_ns, version,
@@ -141,23 +206,36 @@ class ScanManager:
                             self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc))
                             self._inc("errors")
                 except OSError as exc:
-                    # Do not prune rows if a discovered file could not be inspected.
                     final = "error"
                     self._set(error=f"Could not stat {key}: {_message(exc)}")
                     self._inc("errors")
                     break
-                self._inc("done")
-            # A cancellation during the final file still makes this scan incomplete.
-            if final == "done" and self._cancel.is_set():
-                final = "cancelled"
-            # An empty root may be an unmounted NAS share; never prune it automatically.
-            # Empty subfolders are safe to reconcile because the parent library was resolved.
-            if final == "done" and (files or target != self.root.resolve()):
-                self._set(removed=self.db.remove_missing(seen, str(target)))
+                if not already:
+                    self._inc("done")
+                self.db.checkpoint_scan(scan_id, key, self.status())
+                if self._cancel.is_set():
+                    final = "cancelled"
+                    break
+                if self._pause.is_set():
+                    final = "paused"
+                    break
+            if final == "done":
+                if self._cancel.is_set():
+                    final = "cancelled"
+                elif self._pause.is_set():
+                    final = "paused"
+            if final == "done":
+                if target == self.root.resolve() and total > 0 and iterated == 0:
+                    final = "error"
+                    self._set(error="Library became empty during scanning; refusing to remove indexed records.")
+                elif total > 0 or target != self.root.resolve():
+                    self._set(removed=self.db.remove_missing_for_scan(scan_id, str(target)))
         except Exception as exc:
             final = "error"
             self._set(error=_message(exc))
         finally:
-            if scan_id is not None:
+            if final == "paused":
+                self.db.finish_scan(scan_id, "paused", self.status())
+            else:
                 self.db.finish_scan(scan_id, final, self.status())
             self._set(state=final, finished_at=now(), current=None)

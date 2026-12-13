@@ -63,7 +63,9 @@ footer{margin-top:28px;color:var(--mut);font-size:13px}
  <div class="lib-head"><h2 id="lib-title">Music library</h2><span class="muted" id="lib-root">Connecting…</span><span class="spacer"></span><button id="lib-refresh" type="button">Refresh</button></div>
  <div class="lib-controls">
   <button id="lib-start" type="button" disabled>▶ Scan library</button>
-  <button id="lib-cancel" type="button" disabled>Cancel scan</button>
+  <button id="lib-pause" type="button" disabled>Pause</button>
+  <button id="lib-resume" type="button" disabled>Resume scan</button>
+  <button id="lib-cancel" type="button" disabled>Stop scan</button>
   <input id="lib-search" type="search" placeholder="Search file path…" aria-label="Search library paths">
   <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option></select>
   <select id="lib-sort" aria-label="Sort library"><option value="path">Path</option><option value="suspicion">Most suspicious</option><option value="reported_kbps">Reported bitrate</option><option value="estimated_kbps">Estimated source bitrate</option></select>
@@ -80,7 +82,7 @@ footer{margin-top:28px;color:var(--mut);font-size:13px}
  <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Estimated source</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
  <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
 </section>
-\n<div id="drop" role="button" tabindex="0"><strong>Drop audio files here</strong> or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
+<div id="drop" role="button" tabindex="0"><strong>Drop audio files here</strong> or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
 <div id="progress"><span id="ptext"></span><i><b id="pbar"></b></i></div>
 <div id="bar" role="toolbar" aria-label="Results">
 <span id="chips"></span><span class="spacer"></span>
@@ -111,7 +113,7 @@ async function libRequest(url,options={}){
  const r=await fetch(url,options);const data=await r.json().catch(()=>({}));
  if(!r.ok)throw new Error(data.detail||('HTTP '+r.status));return data;
 }
-function libSetBusy(b){libBusy=b;$('lib-start').disabled=b;$('lib-cancel').disabled=!b}
+function libSetBusy(b){libBusy=b;$('lib-start').disabled=b;$('lib-pause').disabled=!b;$('lib-resume').disabled=true;$('lib-cancel').disabled=!b}
 function libShowError(e){$('lib-message').textContent='Library error: '+e.message}
 async function libLoadOverview(){
  const d=await libRequest('/api/library');
@@ -121,15 +123,16 @@ async function libLoadOverview(){
  $('lib-uncertain').textContent=c.inconclusive||0;$('lib-ok').textContent=c.consistent||0;$('lib-errors').textContent=c.error||0;
  libTotal=total;libRenderScan(d.scan||{});
  if(!d.root_exists){$('lib-message').textContent='The configured music folder is not available inside the container.';$('lib-start').disabled=true}
- else if(!libBusy){$('lib-message').textContent=d.last_scan?'Last scan: '+(d.last_scan.state||'unknown')+' · '+(d.last_scan.finished_at||d.last_scan.started_at||''):'Ready to scan. Music files will not be modified.';$('lib-start').disabled=false}
+ else if(!libBusy&&!['paused','interrupted'].includes((d.scan||{}).state)){$('lib-message').textContent=d.last_scan?'Last scan: '+(d.last_scan.state||'unknown')+' · '+(d.last_scan.finished_at||d.last_scan.started_at||''):'Ready to scan. Music files will not be modified.';$('lib-start').disabled=false}
 }
 function libRenderScan(scan){
- const running=scan.state==='running';libSetBusy(running);
- const p=$('lib-progress');p.classList.toggle('show',running);
+ const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable;
+ const p=$('lib-progress');p.classList.toggle('show',running||resumable);
  const total=Number(scan.total||0),done=Number(scan.done||0),pct=total?Math.min(100,done/total*100):0;
  $('lib-progress-fill').style.width=pct+'%';
- $('lib-progress-text').textContent=running?'Scanning '+(scan.current||'library')+' · '+done+' / '+total+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):'';
+ $('lib-progress-text').textContent=running?(scan.current?'Scanning '+scan.current+' · '+done+' / '+total+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):'Preparing scan · discovered '+total+' audio files…'):resumable?'Paused at '+done+' / '+total+' · '+(scan.analyzed||0)+' analysed · Resume to continue.':'';
  if(running){$('lib-message').textContent='Scan in progress. You can leave this page open; progress is saved in the database.'}
+ else if(resumable){$('lib-message').textContent='Scan '+scan.state+'. Progress is saved; resume continues from the saved checkpoints.'}
  else if(scan.state&&scan.state!=='idle'){$('lib-message').textContent='Scan '+scan.state+' · '+(scan.analyzed||0)+' analysed · '+(scan.skipped||0)+' skipped · '+(scan.errors||0)+' errors · '+(scan.removed||0)+' missing records removed.'}
 }
 async function libLoadFiles(){
@@ -149,6 +152,12 @@ async function libRefresh(){
 async function libStartScan(){
  try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
 }
+async function libPauseScan(){
+ try{await libRequest('/api/library/scan/pause',{method:'POST'});const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan();else{libStopWatch();await libRefresh()}}catch(e){libShowError(e)}
+}
+async function libResumeScan(){
+ try{await libRequest('/api/library/scan/resume',{method:'POST'});await libRefresh();libWatchScan()}catch(e){libShowError(e)}
+}
 async function libCancelScan(){
  try{await libRequest('/api/library/scan/cancel',{method:'POST'});await libRefresh();const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan();else libStopWatch()}catch(e){libShowError(e)}
 }
@@ -160,7 +169,7 @@ function libWatchScan(){
   }catch(e){libStopWatch();libShowError(e)}
  },1800);
 }
-$('lib-start').onclick=libStartScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
+$('lib-start').onclick=libStartScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
 $('lib-prev').onclick=()=>{libOffset=Math.max(0,libOffset-LIB_PAGE_SIZE);libLoadFiles().catch(libShowError)};
 $('lib-next').onclick=()=>{libOffset+=LIB_PAGE_SIZE;libLoadFiles().catch(libShowError)};
 $('lib-search').oninput=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
@@ -180,7 +189,7 @@ $('lib-rows').addEventListener('click',async e=>{
  }catch(err){libShowError(err)}
 });
 libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}});
-\nfunction summaryLine(d){return d.filename+' — '+(LABEL[d.status]||'INCONCLUSIVE').toUpperCase()+' — reported '+reported(d)+' ('+d.codec+'), cutoff '+kHz(d.cutoff_hz)+', estimate '+estimate(d)+', '+d.sample_rate+' Hz'}
+function summaryLine(d){return d.filename+' — '+(LABEL[d.status]||'INCONCLUSIVE').toUpperCase()+' — reported '+reported(d)+' ('+d.codec+'), cutoff '+kHz(d.cutoff_hz)+', estimate '+estimate(d)+', '+d.sample_rate+' Hz'}
 function reportText(d){
  const f=(d.findings||[]).map(x=>'- '+x.label+': '+x.detail).join('\n');
  const seg=(d.segment_cutoffs_hz||[]).map(v=>v==null?'n/a':(Number(v)/1000).toFixed(1)).join(' · ');
