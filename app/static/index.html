@@ -37,12 +37,50 @@ ul.find{list-style:none;padding:0;margin:8px 0}ul.find li{display:flex;gap:10px;
 dialog{border:0;padding:0;background:transparent;max-width:96vw}dialog::backdrop{background:rgba(0,0,0,.7)}dialog img{max-width:96vw;max-height:92vh;border-radius:8px;cursor:zoom-out}
 #toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);background:var(--fg);color:var(--bg);padding:8px 16px;border-radius:99px;opacity:0;pointer-events:none;transition:.2s}#toast.show{opacity:1;transform:translate(-50%,0)}
 footer{margin-top:28px;color:var(--mut);font-size:13px}
+
+#library{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;margin:0 0 18px;box-shadow:var(--shadow)}
+.lib-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.lib-head h2{font-size:19px;margin:0}.lib-head .spacer{flex:1}
+.lib-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+#lib-start{background:var(--acc);border-color:var(--acc);color:white;font-weight:650;padding:7px 14px}
+#lib-cancel:disabled,#lib-start:disabled{opacity:.45;cursor:not-allowed}
+.lib-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;margin-top:14px}
+.lib-stat{background:var(--bg);border-radius:9px;padding:8px 10px}.lib-stat small{display:block;color:var(--mut)}.lib-stat b{font-size:18px;font-variant-numeric:tabular-nums}
+#lib-progress{display:none;margin-top:12px}#lib-progress.show{display:block}#lib-progress-track{height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin-top:5px}#lib-progress-fill{height:100%;width:0;background:var(--acc);transition:width .25s}
+#lib-message{font-size:13px;color:var(--mut);margin-top:8px}
+.lib-table-wrap{overflow:auto;margin-top:12px}#lib-table{width:100%;border-collapse:collapse;font-size:13px}#lib-table th,#lib-table td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}#lib-table th{color:var(--mut);font-weight:600}#lib-table td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:220px}
+#lib-table tr.lib-detail td{white-space:normal;background:var(--bg);line-height:1.55}
+.lib-pager{display:flex;align-items:center;gap:8px;justify-content:flex-end;margin-top:10px;font-size:13px;color:var(--mut)}
+#lib-search{min-width:180px;flex:1}
+.lib-empty{text-align:center;color:var(--mut);padding:22px}
+@media(max-width:600px){#library{padding:12px}.lib-head h2{font-size:17px}#lib-table{min-width:650px}}
 </style>
 </head>
 <body>
 <main>
 <header><h1>MP3<span>Check</span></h1><p class="sub">Is it really what it claims to be? Drop audio files to check.</p></header>
-<div id="drop" role="button" tabindex="0"><strong>Drop audio files here</strong> or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
+
+<section id="library" aria-labelledby="lib-title">
+ <div class="lib-head"><h2 id="lib-title">Music library</h2><span class="muted" id="lib-root">Connecting…</span><span class="spacer"></span><button id="lib-refresh" type="button">Refresh</button></div>
+ <div class="lib-controls">
+  <button id="lib-start" type="button" disabled>▶ Scan library</button>
+  <button id="lib-cancel" type="button" disabled>Cancel scan</button>
+  <input id="lib-search" type="search" placeholder="Search file path…" aria-label="Search library paths">
+  <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option></select>
+  <select id="lib-sort" aria-label="Sort library"><option value="path">Path</option><option value="suspicion">Most suspicious</option><option value="reported_kbps">Reported bitrate</option><option value="estimated_kbps">Estimated source bitrate</option></select>
+ </div>
+ <div class="lib-stats">
+  <div class="lib-stat"><small>Total indexed</small><b id="lib-total">0</b></div>
+  <div class="lib-stat"><small>Likely transcoded</small><b id="lib-suspect">0</b></div>
+  <div class="lib-stat"><small>Inconclusive</small><b id="lib-uncertain">0</b></div>
+  <div class="lib-stat"><small>Consistent</small><b id="lib-ok">0</b></div>
+  <div class="lib-stat"><small>Errors</small><b id="lib-errors">0</b></div>
+ </div>
+ <div id="lib-progress"><div id="lib-progress-text" class="muted"></div><div id="lib-progress-track"><div id="lib-progress-fill"></div></div></div>
+ <div id="lib-message" role="status">Your music is mounted read-only. Start a scan to build the index.</div>
+ <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Estimated source</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
+ <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
+</section>
+\n<div id="drop" role="button" tabindex="0"><strong>Drop audio files here</strong> or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
 <div id="progress"><span id="ptext"></span><i><b id="pbar"></b></i></div>
 <div id="bar" role="toolbar" aria-label="Results">
 <span id="chips"></span><span class="spacer"></span>
@@ -55,7 +93,85 @@ footer{margin-top:28px;color:var(--mut);font-size:13px}
 <dialog id="zoom"><img alt="Spectrogram (enlarged)"></dialog><div id="toast" role="status"></div>
 </main>
 <script>
-const LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive'};
+
+const LIB_PAGE_SIZE=50;
+let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false;
+const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error'})[s]||'Not analysed';
+const libKbps=v=>v==null?'—':Number(v)+' kbps';
+async function libRequest(url,options={}){
+ const r=await fetch(url,options);const data=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(data.detail||('HTTP '+r.status));return data;
+}
+function libSetBusy(b){libBusy=b;$('lib-start').disabled=b;$('lib-cancel').disabled=!b}
+function libShowError(e){$('lib-message').textContent='Library error: '+e.message}
+async function libLoadOverview(){
+ const d=await libRequest('/api/library');
+ $('lib-root').textContent=d.root_exists?'Folder: '+d.root:'Folder not found: '+d.root;
+ const c=d.counts||{},total=Object.values(c).reduce((a,b)=>a+Number(b||0),0);
+ $('lib-total').textContent=total;$('lib-suspect').textContent=c.likely_transcoded||0;
+ $('lib-uncertain').textContent=c.inconclusive||0;$('lib-ok').textContent=c.consistent||0;$('lib-errors').textContent=c.error||0;
+ libTotal=total;libRenderScan(d.scan||{});
+ if(!d.root_exists){$('lib-message').textContent='The configured music folder is not available inside the container.';$('lib-start').disabled=true}
+ else if(!libBusy){$('lib-message').textContent=d.last_scan?'Last scan: '+(d.last_scan.state||'unknown')+' · '+(d.last_scan.finished_at||d.last_scan.started_at||''):'Ready to scan. Music files will not be modified.';$('lib-start').disabled=false}
+}
+function libRenderScan(scan){
+ const running=scan.state==='running';libSetBusy(running);
+ const p=$('lib-progress');p.classList.toggle('show',running);
+ const total=Number(scan.total||0),done=Number(scan.done||0),pct=total?Math.min(100,done/total*100):0;
+ $('lib-progress-fill').style.width=pct+'%';
+ $('lib-progress-text').textContent=running?'Scanning '+(scan.current||'library')+' · '+done+' / '+total+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):'';
+ if(running){$('lib-message').textContent='Scan in progress. You can leave this page open; progress is saved in the database.'}
+ else if(scan.state&&scan.state!=='idle'){$('lib-message').textContent='Scan '+scan.state+' · '+(scan.analyzed||0)+' analysed · '+(scan.skipped||0)+' skipped · '+(scan.errors||0)+' errors · '+(scan.removed||0)+' missing records removed.'}
+}
+async function libLoadFiles(){
+ const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'?'asc':'desc'});
+ if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
+ if($('lib-status').value)q.set('status',$('lib-status').value);
+ const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
+ const rows=$('lib-rows');
+ if(!d.items.length){rows.innerHTML='<tr><td class="lib-empty" colspan="6">No matching files. Start a scan or change the filters.</td></tr>'}
+ else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span></td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(x.codec||'—')+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button></td></tr>').join('');
+ $('lib-page-label').textContent=libTotal?((libOffset+1)+'–'+Math.min(libOffset+d.items.length,libTotal)+' of '+libTotal):'0 files';
+ $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
+}
+async function libRefresh(){
+ try{await libLoadOverview();await libLoadFiles()}catch(e){libShowError(e)}
+}
+async function libStartScan(){
+ try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
+}
+async function libCancelScan(){
+ try{await libRequest('/api/library/scan/cancel',{method:'POST'});await libRefresh();libStopWatch()}catch(e){libShowError(e)}
+}
+function libStopWatch(){if(libScanTimer){clearInterval(libScanTimer);libScanTimer=null}}
+function libWatchScan(){
+ libStopWatch();libScanTimer=setInterval(async()=>{
+  try{const scan=await libRequest('/api/library/scan');libRenderScan(scan);
+   if(scan.state!=='running'){libStopWatch();await libRefresh()}
+  }catch(e){libStopWatch();libShowError(e)}
+ },1800);
+}
+$('lib-start').onclick=libStartScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
+$('lib-prev').onclick=()=>{libOffset=Math.max(0,libOffset-LIB_PAGE_SIZE);libLoadFiles().catch(libShowError)};
+$('lib-next').onclick=()=>{libOffset+=LIB_PAGE_SIZE;libLoadFiles().catch(libShowError)};
+$('lib-search').oninput=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
+$('lib-status').onchange=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
+$('lib-sort').onchange=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
+$('lib-rows').addEventListener('click',async e=>{
+ const b=e.target.closest('[data-lib-detail]');if(!b)return;
+ const id=Number(b.dataset.libDetail),tr=b.closest('tr');
+ const existing=tr.nextElementSibling;if(existing&&existing.classList.contains('lib-detail')){existing.remove();return}
+ try{
+  const d=await libRequest('/api/library/files/'+id),r=d.result||{};
+  const findings=(r.findings||[]).map(x=>'<li><b>'+esc(x.label)+'</b>: '+esc(x.detail)+'</li>').join('');
+  const detail=document.createElement('tr');detail.className='lib-detail';
+  const td=document.createElement('td');td.colSpan=6;
+  td.innerHTML='<b>Analysis details</b><p>'+esc(r.explanation||d.error||'No detailed explanation available.')+'</p><p>Measured cutoff: '+esc(kHz(d.cutoff_hz))+' · Sample rate: '+esc(d.sample_rate||'—')+' Hz · Duration: '+esc(d.duration_s||'—')+' s</p><ul>'+findings+'</ul>';
+  detail.appendChild(td);tr.after(detail);
+ }catch(err){libShowError(err)}
+});
+libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}});
+\nconst LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive'};
 const RANK={likely_transcoded:0,inconclusive:1,consistent:2};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
