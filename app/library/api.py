@@ -88,20 +88,35 @@ def make_router(get_library):
         root = lib.root.resolve()
         relative = "" if target == root else target.relative_to(root).as_posix()
         prefix = str(target).rstrip("/") + "/"
-        scan_state = lib.manager.status().get("state", "idle")
+        live_state = lib.manager.status().get("state", "idle")
+        last_scan = lib.db.last_scan()
+        scan_state = live_state if live_state in ("running", "paused", "interrupted") else (
+            last_scan.get("state") if last_scan else live_state
+        )
+        target_relative = None
+        if last_scan and last_scan.get("state") == "done" and last_scan.get("target"):
+            try:
+                target_path = Path(last_scan["target"]).resolve()
+                target_relative = "" if target_path == root else target_path.relative_to(root).as_posix()
+            except (OSError, ValueError):
+                target_relative = None
         items = lib.db.folder_children(prefix)
         for item in items:
+            item["path"] = "/".join(part for part in (relative, item["name"]) if part)
+            covered = target_relative == "" or (
+                target_relative is not None and
+                (item["path"] == target_relative or item["path"].startswith(target_relative + "/"))
+            )
             if item["likely_transcoded"]:
                 item["assessment"] = "red"
             elif scan_state in ("running", "paused", "interrupted"):
                 item["assessment"] = "orange"
-            elif item["inconclusive"] or item["error"] or item["unknown"]:
+            elif item["inconclusive"] or item["error"] or item["unknown"] or not covered:
                 item["assessment"] = "orange"
             elif scan_state == "done" and item["total"] and item["consistent"] == item["total"]:
                 item["assessment"] = "green"
             else:
                 item["assessment"] = "grey"
-            item["path"] = "/".join(part for part in (relative, item["name"]) if part)
         return {"path": relative, "scan_state": scan_state, "items": items}
 
     @router.get("/files")
