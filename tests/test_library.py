@@ -327,3 +327,17 @@ def test_folder_assessment_never_marks_partial_scan_green(library):
     app.include_router(make_router(lambda: library))
     response = TestClient(app).get("/api/library/folders").json()
     assert all(item["assessment"] in ("red", "orange") for item in response["items"])
+
+
+
+def test_partial_subfolder_scan_does_not_make_other_folders_green(client, library):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    assert client.post("/api/library/scan", json={"path": "A"}).status_code == 202
+    library.manager.join(10)
+
+    folders = client.get("/api/library/folders").json()["items"]
+    by_name = {item["name"]: item for item in folders}
+    assert by_name["A"]["assessment"] == "red"
+    # B was not covered by the latest scan, so old consistent results cannot make it green.
+    assert by_name["B"]["assessment"] == "orange"
