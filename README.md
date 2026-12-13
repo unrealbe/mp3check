@@ -13,7 +13,7 @@ MP3Check helps you investigate whether an audio file's spectrum is consistent wi
 - Decode up to 120 seconds for analysis.
 - Generate a spectrogram and detect a steep, sustained high-frequency cliff rather than ordinary gradual spectral roll-off.
 - Compare eligible MP3 files with a limited LAME CBR calibration profile.
-- Scan a mounted music library read-only, with persistent SQLite results and incremental rescans.
+- Scan a mounted music library read-only from the browser dashboard, with progress, filters, file details, persistent SQLite results and incremental rescans.
 - Run locally using Docker Compose or Synology Container Manager; no application account or cloud service required.
 
 ## Quick start
@@ -51,7 +51,7 @@ MP3Check detects an encoder-style low-pass as a steep spectral cliff and compare
 
 Generate a controlled test set with `bash scripts/make_testset.sh [source.flac] [outdir]`, then evaluate it with `python scripts/evaluate_testset.py [outdir]`. The evaluator checks only file types with explicit expectations; an arbitrary source FLAC is not assumed to have no spectral cliff.
 
-## Library scanning (API)
+## Library dashboard and scanning
 
 Mount your music read-only at `/music` and keep `/data` on a persistent local volume. MP3Check never writes to, renames, moves or deletes music files. Scan results and metadata are stored separately in SQLite at `/data/mp3check.db`.
 
@@ -68,7 +68,7 @@ curl -OJ 'localhost:8081/api/library/export.csv?status=likely_transcoded'
 
 Rescans are incremental: files with the same size, modification time and analyzer version are skipped. A change to the detection constants or analyzer revision triggers re-analysis. Hidden folders and Synology `@eaDir` / `#recycle` folders are ignored. File symlinks are skipped so a link cannot make the scanner read outside the library root. Missing-file records are removed only after a completed scan, never after a cancelled or failed scan.
 
-The API provides an overview, scan start/status/cancel, file listing with filters/search/sorting/pagination, per-file details, on-demand spectrograms, and JSON/CSV exports. Interactive API documentation is available at `/docs`.
+The browser dashboard provides scan start/cancel controls, live progress, collection counts, path search, assessment filters, sorting, pagination and per-file analysis details. The API also provides an overview, scan start/status/cancel, file listing with filters/search/sorting/pagination, per-file details, on-demand spectrograms, and JSON/CSV exports. Interactive API documentation is available at `/docs`.
 
 SQLite should be kept on a local filesystem volume, not NFS/SMB, because SQLite locking may be unreliable on network filesystems.
 
@@ -86,7 +86,8 @@ SQLite should be kept on a local filesystem volume, not NFS/SMB, because SQLite 
 - [ ] Validate detection against a broader labelled corpus of genuine encodes and transcodes.
 - [x] Add a read-only library scanner with incremental scans, SQLite and exports.
 - [ ] Calibrate additional encoders, VBR profiles and sample rates.
-- [ ] Add a collection dashboard, filtering and suspicious-file reports.
+- [x] Add a collection dashboard with scan controls, progress, filtering and per-file details.
+- [ ] Add richer suspicious-file reports and duplicate detection.
 - [ ] Add duplicate detection and richer audio-quality diagnostics.
 
 ## Synology Container Manager
