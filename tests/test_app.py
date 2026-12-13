@@ -85,3 +85,50 @@ def test_unknown_mp3_frame_marker_is_not_assumed_cbr(tmp_path):
     path = tmp_path / "unknown.mp3"
     path.write_bytes(_frame(b"VBRI"))
     assert mp3_is_vbr(str(path)) is None
+
+
+
+def _syncsafe(n):
+    return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+
+
+def _probe_with_file(monkeypatch, tmp_path, data, container_bitrate, duration="10"):
+    from app import main
+
+    path = tmp_path / "song.mp3"
+    path.write_bytes(data)
+    payload = {
+        "streams": [{"codec_type": "audio", "codec_name": "mp3", "sample_rate": "44100", "channels": 2}],
+        "format": {"duration": duration, "bit_rate": str(container_bitrate)},
+    }
+    monkeypatch.setattr(
+        main.subprocess, "run",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout=json.dumps(payload)),
+    )
+    return main.probe(str(path))
+
+
+def test_mp3_claimed_bitrate_ignores_cover_art_and_id3v1(monkeypatch, tmp_path):
+    art = 100_000
+    audio = b"\\xff\\xfb\\x90\\x00" + b"\\x00" * 199_996
+    data = b"ID3\\x03\\x00\\x00" + _syncsafe(art) + b"\\x00" * art + audio + b"TAG" + b"\\x00" * 125
+    container = (len(data) * 8) // 10
+
+    info = _probe_with_file(monkeypatch, tmp_path, data, container)
+
+    assert round(container / 1000) == 240
+    assert info["claimed_kbps"] == 160
+
+
+def test_mp3_claimed_bitrate_ignores_apev2_footer(monkeypatch, tmp_path):
+    audio = b"\\xff\\xfb\\x90\\x00" + b"\\x00" * 99_996
+    ape_footer = (b"APETAGEX" + (2000).to_bytes(4, "little")
+                  + (1032).to_bytes(4, "little") + b"\\x00" * 16)
+    data = audio + b"\\x00" * 1000 + ape_footer
+
+    assert _probe_with_file(monkeypatch, tmp_path, data, 90_000)["claimed_kbps"] == 80
+
+
+def test_mp3_audio_bytes_returns_none_for_missing_file(tmp_path):
+    from app import main
+    assert main.mp3_audio_bytes(str(tmp_path / "nope.mp3")) is None
