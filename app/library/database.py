@@ -144,11 +144,14 @@ class Database:
         return {r["status"] or "unknown": r["n"] for r in
                 self._all("SELECT status, COUNT(*) AS n FROM files GROUP BY status")}
 
-    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False):
+    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None):
         where, args = [], []
         if status:
             where.append("status = ?")
             args.append(status)
+        if prefix is not None:
+            where.append("path >= ? AND path < ? AND instr(substr(path, ?), '/') = 0")
+            args.extend((prefix, prefix + "\\uffff", len(prefix) + 1))
         if q:
             where.append("path LIKE ? ESCAPE '\\'")
             args.append("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
