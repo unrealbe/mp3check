@@ -162,6 +162,27 @@ class Database:
         rows = self._all(f"SELECT {columns} FROM files{clause} ORDER BY {key} {direction}, id{limit_sql}", args + extra)
         return rows, total
 
+    def folder_children(self, prefix):
+        """Aggregate indexed descendants into immediate child folders."""
+        upper = prefix + "\\uffff"
+        rows = self._all(
+            "SELECT path, status FROM files WHERE path >= ? AND path < ?",
+            (prefix, upper),
+        )
+        folders = {}
+        for row in rows:
+            relative = row["path"][len(prefix):]
+            if "/" not in relative:
+                continue
+            name = relative.split("/", 1)[0]
+            item = folders.setdefault(name, {"name": name, "total": 0, "likely_transcoded": 0,
+                                             "inconclusive": 0, "consistent": 0, "error": 0,
+                                             "unknown": 0})
+            status = row["status"] or "unknown"
+            item["total"] += 1
+            item[status if status in ("likely_transcoded", "inconclusive", "consistent", "error") else "unknown"] += 1
+        return sorted(folders.values(), key=lambda item: item["name"].casefold())
+
     def remove_missing_for_scan(self, scan_id, under):
         prefix = under.rstrip('/') + '/'
         with self._lock:
