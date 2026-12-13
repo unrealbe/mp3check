@@ -105,10 +105,17 @@ def make_router(get_library):
         return {"path": relative, "scan_state": scan_state, "items": items}
 
     @router.get("/files")
-    def files(status: str | None = None, q: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
+    def files(status: str | None = None, q: str | None = None, path: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
         lib = get_library()
-        rows, total = lib.db.list_files(status, q, sort, order, limit, offset)
+        prefix = None
+        if path is not None:
+            try:
+                target = lib.manager._resolve(path)
+            except (ValueError, OSError) as exc:
+                raise HTTPException(400, str(exc))
+            prefix = str(target).rstrip("/") + "/"
+        rows, total = lib.db.list_files(status, q, sort, order, limit, offset, prefix=prefix)
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, r) for r in rows]}
 
     @router.get("/files/{file_id}")
