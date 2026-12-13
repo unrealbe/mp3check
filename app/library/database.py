@@ -162,6 +162,17 @@ class Database:
         rows = self._all(f"SELECT {columns} FROM files{clause} ORDER BY {key} {direction}, id{limit_sql}", args + extra)
         return rows, total
 
+    def remove_missing_for_scan(self, scan_id, under):
+        prefix = under.rstrip('/') + '/'
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM files WHERE (path=? OR substr(path,1,?)=?) "
+                "AND NOT EXISTS (SELECT 1 FROM scan_progress p WHERE p.scan_id=? AND p.path=files.path)",
+                (under, len(prefix), prefix, scan_id),
+            )
+            self._conn.commit()
+            return cur.rowcount
+
     def start_scan(self, target, total):
         return self._run("INSERT INTO scans(target, state, started_at, total) VALUES(?, 'running', ?, ?)",
                          (target, now(), total)).lastrowid
