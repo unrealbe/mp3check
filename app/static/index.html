@@ -130,7 +130,7 @@ function libRenderScan(scan){
  const p=$('lib-progress');p.classList.toggle('show',running||resumable);
  const total=Number(scan.total||0),done=Number(scan.done||0),pct=total?Math.min(100,done/total*100):0;
  $('lib-progress-fill').style.width=pct+'%';
- $('lib-progress-text').textContent=running?'Scanning '+(scan.current||'library')+' · '+done+' / '+total+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):resumable?'Paused at '+done+' / '+total+' · '+(scan.analyzed||0)+' analysed · Resume to continue.':'';
+ $('lib-progress-text').textContent=running?(scan.current?'Scanning '+scan.current+' · '+done+' / '+total+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):'Preparing scan · discovered '+total+' audio files…'):resumable?'Paused at '+done+' / '+total+' · '+(scan.analyzed||0)+' analysed · Resume to continue.':'';
  if(running){$('lib-message').textContent='Scan in progress. You can leave this page open; progress is saved in the database.'}
  else if(resumable){$('lib-message').textContent='Scan '+scan.state+'. Progress is saved; resume continues from the saved checkpoints.'}
  else if(scan.state&&scan.state!=='idle'){$('lib-message').textContent='Scan '+scan.state+' · '+(scan.analyzed||0)+' analysed · '+(scan.skipped||0)+' skipped · '+(scan.errors||0)+' errors · '+(scan.removed||0)+' missing records removed.'}
