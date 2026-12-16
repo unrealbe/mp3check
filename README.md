@@ -58,6 +58,23 @@ For supported MP3 files, MP3Check can compare a measured cutoff with a limited L
 
 The estimate is deliberately limited to encoding conditions for which the project has calibration data. MP3Check does not invent a bitrate estimate when those conditions are not met.
 
+## Initial controlled validation
+
+The project includes a small labelled comparison set to check that the current supported classifications behave as expected. In one recorded run:
+
+| Test group | Result |
+|---|---:|
+| Total files processed | 56 |
+| Label checks passed | 56 / 56 |
+| Fake 128 kbps → 320 kbps CBR transcodes detected | 4 / 4 |
+| Fake 192 kbps → 320 kbps CBR transcodes detected | 4 / 4 |
+| Genuine CBR 320 kbps files classified as consistent | 4 / 4 |
+| Processing errors | 0 |
+
+These are encouraging **controlled-test results**, not a statistically representative benchmark. The sample is small and does not establish accuracy across all encoders, music genres, source material, VBR settings or real-world libraries. In particular, passing this test set must not be interpreted as a universal false-positive or false-negative rate.
+
+The test tooling is available in the repository so that contributors can reproduce and extend the evaluation. Broader labelled test collections—including genuine files and known transcodes from different encoders—are a priority for future work.
+
 ## Accuracy, calibration and limitations
 
 The current bitrate indication is based on measured cutoffs from **LAME constant-bitrate (CBR) MP3 encodes at 44.1 kHz**. It is not a universal encoder detector.
