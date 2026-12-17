@@ -174,7 +174,7 @@ class Database:
         return len(gone)
 
     def get(self, file_id):
-        rows = self._all("SELECT files.*, files.id, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted FROM files WHERE id=?", (file_id,))
+        rows = self._all("SELECT files.*, files.id, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision FROM files WHERE id=?", (file_id,))
         return rows[0] if rows else None
 
     def counts(self):
