@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS files(
   result_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_files_status ON files(status);
-CREATE TABLE IF NOT EXISTS reviews(path TEXT PRIMARY KEY,size INTEGER NOT NULL,mtime_ns INTEGER NOT NULL,accepted_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reviews(path TEXT PRIMARY KEY,size INTEGER NOT NULL,mtime_ns INTEGER NOT NULL,accepted_at TEXT NOT NULL,decision TEXT NOT NULL DEFAULT 'reviewed');
 CREATE TABLE IF NOT EXISTS scans(
   id INTEGER PRIMARY KEY,
   target TEXT, state TEXT, started_at TEXT, finished_at TEXT,
@@ -54,7 +54,7 @@ SORTS = {
     "suspicion": "CASE status WHEN 'likely_transcoded' THEN 0 WHEN 'inconclusive' THEN 1 WHEN 'error' THEN 2 ELSE 3 END",
 }
 COLUMNS = ("id, path, size, status, reported_kbps, estimated_kbps, cutoff_hz, codec, vbr, "
-           "sample_rate, duration, analyzed_at, error, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted")
+           "sample_rate, duration, analyzed_at, error, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
 
 
 def now():
@@ -73,6 +73,9 @@ class Database:
                 self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(SCHEMA)
+            review_columns = {r[1] for r in self._conn.execute('PRAGMA table_info(reviews)')}
+            if 'decision' not in review_columns:
+                self._conn.execute("ALTER TABLE reviews ADD COLUMN decision TEXT NOT NULL DEFAULT 'reviewed'")
             columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
             if 'done' not in columns:
                 self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
@@ -124,11 +127,12 @@ class Database:
     def save_error(self, path, size, mtime_ns, version, message):
         self._upsert(path, size, mtime_ns, version, status="error", error=str(message)[:500])
 
-    def accept_file(self, file_id):
+    def accept_file(self, file_id, decision):
+        if decision not in ("indeed_transcode", "not_a_transcode"): return False
         rows = self._all("SELECT path, size, mtime_ns, status FROM files WHERE id=?", (file_id,))
         if not rows or rows[0]["status"] not in ("likely_transcoded", "inconclusive"): return False
         row = rows[0]
-        self._run("INSERT INTO reviews(path,size,mtime_ns,accepted_at) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at", (row["path"],row["size"],row["mtime_ns"],now()))
+        self._run("INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at,decision=excluded.decision", (row["path"],row["size"],row["mtime_ns"],now(),decision))
         return True
 
     def reset_review(self, file_id):
@@ -137,11 +141,12 @@ class Database:
         self._run("DELETE FROM reviews WHERE path=?", (rows[0]["path"],))
         return True
 
-    def accept_folder(self, folder):
+    def accept_folder(self, folder, decision):
+        if decision not in ("indeed_transcode", "not_a_transcode"): return 0
         prefix = folder.rstrip("/") + "/"
         rows = self._all("SELECT path,size,mtime_ns FROM files WHERE path >= ? AND path < ? AND status IN ('likely_transcoded','inconclusive')", (prefix,prefix + "\uffff"))
         with self._lock:
-            self._conn.executemany("INSERT INTO reviews(path,size,mtime_ns,accepted_at) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at", [(x["path"],x["size"],x["mtime_ns"],now()) for x in rows])
+            self._conn.executemany("INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at,decision=excluded.decision", [(x["path"],x["size"],x["mtime_ns"],now(),decision) for x in rows])
             self._conn.commit()
         return len(rows)
 
@@ -169,7 +174,7 @@ class Database:
         return len(gone)
 
     def get(self, file_id):
-        rows = self._all("SELECT files.*, files.id, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted FROM files WHERE id=?", (file_id,))
+        rows = self._all("SELECT files.*, files.id, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision FROM files WHERE id=?", (file_id,))
         return rows[0] if rows else None
 
     def counts(self):
