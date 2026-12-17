@@ -162,7 +162,7 @@ def test_320_kbps_cutoff_near_256_320_boundary_is_not_flagged():
         assert result["status"] == "inconclusive"
         assert result["estimated_kbps"] == expected_tier
         assert any(f["key"] == "high_bitrate_boundary" for f in result["findings"])
-        assert "inconclusive" in result["explanation"]
+        assert "does not support either a clean pass or a transcode verdict" in result["explanation"]
 
 
 def test_320_kbps_cutoff_clearly_below_boundary_remains_suspect():
