@@ -306,20 +306,6 @@ def assess_file(info: dict, measurements: dict) -> dict:
         "level": "supporting",
         "detail": "Heuristic comparison with LAME CBR cutoffs measured at 44.1 kHz. Other encoders, earlier filtering or processing can shift the cutoff. This is not a recovered source bitrate.",
     })
-    if claimed and estimated and claimed >= estimated * 1.25:
-        findings.append({
-            "key": "bitrate_mismatch",
-            "label": f"Reported {claimed} kbps is substantially higher than the spectral indication",
-            "level": "warning",
-            "detail": "A higher-bitrate re-encode can retain the spectral limitations of a lower-bitrate source.",
-        })
-        return {
-            "status": "likely_transcoded",
-            "estimated_kbps": estimated,
-            "findings": findings,
-            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. This mismatch is consistent with a lower-bitrate source being re-encoded at a higher bitrate, but does not prove that history.",
-        }
-
     # A spectral tier is a coarse indication, not an exact source-bitrate
     # measurement. Only a substantial upward mismatch supports a transcode
     # verdict. Smaller mismatches, and mismatches in the opposite direction,
