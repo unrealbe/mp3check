@@ -341,3 +341,32 @@ def test_partial_subfolder_scan_does_not_make_other_folders_green(client, librar
     assert by_name["A"]["assessment"] == "red"
     # B was not covered by the latest scan, so old consistent results cannot make it green.
     assert by_name["B"]["assessment"] == "orange"
+
+
+def test_audio_walk_ignores_disappeared_folders_but_not_permission_errors(tmp_path, monkeypatch):
+    from app.library.scanner import _raise_walk_error
+
+    root = tmp_path / "music"
+    touch(root / "A" / "old.mp3")
+    touch(root / "B" / "keep.mp3")
+    lib = build_library(root, ":memory:", fake_result, lambda p: b"", version="v1")
+    assert scan(lib)["state"] == "done"
+
+    # Simulate os.walk reporting that A vanished between enumeration passes.
+    original_walk = os.walk
+    calls = {"count": 0}
+
+    def racing_walk(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            kwargs["onerror"](FileNotFoundError(2, "No such file or directory", str(root / "A")))
+        return original_walk(*args, **kwargs)
+
+    monkeypatch.setattr("app.library.scanner.os.walk", racing_walk)
+    state = scan(lib)
+    assert state["state"] == "done"
+    assert state["errors"] == 0
+    assert lib.db.list_files()[1] == 2
+
+    with pytest.raises(PermissionError):
+        _raise_walk_error(PermissionError("permission denied"))
