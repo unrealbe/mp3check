@@ -21,6 +21,11 @@ class ScanRequest(BaseModel):
 
 class AlbumAcceptRequest(BaseModel):
     path: str
+    decision: Literal["indeed_transcode", "not_a_transcode"]
+
+
+class ReviewDecisionRequest(BaseModel):
+    decision: Literal["indeed_transcode", "not_a_transcode"]
 
 
 def _item(lib, row):
@@ -35,7 +40,7 @@ def _item(lib, row):
         "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
         "vbr": None if row["vbr"] is None else bool(row["vbr"]),
         "sample_rate": row["sample_rate"], "duration_s": row["duration"],
-        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]),
+        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"],
     }
 
 
@@ -139,13 +144,13 @@ def make_router(get_library):
         try: target = lib.manager._resolve(body.path)
         except (ValueError, OSError) as exc: raise HTTPException(400, str(exc))
         if target == lib.root.resolve() or not target.is_dir(): raise HTTPException(400, "Choose an album folder inside the music library")
-        return {"accepted": lib.db.accept_folder(str(target))}
+        return {"accepted": lib.db.accept_folder(str(target), body.decision), "decision": body.decision}
 
     @router.post("/files/{file_id}/accept")
-    def accept_file(file_id: int):
+    def accept_file(file_id: int, body: ReviewDecisionRequest):
         if file_id < 1 or file_id > 9223372036854775807: raise HTTPException(404, "Unknown file id")
-        if not get_library().db.accept_file(file_id): raise HTTPException(409, "Only likely-transcoded or inconclusive files can be accepted")
-        return {"accepted": True}
+        if not get_library().db.accept_file(file_id, body.decision): raise HTTPException(409, "Only likely-transcoded or inconclusive files can be reviewed")
+        return {"accepted": True, "decision": body.decision}
 
     @router.delete("/files/{file_id}/review")
     def reset_file_review(file_id: int):
