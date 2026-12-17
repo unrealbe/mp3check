@@ -29,6 +29,10 @@ def analyzer_version():
 
 
 def _raise_walk_error(error):
+    # A folder can be removed while os.walk traverses a large NAS library.
+    # Ignore disappearance only; permission and I/O errors remain fatal.
+    if isinstance(error, FileNotFoundError) or getattr(error, "errno", None) == 2:
+        return
     raise error
 
 
@@ -202,9 +206,21 @@ class ScanManager:
                             else:
                                 self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result)
                                 self._inc("analyzed")
+                        except FileNotFoundError:
+                            # The file disappeared during analysis. Do not store an
+                            # error or checkpoint it: a completed scan should prune
+                            # its stale database row.
+                            self._inc("skipped")
+                            self._inc("done")
+                            continue
                         except Exception as exc:
                             self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc))
                             self._inc("errors")
+                except FileNotFoundError:
+                    # Disappeared after directory enumeration but before stat.
+                    self._inc("skipped")
+                    self._inc("done")
+                    continue
                 except OSError as exc:
                     final = "error"
                     self._set(error=f"Could not stat {key}: {_message(exc)}")
