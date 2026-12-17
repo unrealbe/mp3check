@@ -24,7 +24,7 @@ MP3_TIERS = (
 MIN_CALIBRATED_CUTOFF_HZ = 14_500
 # The 256/320 calibration boundary is not precise enough for a hard verdict.
 # Treat a 300 Hz band around its midpoint as compatible with a claimed 320 kbps.
-HIGH_BITRATE_BOUNDARY_HZ = 19_780
+HIGH_BITRATE_BOUNDARY_HZ = MP3_TIERS[-1][0]
 HIGH_BITRATE_BOUNDARY_MARGIN_HZ = 300
 SEARCH_START_HZ = 12_000
 # An encoder low-pass is a cliff: tens of dB lost within a few hundred Hz.
@@ -275,8 +275,8 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "detail": "The reported 320 kbps is accepted as compatible because the spectral measurement falls inside the calibration uncertainty band.",
         })
         return {
-            "status": "consistent",
-            "estimated_kbps": 320,
+            "status": "inconclusive",
+            "estimated_kbps": estimated,
             "findings": findings,
             "explanation": (
                 "The file reports 320 kbps, and its stable spectral cliff falls "
