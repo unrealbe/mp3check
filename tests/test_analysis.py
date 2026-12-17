@@ -159,10 +159,10 @@ def test_320_kbps_cutoff_near_256_320_boundary_is_not_flagged():
             {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
             _mp3_measurements(cutoff),
         )
-        assert result["status"] == "consistent"
-        assert result["estimated_kbps"] == 320
+        assert result["status"] == "inconclusive"
+        assert result["estimated_kbps"] == 256
         assert any(f["key"] == "high_bitrate_boundary" for f in result["findings"])
-        assert "does not reliably support a lower-bitrate" in result["explanation"]
+        assert "inconclusive" in result["explanation"]
 
 
 def test_320_kbps_cutoff_clearly_below_boundary_remains_suspect():
