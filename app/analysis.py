@@ -281,8 +281,8 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "explanation": (
                 "The file reports 320 kbps, and its stable spectral cliff falls "
                 "inside the ambiguous transition zone between the calibrated "
-                "256 and 320 kbps profiles. The measurement does not reliably "
-                "support a lower-bitrate transcode verdict."
+                "256 and 320 kbps profiles. The measurement is inconclusive "
+                "and does not support either a clean pass or a transcode verdict."
             ),
         }
 
