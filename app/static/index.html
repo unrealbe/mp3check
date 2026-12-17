@@ -119,7 +119,6 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
   <div class="lib-stat"><small>Consistent</small><b id="lib-ok">0</b></div>
   <div class="lib-stat"><small>Errors</small><b id="lib-errors">0</b></div>
  </div>
- <div id="lib-albums"><div class="lib-head"><h2>Albums needing review</h2><span class="muted" id="lib-album-count">Loading…</span></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Problem albums will appear here after scanning.</div></div></div>
  <div id="lib-folders">
   <div id="lib-breadcrumb"><button type="button" data-lib-path="">Music library</button></div>
   <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
@@ -127,6 +126,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  </div>
  <div id="lib-progress"><div id="lib-progress-text" class="muted"></div><div id="lib-progress-track"><div id="lib-progress-fill"></div></div></div>
  <div id="lib-message" role="status">Your music is mounted read-only. Start a scan to build the index.</div>
+ <div id="lib-albums"><div class="lib-head"><h2>Albums needing review</h2><span class="muted" id="lib-album-count">Loading…</span></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Problem albums will appear here after scanning.</div></div></div>
  <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Estimated source</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
  <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
 </section>
@@ -190,14 +190,14 @@ async function libLoadFiles(){
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
  const rows=$('lib-rows');
  if(!d.items.length){rows.innerHTML='<tr><td class="lib-empty" colspan="6">No matching files. Start a scan or change the filters.</td></tr>'}
- else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill s-consistent">Accepted</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(x.codec||'—')+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+(x.status==='likely_transcoded'||x.status==='inconclusive'?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<button type="button" class="lib-accept" data-lib-accept-file="'+Number(x.id)+'">Accept</button>'):'')+'</td></tr>').join('');
+ else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill s-consistent">Accepted</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(x.codec||'—')+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+(x.status==='likely_transcoded'||x.status==='inconclusive'?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<button type="button" class="lib-accept" data-lib-accept-file="'+Number(x.id)+'">Override</button>'):'')+'</td></tr>').join('');
  $('lib-page-label').textContent=libTotal?((libOffset+1)+'–'+Math.min(libOffset+d.items.length,libTotal)+' of '+libTotal):'0 files';
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
 }
 async function libLoadAlbums(){
  const d=await libRequest('/api/library/albums'),list=$('lib-album-list');$('lib-album-count').textContent=(d.total||0)+' albums';
  if(!d.items.length){list.innerHTML='<div class="lib-empty">No unreviewed likely-transcoded or inconclusive tracks.</div>';return}
- list.innerHTML=d.items.map(x=>'<div class="lib-album"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-meta">'+Number(x.tracks)+' tracks · '+Number(x.likely_transcoded)+' likely transcoded · '+Number(x.inconclusive)+' inconclusive</span></button><button type="button" class="lib-accept" data-lib-accept-album="'+esc(x.path)+'">Accept all</button></div>').join('');
+ list.innerHTML=d.items.map(x=>'<div class="lib-album"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-meta">'+Number(x.tracks)+' tracks · '+Number(x.likely_transcoded)+' likely transcoded · '+Number(x.inconclusive)+' inconclusive</span></button><button type="button" class="lib-accept" data-lib-accept-album="'+esc(x.path)+'">Mark album as reviewed</button></div>').join('');
 }
 async function libLoadFolders(){
  const q=new URLSearchParams({path:libFolderPath});
@@ -251,8 +251,8 @@ $('lib-rows').addEventListener('click',async e=>{
   const findings=(r.findings||[]).map(x=>'<li><b>'+esc(x.label)+'</b>: '+esc(x.detail)+'</li>').join('');
   const detail=document.createElement('tr');detail.className='lib-detail';
   const td=document.createElement('td');td.colSpan=6;
-  td.innerHTML='<b>Analysis details</b>'+(d.review_accepted?'<p><span class="pill s-consistent">Manually accepted</span></p>':'')+'<p>'+esc(r.explanation||d.error||'No detailed explanation available.')+'</p><p>Measured cutoff: '+esc(kHz(d.cutoff_hz))+' · Sample rate: '+esc(d.sample_rate||'—')+' Hz · Duration: '+esc(d.duration_s||'—')+' s</p><ul>'+findings+'</ul>';
-  if(d.status==='likely_transcoded'||d.status==='inconclusive'){const action=document.createElement('button');action.type='button';action.className='lib-accept';action.textContent=d.review_accepted?'Undo acceptance':'Accept this result';action.onclick=async()=>{try{await libRequest('/api/library/files/'+id+(d.review_accepted?'/review':'/accept'),{method:d.review_accepted?'DELETE':'POST'});await libRefresh();detail.remove()}catch(err){libShowError(err)}};td.appendChild(action)}detail.appendChild(td);tr.after(detail);
+  td.innerHTML='<b>Analysis details</b>'+(d.review_accepted?'<p><span class="pill s-consistent">Manually overridden</span></p>':'')+'<p>'+esc(r.explanation||d.error||'No detailed explanation available.')+'</p><p>Measured cutoff: '+esc(kHz(d.cutoff_hz))+' · Sample rate: '+esc(d.sample_rate||'—')+' Hz · Duration: '+esc(d.duration_s||'—')+' s</p><ul>'+findings+'</ul>';
+  if(d.status==='likely_transcoded'||d.status==='inconclusive'){const action=document.createElement('button');action.type='button';action.className='lib-accept';action.textContent=d.review_accepted?'Undo override':'Override assessment';action.onclick=async()=>{try{await libRequest('/api/library/files/'+id+(d.review_accepted?'/review':'/accept'),{method:d.review_accepted?'DELETE':'POST'});await libRefresh();detail.remove()}catch(err){libShowError(err)}};td.appendChild(action)}detail.appendChild(td);tr.after(detail);
  }catch(err){libShowError(err)}
 });
 libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}});
