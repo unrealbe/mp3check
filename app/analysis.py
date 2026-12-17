@@ -26,6 +26,8 @@ MIN_CALIBRATED_CUTOFF_HZ = 14_500
 # Treat a 300 Hz band around its midpoint as inconclusive for a claimed 320 kbps.
 HIGH_BITRATE_BOUNDARY_HZ = MP3_TIERS[-1][0]
 HIGH_BITRATE_BOUNDARY_MARGIN_HZ = 300
+# Narrow compatibility threshold for unknown-mode, claimed 320 kbps MP3s.
+UNKNOWN_MODE_320_MIN_CUTOFF_HZ = 19_900
 SEARCH_START_HZ = 12_000
 # An encoder low-pass is a cliff: tens of dB lost within a few hundred Hz.
 # A natural high-frequency roll-off loses a few dB per 500 Hz.
@@ -209,10 +211,42 @@ def assess_file(info: dict, measurements: dict) -> dict:
                 "The cutoff lookup was measured on constant-bitrate (CBR) LAME encodes. "
                 "VBR presets have their own low-pass points and a reported average bitrate."
                 if is_vbr else
-                "No recognized Xing/Info frame marker established CBR encoding. MP3Check "
-                "does not apply its CBR calibration when the encoding mode is unknown."
+                "No recognized Xing/Info frame marker established CBR encoding. The CBR tier "
+                "lookup is not applied when the encoding mode is unknown."
             ),
         })
+        # A stable cliff near 20 kHz is strong compatibility evidence for a
+        # high-bitrate 320 kbps file, even when Xing/Info metadata is absent.
+        # This is deliberately a narrow compatibility pass: it does not infer
+        # CBR/VBR mode or claim a recovered source bitrate.
+        if (
+            not is_vbr
+            and stable
+            and claimed == 320
+            and int(info.get("sample_rate") or 0) == 44_100
+            and cutoff >= UNKNOWN_MODE_320_MIN_CUTOFF_HZ
+        ):
+            findings.append({
+                "key": "high_bitrate_spectral_compatibility",
+                "label": "Stable high-frequency cutoff is compatible with 320 kbps",
+                "level": "supporting",
+                "detail": (
+                    "The stable cliff is near 20 kHz, consistent with high-bitrate MP3 "
+                    "encoding. Because the encoding mode is unknown, no CBR calibration "
+                    "or exact bitrate estimate is claimed."
+                ),
+            })
+            return {
+                "status": "consistent",
+                "estimated_kbps": None,
+                "findings": findings,
+                "explanation": (
+                    f"The file reports 320 kbps and has a stable spectral cliff near "
+                    f"{cutoff / 1000:.1f} kHz. This high-frequency profile is compatible "
+                    "with a 320 kbps MP3, although the encoding mode is unknown and the "
+                    "measurement does not prove the file's encoding history."
+                ),
+            }
         return {
             "status": "inconclusive",
             "estimated_kbps": None,
@@ -223,7 +257,8 @@ def assess_file(info: dict, measurements: dict) -> dict:
                 "VBR profile, so it makes no bitrate estimate or transcode verdict."
                 if is_vbr else
                 f"A spectral cliff near {cutoff / 1000:.1f} kHz was detected, but the MP3 "
-                "encoding mode could not be established. No CBR estimate or transcode verdict is made."
+                "encoding mode could not be established. The evidence is not sufficient "
+                "for a compatibility or transcode verdict."
             ),
         }
 
