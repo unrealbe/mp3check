@@ -23,7 +23,7 @@ MP3_TIERS = (
 )
 MIN_CALIBRATED_CUTOFF_HZ = 14_500
 # The 256/320 calibration boundary is not precise enough for a hard verdict.
-# Treat a 300 Hz band around its midpoint as compatible with a claimed 320 kbps.
+# Treat a 300 Hz band around its midpoint as inconclusive for a claimed 320 kbps.
 HIGH_BITRATE_BOUNDARY_HZ = MP3_TIERS[-1][0]
 HIGH_BITRATE_BOUNDARY_MARGIN_HZ = 300
 SEARCH_START_HZ = 12_000
