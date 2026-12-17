@@ -380,13 +380,13 @@ def test_manual_review_is_separate_and_invalidates_when_file_changes(library, cl
     rows = client.get("/api/library/files").json()["items"]
     suspect = next(row for row in rows if row["status"] == "likely_transcoded")
     consistent = next(row for row in rows if row["status"] == "consistent")
-    assert client.post(f"/api/library/files/{consistent['id']}/accept").status_code == 409
+    assert client.post(f"/api/library/files/{consistent['id']}/accept", json={"decision":"indeed_transcode"}).status_code == 409
     assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).json() == {"accepted": True, "decision":"indeed_transcode"}
     accepted = client.get(f"/api/library/files/{suspect['id']}").json()
     assert accepted["status"] == "likely_transcoded" and accepted["review_accepted"] is True
     assert client.delete(f"/api/library/files/{suspect['id']}/review").json() == {"accepted": False}
     assert client.get(f"/api/library/files/{suspect['id']}").json()["review_accepted"] is False
-    assert client.post(f"/api/library/files/{suspect['id']}/accept").status_code == 200
+    assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).status_code == 200
     (library.root / "A" / "fake.mp3").write_bytes(b"changed content")
     assert scan(library)["state"] == "done"
     changed = next(row for row in client.get("/api/library/files").json()["items"] if row["path"] == "A/fake.mp3")
@@ -406,7 +406,7 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_accepted"] is True
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_decision"] == "indeed_transcode"
-    assert client.post("/api/library/albums/accept", json={"path": "../.."}).status_code == 400
+    assert client.post("/api/library/albums/accept", json={"path": "../..", "decision":"indeed_transcode"}).status_code == 400
 
 def test_review_decision_can_be_changed(library, client):
     assert client.post("/api/library/scan").status_code == 202
