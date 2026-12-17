@@ -22,6 +22,10 @@ MP3_TIERS = (
     (19_780, 256),
 )
 MIN_CALIBRATED_CUTOFF_HZ = 14_500
+# The 256/320 calibration boundary is not precise enough for a hard verdict.
+# Treat a 300 Hz band around its midpoint as compatible with a claimed 320 kbps.
+HIGH_BITRATE_BOUNDARY_HZ = 19_780
+HIGH_BITRATE_BOUNDARY_MARGIN_HZ = 300
 SEARCH_START_HZ = 12_000
 # An encoder low-pass is a cliff: tens of dB lost within a few hundred Hz.
 # A natural high-frequency roll-off loses a few dB per 500 Hz.
@@ -245,6 +249,41 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "estimated_kbps": estimated,
             "findings": findings,
             "explanation": "A spectral cliff was detected, but it varies too much between time segments for a reliable bitrate comparison.",
+        }
+
+    # The 256/320 calibration boundary is a heuristic midpoint, not a
+    # reliably separable encoder cutoff. For a claimed 320 kbps, a cliff
+    # within this uncertainty band is not sufficient evidence of a transcode.
+    if (
+        claimed == 320
+        and abs(cutoff - HIGH_BITRATE_BOUNDARY_HZ) <= HIGH_BITRATE_BOUNDARY_MARGIN_HZ
+    ):
+        findings.append({
+            "key": "high_bitrate_boundary",
+            "label": "Cutoff is in the ambiguous 256–320 kbps transition zone",
+            "level": "uncertain",
+            "detail": (
+                "The measured cliff is too close to the LAME 256/320 calibration "
+                "boundary to distinguish those profiles reliably. This is not "
+                "sufficient evidence that the 320 kbps file was transcoded."
+            ),
+        })
+        findings.append({
+            "key": "bitrate_comparison",
+            "label": "No reliable evidence of a lower-bitrate source",
+            "level": "supporting",
+            "detail": "The reported 320 kbps is accepted as compatible because the spectral measurement falls inside the calibration uncertainty band.",
+        })
+        return {
+            "status": "consistent",
+            "estimated_kbps": 320,
+            "findings": findings,
+            "explanation": (
+                "The file reports 320 kbps, and its stable spectral cliff falls "
+                "inside the ambiguous transition zone between the calibrated "
+                "256 and 320 kbps profiles. The measurement does not reliably "
+                "support a lower-bitrate transcode verdict."
+            ),
         }
 
     if estimated is None:
