@@ -172,3 +172,42 @@ def test_320_kbps_cutoff_clearly_below_boundary_remains_suspect():
     )
     assert result["status"] == "likely_transcoded"
     assert result["estimated_kbps"] == 256
+
+
+
+def test_adjacent_higher_spectral_tier_is_inconclusive():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(17_400),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] == 160
+    assert any(f["key"] == "bitrate_mismatch_uncertain" for f in result["findings"])
+
+
+def test_two_tier_upward_mismatch_remains_likely_transcoded():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(16_800),
+    )
+    assert result["status"] == "likely_transcoded"
+    assert result["estimated_kbps"] == 128
+
+
+def test_reported_bitrate_below_spectral_indication_is_inconclusive():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 132, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(18_100),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] == 192
+    assert any(f["key"] == "bitrate_direction_mismatch" for f in result["findings"])
+
+
+def test_matching_reported_and_spectral_tier_remains_consistent():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(18_750),
+    )
+    assert result["status"] == "consistent"
+    assert result["estimated_kbps"] == 192
