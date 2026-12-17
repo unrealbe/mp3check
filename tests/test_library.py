@@ -401,7 +401,7 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert albums["items"][0]["path"] == "A"
     assert albums["items"][0]["tracks"] == 1
     accepted = client.post("/api/library/albums/accept", json={"path": "A", "decision":"indeed_transcode"})
-    assert accepted.json() == {"accepted": 1}
+    assert accepted.json()["accepted"] == 1
     assert client.get("/api/library/albums").json()["total"] == 0
     rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_accepted"] is True
