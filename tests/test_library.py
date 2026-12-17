@@ -344,6 +344,7 @@ def test_partial_subfolder_scan_does_not_make_other_folders_green(client, librar
 
 
 def test_audio_walk_ignores_disappeared_folders_but_not_permission_errors(tmp_path, monkeypatch):
+    import shutil
     from app.library.scanner import _raise_walk_error
 
     root = tmp_path / "music"
@@ -360,13 +361,14 @@ def test_audio_walk_ignores_disappeared_folders_but_not_permission_errors(tmp_pa
         calls["count"] += 1
         if calls["count"] == 2:
             kwargs["onerror"](FileNotFoundError(2, "No such file or directory", str(root / "A")))
+            shutil.rmtree(root / "A")
         return original_walk(*args, **kwargs)
 
     monkeypatch.setattr("app.library.scanner.os.walk", racing_walk)
     state = scan(lib)
     assert state["state"] == "done"
     assert state["errors"] == 0
-    assert lib.db.list_files()[1] == 2
+    assert lib.db.list_files()[1] == 1
 
     with pytest.raises(PermissionError):
         _raise_walk_error(PermissionError("permission denied"))
