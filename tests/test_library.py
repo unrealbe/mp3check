@@ -384,6 +384,11 @@ def test_manual_review_is_separate_and_invalidates_when_file_changes(library, cl
     assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).json() == {"accepted": True, "decision":"indeed_transcode"}
     accepted = client.get(f"/api/library/files/{suspect['id']}").json()
     assert accepted["status"] == "likely_transcoded" and accepted["review_accepted"] is True
+    assert accepted["review_decision"] == "indeed_transcode"
+    assert scan(library)["state"] == "done"
+    unchanged = client.get(f"/api/library/files/{suspect['id']}").json()
+    assert unchanged["review_accepted"] is True
+    assert unchanged["review_decision"] == "indeed_transcode"
     assert client.delete(f"/api/library/files/{suspect['id']}/review").json() == {"accepted": False}
     assert client.get(f"/api/library/files/{suspect['id']}").json()["review_accepted"] is False
     assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).status_code == 200
@@ -391,6 +396,7 @@ def test_manual_review_is_separate_and_invalidates_when_file_changes(library, cl
     assert scan(library)["state"] == "done"
     changed = next(row for row in client.get("/api/library/files").json()["items"] if row["path"] == "A/fake.mp3")
     assert changed["review_accepted"] is False
+    assert changed["review_decision"] is None
 
 
 def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
@@ -401,7 +407,7 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert albums["items"][0]["path"] == "A"
     assert albums["items"][0]["tracks"] == 1
     accepted = client.post("/api/library/albums/accept", json={"path": "A", "decision":"indeed_transcode"})
-    assert accepted.json()["accepted"] == 1
+    assert accepted.json() == {"accepted": 1, "decision": "indeed_transcode"}
     assert client.get("/api/library/albums").json()["total"] == 0
     rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_accepted"] is True
