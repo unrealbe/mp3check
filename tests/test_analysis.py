@@ -150,3 +150,25 @@ def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
     assert any(f["key"] == "sample_rate_not_calibrated" for f in result["findings"])
+
+
+
+def test_320_kbps_cutoff_near_256_320_boundary_is_not_flagged():
+    for cutoff in (19_700, 19_800):
+        result = assess_file(
+            {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+            _mp3_measurements(cutoff),
+        )
+        assert result["status"] == "consistent"
+        assert result["estimated_kbps"] == 320
+        assert any(f["key"] == "high_bitrate_boundary" for f in result["findings"])
+        assert "does not reliably support a lower-bitrate" in result["explanation"]
+
+
+def test_320_kbps_cutoff_clearly_below_boundary_remains_suspect():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(19_434),
+    )
+    assert result["status"] == "likely_transcoded"
+    assert result["estimated_kbps"] == 256
