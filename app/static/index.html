@@ -212,9 +212,10 @@ async function libLoadAlbumTracks(card){
   panel.innerHTML='<div class="lib-album-loading">'+items.length+' tracks to review</div><div class="lib-track-list">'+items.map(x=>'<div class="lib-track" data-track-id="'+Number(x.id)+'"><div class="lib-track-name">'+esc(x.path.split('/').pop())+'<span class="lib-track-meta">'+esc(libStatusLabel(x.status))+' · Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Estimated '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div><div class="lib-track-actions"><button type="button" data-album-track-detail="'+Number(x.id)+'">Details</button><button type="button" class="lib-accept" data-album-track-decision="indeed_transcode" data-id="'+Number(x.id)+'">Indeed transcode</button><button type="button" class="lib-reject" data-album-track-decision="not_a_transcode" data-id="'+Number(x.id)+'">Not a transcode</button></div></div>').join('')+'</div>';
  }catch(e){panel.innerHTML='<div class="lib-album-loading">Could not load tracks: '+esc(e.message)+'</div>'}
 }
-async function libOpenNextAlbum(){
- const list=$('lib-album-list'),card=list.querySelector('.lib-album');
- if(!card)return;
+async function libOpenNextAlbum(preferredIndex=0){
+ const list=$('lib-album-list'),cards=[...list.querySelectorAll('.lib-album')];
+ if(!cards.length)return;
+ const card=cards[Math.min(Math.max(0,preferredIndex),cards.length-1)];
  list.querySelectorAll('.lib-album.is-open').forEach(x=>{x.classList.remove('is-open');x.querySelector('[data-lib-album-path]').setAttribute('aria-expanded','false')});
  card.classList.add('is-open');card.querySelector('[data-lib-album-path]').setAttribute('aria-expanded','true');
  await libLoadAlbumTracks(card);
@@ -258,7 +259,7 @@ $('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data
 $('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
  const albumAction=e.target.closest('[data-lib-review-album]');
- if(albumAction){const card=albumAction.closest('.lib-album'),controls=card.querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{const decision=albumAction.dataset.decision;const d=await libRequest('/api/library/albums/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:albumAction.dataset.libReviewAlbum,decision})});$('lib-message').textContent='Saved '+decision.replaceAll('_',' ')+' for '+d.accepted+' tracks.';await libLoadOverview();await libLoadFolders();await libLoadFiles();await libLoadAlbums();await libOpenNextAlbum()}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}return}
+ if(albumAction){const card=albumAction.closest('.lib-album'),albumIndex=[...$('lib-album-list').querySelectorAll('.lib-album')].indexOf(card),controls=card.querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{const decision=albumAction.dataset.decision;const d=await libRequest('/api/library/albums/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:albumAction.dataset.libReviewAlbum,decision})});$('lib-message').textContent='Saved '+decision.replaceAll('_',' ')+' for '+d.accepted+' tracks.';await libLoadOverview();await libLoadFolders();await libLoadFiles();await libLoadAlbums();await libOpenNextAlbum(albumIndex)}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}return}
  const trackAction=e.target.closest('[data-album-track-decision]');
  if(trackAction){const card=trackAction.closest('.lib-album'),controls=trackAction.closest('.lib-track').querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{const id=Number(trackAction.dataset.id),decision=trackAction.dataset.albumTrackDecision;await libRequest('/api/library/files/'+id+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({decision})});await libLoadOverview();await libLoadFolders();await libLoadFiles();await libLoadAlbums()}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}return}
  const detailAction=e.target.closest('[data-album-track-detail]');
