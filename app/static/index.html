@@ -69,6 +69,12 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 .lib-stat small{display:block;color:var(--mut);font-size:12px;white-space:nowrap}.lib-stat b{display:block;font-size:23px;line-height:1.25;margin-top:3px;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
 #lib-progress{display:none;margin-top:16px}#lib-progress.show{display:block}#lib-progress-track{height:7px;border-radius:10px;background:var(--line);overflow:hidden;margin-top:7px}#lib-progress-fill{height:100%;width:0;background:linear-gradient(90deg,var(--acc),#8d9bff);transition:width .25s}
 #lib-message{font-size:13px;color:var(--mut);margin-top:10px}
+#lib-albums{margin-top:18px;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--surface-2)}
+.lib-album-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:10px}
+.lib-album{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:12px}
+.lib-album-main{flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:2px;font-weight:700;overflow-wrap:anywhere}
+.lib-album-meta{display:block;color:var(--mut);font-size:11px;font-weight:400}
+.lib-accept{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 35%,var(--line));color:var(--ok);font-weight:700}
 #lib-folders{margin-top:18px;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--surface-2)}
 #lib-breadcrumb{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
 #lib-breadcrumb button{border:0;background:transparent;padding:3px 5px;color:var(--acc);font-weight:650}
@@ -113,6 +119,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
   <div class="lib-stat"><small>Consistent</small><b id="lib-ok">0</b></div>
   <div class="lib-stat"><small>Errors</small><b id="lib-errors">0</b></div>
  </div>
+ <div id="lib-albums"><div class="lib-head"><h2>Albums needing review</h2><span class="muted" id="lib-album-count">Loading…</span></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Problem albums will appear here after scanning.</div></div></div>
  <div id="lib-folders">
   <div id="lib-breadcrumb"><button type="button" data-lib-path="">Music library</button></div>
   <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
@@ -183,9 +190,14 @@ async function libLoadFiles(){
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
  const rows=$('lib-rows');
  if(!d.items.length){rows.innerHTML='<tr><td class="lib-empty" colspan="6">No matching files. Start a scan or change the filters.</td></tr>'}
- else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span></td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(x.codec||'—')+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button></td></tr>').join('');
+ else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill s-consistent">Accepted</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(x.codec||'—')+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+(x.status==='likely_transcoded'||x.status==='inconclusive'?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<button type="button" class="lib-accept" data-lib-accept-file="'+Number(x.id)+'">Accept</button>'):'')+'</td></tr>').join('');
  $('lib-page-label').textContent=libTotal?((libOffset+1)+'–'+Math.min(libOffset+d.items.length,libTotal)+' of '+libTotal):'0 files';
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
+}
+async function libLoadAlbums(){
+ const d=await libRequest('/api/library/albums'),list=$('lib-album-list');$('lib-album-count').textContent=(d.total||0)+' albums';
+ if(!d.items.length){list.innerHTML='<div class="lib-empty">No unreviewed likely-transcoded or inconclusive tracks.</div>';return}
+ list.innerHTML=d.items.map(x=>'<div class="lib-album"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-meta">'+Number(x.tracks)+' tracks · '+Number(x.likely_transcoded)+' likely transcoded · '+Number(x.inconclusive)+' inconclusive</span></button><button type="button" class="lib-accept" data-lib-accept-album="'+esc(x.path)+'">Accept all</button></div>').join('');
 }
 async function libLoadFolders(){
  const q=new URLSearchParams({path:libFolderPath});
@@ -197,7 +209,7 @@ async function libLoadFolders(){
  list.innerHTML=d.items.map(x=>'<button type="button" class="lib-folder" data-lib-path="'+esc(x.path)+'"><span class="lib-dot '+esc(x.assessment)+'"></span><span class="lib-folder-name">'+esc(x.name)+'</span><span class="lib-folder-meta">'+Number(x.total)+' indexed · '+Number(x.likely_transcoded)+' suspect</span></button>').join('');
 }
 async function libRefresh(){
- try{await libLoadOverview();await libLoadFolders();await libLoadFiles()}catch(e){libShowError(e)}
+ try{await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles()}catch(e){libShowError(e)}
 }
 async function libStartScan(){
  try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
@@ -216,19 +228,21 @@ function libWatchScan(){
  libStopWatch();let liveRefreshTick=0;libScanTimer=setInterval(async()=>{
   try{const scan=await libRequest('/api/library/scan');libRenderScan(scan);
    if(scan.state!=='running'){libStopWatch();await libRefresh()}
-   else if(++liveRefreshTick%3===0){await libLoadOverview();await libLoadFolders();await libLoadFiles()}
+   else if(++liveRefreshTick%3===0){await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles()}
   }catch(e){libStopWatch();libShowError(e)}
  },1800);
 }
 $('lib-start').onclick=libStartScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
 $('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
 $('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
+$('lib-album-list').addEventListener('click',async e=>{const a=e.target.closest('[data-lib-accept-album]');if(a){try{a.disabled=true;const d=await libRequest('/api/library/albums/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:a.dataset.libAcceptAlbum})});$('lib-message').textContent='Accepted '+d.accepted+' tracks in this album.';await libRefresh()}catch(err){libShowError(err)}return}const b=e.target.closest('[data-lib-album-path]');if(b){libFolderPath=b.dataset.libAlbumPath||'';libOffset=0;await libLoadFolders();await libLoadFiles()}});
 $('lib-prev').onclick=()=>{libOffset=Math.max(0,libOffset-LIB_PAGE_SIZE);libLoadFiles().catch(libShowError)};
 $('lib-next').onclick=()=>{libOffset+=LIB_PAGE_SIZE;libLoadFiles().catch(libShowError)};
 $('lib-search').oninput=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
 $('lib-status').onchange=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
 $('lib-sort').onchange=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
 $('lib-rows').addEventListener('click',async e=>{
+ const a=e.target.closest('[data-lib-accept-file]'),u=e.target.closest('[data-lib-reset-review]');if(a||u){const id=Number((a||u).dataset[a?'libAcceptFile':'libResetReview']);try{await libRequest('/api/library/files/'+id+(a?'/accept':'/review'),{method:a?'POST':'DELETE'});await libRefresh()}catch(err){libShowError(err)}return}
  const b=e.target.closest('[data-lib-detail]');if(!b)return;
  const id=Number(b.dataset.libDetail),tr=b.closest('tr');
  const existing=tr.nextElementSibling;if(existing&&existing.classList.contains('lib-detail')){existing.remove();return}
@@ -237,8 +251,8 @@ $('lib-rows').addEventListener('click',async e=>{
   const findings=(r.findings||[]).map(x=>'<li><b>'+esc(x.label)+'</b>: '+esc(x.detail)+'</li>').join('');
   const detail=document.createElement('tr');detail.className='lib-detail';
   const td=document.createElement('td');td.colSpan=6;
-  td.innerHTML='<b>Analysis details</b><p>'+esc(r.explanation||d.error||'No detailed explanation available.')+'</p><p>Measured cutoff: '+esc(kHz(d.cutoff_hz))+' · Sample rate: '+esc(d.sample_rate||'—')+' Hz · Duration: '+esc(d.duration_s||'—')+' s</p><ul>'+findings+'</ul>';
-  detail.appendChild(td);tr.after(detail);
+  td.innerHTML='<b>Analysis details</b>'+(d.review_accepted?'<p><span class="pill s-consistent">Manually accepted</span></p>':'')+'<p>'+esc(r.explanation||d.error||'No detailed explanation available.')+'</p><p>Measured cutoff: '+esc(kHz(d.cutoff_hz))+' · Sample rate: '+esc(d.sample_rate||'—')+' Hz · Duration: '+esc(d.duration_s||'—')+' s</p><ul>'+findings+'</ul>';
+  if(d.status==='likely_transcoded'||d.status==='inconclusive'){const action=document.createElement('button');action.type='button';action.className='lib-accept';action.textContent=d.review_accepted?'Undo acceptance':'Accept this result';action.onclick=async()=>{try{await libRequest('/api/library/files/'+id+(d.review_accepted?'/review':'/accept'),{method:d.review_accepted?'DELETE':'POST'});await libRefresh();detail.remove()}catch(err){libShowError(err)}};td.appendChild(action)}detail.appendChild(td);tr.after(detail);
  }catch(err){libShowError(err)}
 });
 libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}});
