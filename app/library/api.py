@@ -19,6 +19,10 @@ class ScanRequest(BaseModel):
     path: str | None = None
 
 
+class AlbumAcceptRequest(BaseModel):
+    path: str
+
+
 def _item(lib, row):
     p = Path(row["path"])
     try:
@@ -31,7 +35,7 @@ def _item(lib, row):
         "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
         "vbr": None if row["vbr"] is None else bool(row["vbr"]),
         "sample_rate": row["sample_rate"], "duration_s": row["duration"],
-        "analyzed_at": row["analyzed_at"], "error": row["error"],
+        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]),
     }
 
 
@@ -119,6 +123,34 @@ def make_router(get_library):
                 item["assessment"] = "grey"
         return {"path": relative, "scan_state": scan_state, "items": items}
 
+    @router.get("/albums")
+    def albums():
+        lib = get_library()
+        items = []
+        for album in lib.db.albums_needing_review(str(lib.root.resolve())):
+            try: album["path"] = Path(album["path"]).relative_to(lib.root.resolve()).as_posix()
+            except ValueError: continue
+            items.append(album)
+        return {"items": items, "total": len(items)}
+
+    @router.post("/albums/accept")
+    def accept_album(body: AlbumAcceptRequest):
+        lib = get_library()
+        try: target = lib.manager._resolve(body.path)
+        except (ValueError, OSError) as exc: raise HTTPException(400, str(exc))
+        if target == lib.root.resolve() or not target.is_dir(): raise HTTPException(400, "Choose an album folder inside the music library")
+        return {"accepted": lib.db.accept_folder(str(target))}
+
+    @router.post("/files/{file_id}/accept")
+    def accept_file(file_id: int):
+        if file_id < 1 or file_id > 9223372036854775807: raise HTTPException(404, "Unknown file id")
+        if not get_library().db.accept_file(file_id): raise HTTPException(409, "Only likely-transcoded or inconclusive files can be accepted")
+        return {"accepted": True}
+
+    @router.delete("/files/{file_id}/review")
+    def reset_file_review(file_id: int):
+        if file_id < 1 or file_id > 9223372036854775807 or not get_library().db.reset_review(file_id): raise HTTPException(404, "Unknown file id")
+        return {"accepted": False}
     @router.get("/files")
     def files(status: str | None = None, q: str | None = None, path: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):

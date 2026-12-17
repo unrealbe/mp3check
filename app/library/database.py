@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS files(
   result_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_files_status ON files(status);
+CREATE TABLE IF NOT EXISTS reviews(path TEXT PRIMARY KEY,size INTEGER NOT NULL,mtime_ns INTEGER NOT NULL,accepted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scans(
   id INTEGER PRIMARY KEY,
   target TEXT, state TEXT, started_at TEXT, finished_at TEXT,
@@ -53,7 +54,7 @@ SORTS = {
     "suspicion": "CASE status WHEN 'likely_transcoded' THEN 0 WHEN 'inconclusive' THEN 1 WHEN 'error' THEN 2 ELSE 3 END",
 }
 COLUMNS = ("id, path, size, status, reported_kbps, estimated_kbps, cutoff_hz, codec, vbr, "
-           "sample_rate, duration, analyzed_at, error")
+           "sample_rate, duration, analyzed_at, error, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted")
 
 
 def now():
@@ -123,6 +124,37 @@ class Database:
     def save_error(self, path, size, mtime_ns, version, message):
         self._upsert(path, size, mtime_ns, version, status="error", error=str(message)[:500])
 
+    def accept_file(self, file_id):
+        rows = self._all("SELECT path, size, mtime_ns, status FROM files WHERE id=?", (file_id,))
+        if not rows or rows[0]["status"] not in ("likely_transcoded", "inconclusive"): return False
+        row = rows[0]
+        self._run("INSERT INTO reviews(path,size,mtime_ns,accepted_at) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at", (row["path"],row["size"],row["mtime_ns"],now()))
+        return True
+
+    def reset_review(self, file_id):
+        rows = self._all("SELECT path FROM files WHERE id=?", (file_id,))
+        if not rows: return False
+        self._run("DELETE FROM reviews WHERE path=?", (rows[0]["path"],))
+        return True
+
+    def accept_folder(self, folder):
+        prefix = folder.rstrip("/") + "/"
+        rows = self._all("SELECT path,size,mtime_ns FROM files WHERE path >= ? AND path < ? AND status IN ('likely_transcoded','inconclusive')", (prefix,prefix + "\uffff"))
+        with self._lock:
+            self._conn.executemany("INSERT INTO reviews(path,size,mtime_ns,accepted_at) VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at", [(x["path"],x["size"],x["mtime_ns"],now()) for x in rows])
+            self._conn.commit()
+        return len(rows)
+
+    def albums_needing_review(self, root):
+        prefix = root.rstrip("/") + "/"
+        rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
+        albums = {}
+        for row in rows:
+            parent = str(Path(row["path"]).parent)
+            item = albums.setdefault(parent,{"path":parent,"name":Path(parent).name,"tracks":0,"likely_transcoded":0,"inconclusive":0})
+            item["tracks"] += 1
+            item[row["status"]] += 1
+        return sorted(albums.values(),key=lambda x:(-x["likely_transcoded"],-x["inconclusive"],x["name"].casefold()))
     def remove_missing(self, seen, under):
         """Delete rows below under whose files were not seen in a completed scan."""
         prefix = under.rstrip("/") + "/"
@@ -137,7 +169,7 @@ class Database:
         return len(gone)
 
     def get(self, file_id):
-        rows = self._all("SELECT *, id FROM files WHERE id=?", (file_id,))
+        rows = self._all("SELECT files.*, files.id, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted FROM files WHERE id=?", (file_id,))
         return rows[0] if rows else None
 
     def counts(self):

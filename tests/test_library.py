@@ -372,3 +372,37 @@ def test_audio_walk_ignores_disappeared_folders_but_not_permission_errors(tmp_pa
 
     with pytest.raises(PermissionError):
         _raise_walk_error(PermissionError("permission denied"))
+
+
+def test_manual_review_is_separate_and_invalidates_when_file_changes(library, client):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files").json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    consistent = next(row for row in rows if row["status"] == "consistent")
+    assert client.post(f"/api/library/files/{consistent['id']}/accept").status_code == 409
+    assert client.post(f"/api/library/files/{suspect['id']}/accept").json() == {"accepted": True}
+    accepted = client.get(f"/api/library/files/{suspect['id']}").json()
+    assert accepted["status"] == "likely_transcoded" and accepted["review_accepted"] is True
+    assert client.delete(f"/api/library/files/{suspect['id']}/review").json() == {"accepted": False}
+    assert client.get(f"/api/library/files/{suspect['id']}").json()["review_accepted"] is False
+    assert client.post(f"/api/library/files/{suspect['id']}/accept").status_code == 200
+    (library.root / "A" / "fake.mp3").write_bytes(b"changed content")
+    assert scan(library)["state"] == "done"
+    changed = next(row for row in client.get("/api/library/files").json()["items"] if row["path"] == "A/fake.mp3")
+    assert changed["review_accepted"] is False
+
+
+def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    albums = client.get("/api/library/albums").json()
+    assert albums["total"] == 1
+    assert albums["items"][0]["path"] == "A"
+    assert albums["items"][0]["tracks"] == 1
+    accepted = client.post("/api/library/albums/accept", json={"path": "A"})
+    assert accepted.json() == {"accepted": 1}
+    assert client.get("/api/library/albums").json()["total"] == 0
+    rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_accepted"] is True
+    assert client.post("/api/library/albums/accept", json={"path": "../.."}).status_code == 400
