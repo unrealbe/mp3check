@@ -22,6 +22,12 @@ MP3_TIERS = (
     (19_780, 256),
 )
 MIN_CALIBRATED_CUTOFF_HZ = 14_500
+# The 256/320 calibration boundary is not precise enough for a hard verdict.
+# Treat a 300 Hz band around its midpoint as inconclusive for a claimed 320 kbps.
+HIGH_BITRATE_BOUNDARY_HZ = MP3_TIERS[-1][0]
+HIGH_BITRATE_BOUNDARY_MARGIN_HZ = 300
+# Narrow compatibility threshold for unknown-mode, claimed 320 kbps MP3s.
+UNKNOWN_MODE_320_MIN_CUTOFF_HZ = 19_900
 SEARCH_START_HZ = 12_000
 # An encoder low-pass is a cliff: tens of dB lost within a few hundred Hz.
 # A natural high-frequency roll-off loses a few dB per 500 Hz.
@@ -205,10 +211,42 @@ def assess_file(info: dict, measurements: dict) -> dict:
                 "The cutoff lookup was measured on constant-bitrate (CBR) LAME encodes. "
                 "VBR presets have their own low-pass points and a reported average bitrate."
                 if is_vbr else
-                "No recognized Xing/Info frame marker established CBR encoding. MP3Check "
-                "does not apply its CBR calibration when the encoding mode is unknown."
+                "No recognized Xing/Info frame marker established CBR encoding. The CBR tier "
+                "lookup is not applied when the encoding mode is unknown."
             ),
         })
+        # A stable cliff near 20 kHz is strong compatibility evidence for a
+        # high-bitrate 320 kbps file, even when Xing/Info metadata is absent.
+        # This is deliberately a narrow compatibility pass: it does not infer
+        # CBR/VBR mode or claim a recovered source bitrate.
+        if (
+            not is_vbr
+            and stable
+            and claimed == 320
+            and int(info.get("sample_rate") or 0) == 44_100
+            and cutoff >= UNKNOWN_MODE_320_MIN_CUTOFF_HZ
+        ):
+            findings.append({
+                "key": "high_bitrate_spectral_compatibility",
+                "label": "Stable high-frequency cutoff is compatible with 320 kbps",
+                "level": "supporting",
+                "detail": (
+                    "The stable cliff is near 20 kHz, consistent with high-bitrate MP3 "
+                    "encoding. Because the encoding mode is unknown, no CBR calibration "
+                    "or exact bitrate estimate is claimed."
+                ),
+            })
+            return {
+                "status": "consistent",
+                "estimated_kbps": None,
+                "findings": findings,
+                "explanation": (
+                    f"The file reports 320 kbps and has a stable spectral cliff near "
+                    f"{cutoff / 1000:.1f} kHz. This high-frequency profile is compatible "
+                    "with a 320 kbps MP3, although the encoding mode is unknown and the "
+                    "measurement does not prove the file's encoding history."
+                ),
+            }
         return {
             "status": "inconclusive",
             "estimated_kbps": None,
@@ -219,7 +257,8 @@ def assess_file(info: dict, measurements: dict) -> dict:
                 "VBR profile, so it makes no bitrate estimate or transcode verdict."
                 if is_vbr else
                 f"A spectral cliff near {cutoff / 1000:.1f} kHz was detected, but the MP3 "
-                "encoding mode could not be established. No CBR estimate or transcode verdict is made."
+                "encoding mode could not be established. The evidence is not sufficient "
+                "for a compatibility or transcode verdict."
             ),
         }
 
@@ -247,6 +286,41 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "explanation": "A spectral cliff was detected, but it varies too much between time segments for a reliable bitrate comparison.",
         }
 
+    # The 256/320 calibration boundary is a heuristic midpoint, not a
+    # reliably separable encoder cutoff. For a claimed 320 kbps, a cliff
+    # within this uncertainty band is not sufficient evidence of a transcode.
+    if (
+        claimed == 320
+        and abs(cutoff - HIGH_BITRATE_BOUNDARY_HZ) <= HIGH_BITRATE_BOUNDARY_MARGIN_HZ
+    ):
+        findings.append({
+            "key": "high_bitrate_boundary",
+            "label": "Cutoff is in the ambiguous 256–320 kbps transition zone",
+            "level": "uncertain",
+            "detail": (
+                "The measured cliff is too close to the LAME 256/320 calibration "
+                "boundary to distinguish those profiles reliably. This is not "
+                "sufficient evidence that the 320 kbps file was transcoded."
+            ),
+        })
+        findings.append({
+            "key": "bitrate_comparison",
+            "label": "No reliable evidence of a lower-bitrate source",
+            "level": "supporting",
+            "detail": "The reported 320 kbps is accepted as compatible because the spectral measurement falls inside the calibration uncertainty band.",
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": estimated,
+            "findings": findings,
+            "explanation": (
+                "The file reports 320 kbps, and its stable spectral cliff falls "
+                "inside the ambiguous transition zone between the calibrated "
+                "256 and 320 kbps profiles. The measurement is inconclusive "
+                "and does not support either a clean pass or a transcode verdict."
+            ),
+        }
+
     if estimated is None:
         findings.append({
             "key": "calibration_range",
@@ -267,7 +341,53 @@ def assess_file(info: dict, measurements: dict) -> dict:
         "level": "supporting",
         "detail": "Heuristic comparison with LAME CBR cutoffs measured at 44.1 kHz. Other encoders, earlier filtering or processing can shift the cutoff. This is not a recovered source bitrate.",
     })
-    if claimed and estimated and claimed >= estimated * 1.25:
+    # A spectral tier is a coarse indication, not an exact source-bitrate
+    # measurement. Only a substantial upward mismatch supports a transcode
+    # verdict. Smaller mismatches, and mismatches in the opposite direction,
+    # remain inconclusive rather than being presented as consistent.
+    if claimed is None or claimed <= 0:
+        findings.append({
+            "key": "reported_bitrate_unavailable",
+            "label": "Reported bitrate is unavailable",
+            "level": "uncertain",
+            "detail": "A spectral indication cannot be compared with a valid reported bitrate.",
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": estimated,
+            "findings": findings,
+            "explanation": "A stable spectral cliff was detected, but there is no valid reported bitrate for comparison. No transcode verdict is made.",
+        }
+
+    if claimed < estimated:
+        findings.append({
+            "key": "bitrate_direction_mismatch",
+            "label": f"Reported {claimed} kbps is lower than the spectral indication near {estimated} kbps",
+            "level": "uncertain",
+            "detail": "A higher spectral cutoff does not prove that the file is an original encode. The reported average bitrate and LAME CBR spectral indication are not directly interchangeable.",
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": estimated,
+            "findings": findings,
+            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a LAME CBR profile near {estimated} kbps. This opposite-direction difference is not evidence of a transcode, but the measurements do not agree closely enough for a consistent verdict.",
+        }
+
+    if claimed > estimated and claimed < estimated * 1.25:
+        findings.append({
+            "key": "bitrate_mismatch_uncertain",
+            "label": f"Reported {claimed} kbps is somewhat higher than the spectral indication near {estimated} kbps",
+            "level": "uncertain",
+            "detail": "The difference is below MP3Check's threshold for a likely transcode. Adjacent LAME CBR cutoff tiers are approximate and cannot support a confident verdict on their own.",
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": estimated,
+            "findings": findings,
+            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. The difference is not large enough to support a likely-transcoded verdict, but is too large to call the measurements consistent.",
+        }
+
+    if claimed >= estimated * 1.25:
         findings.append({
             "key": "bitrate_mismatch",
             "label": f"Reported {claimed} kbps is substantially higher than the spectral indication",
@@ -278,14 +398,14 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "status": "likely_transcoded",
             "estimated_kbps": estimated,
             "findings": findings,
-            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. This mismatch is consistent with a lower-bitrate source being re-encoded at a higher bitrate, but does not prove that history.",
+            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. This substantial mismatch is consistent with a lower-bitrate source being re-encoded at a higher bitrate, but does not prove that history.",
         }
 
     findings.append({
         "key": "bitrate_comparison",
-        "label": "No substantial reported-versus-estimated bitrate mismatch",
+        "label": "Reported bitrate agrees with the spectral indication",
         "level": "supporting",
-        "detail": "The reported bitrate is broadly compatible with this rough LAME CBR spectral indication.",
+        "detail": "The reported bitrate is compatible with this approximate LAME CBR spectral indication.",
     })
     return {
         "status": "consistent",

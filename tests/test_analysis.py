@@ -142,6 +142,35 @@ def test_unknown_mp3_encoding_mode_gets_no_cbr_estimate_or_verdict():
     assert any(f["key"] == "encoding_mode_unknown" for f in result["findings"])
 
 
+def test_unknown_mode_320_with_stable_20khz_cliff_is_consistent_without_bitrate_estimate():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        _mp3_measurements(20_000),
+    )
+    assert result["status"] == "consistent"
+    assert result["estimated_kbps"] is None
+    assert any(f["key"] == "high_bitrate_spectral_compatibility" for f in result["findings"])
+    assert "encoding mode is unknown" in result["explanation"]
+
+
+def test_unknown_mode_320_with_lower_cutoff_remains_inconclusive():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        _mp3_measurements(19_700),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+
+
+def test_unknown_mode_non_320_does_not_get_high_bitrate_compatibility_pass():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": None, "sample_rate": 44_100},
+        _mp3_measurements(20_000),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+
+
 def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 48_000},
@@ -150,3 +179,64 @@ def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
     assert any(f["key"] == "sample_rate_not_calibrated" for f in result["findings"])
+
+
+
+def test_320_kbps_cutoff_near_256_320_boundary_is_not_flagged():
+    for cutoff, expected_tier in ((19_700, 256), (19_800, 320)):
+        result = assess_file(
+            {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+            _mp3_measurements(cutoff),
+        )
+        assert result["status"] == "inconclusive"
+        assert result["estimated_kbps"] == expected_tier
+        assert any(f["key"] == "high_bitrate_boundary" for f in result["findings"])
+        assert "does not support either a clean pass or a transcode verdict" in result["explanation"]
+
+
+def test_320_kbps_cutoff_clearly_below_boundary_remains_suspect():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(19_434),
+    )
+    assert result["status"] == "likely_transcoded"
+    assert result["estimated_kbps"] == 256
+
+
+
+def test_adjacent_higher_spectral_tier_is_inconclusive():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(17_400),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] == 160
+    assert any(f["key"] == "bitrate_mismatch_uncertain" for f in result["findings"])
+
+
+def test_two_tier_upward_mismatch_remains_likely_transcoded():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(16_800),
+    )
+    assert result["status"] == "likely_transcoded"
+    assert result["estimated_kbps"] == 128
+
+
+def test_reported_bitrate_below_spectral_indication_is_inconclusive():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 132, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(18_100),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] == 192
+    assert any(f["key"] == "bitrate_direction_mismatch" for f in result["findings"])
+
+
+def test_matching_reported_and_spectral_tier_remains_consistent():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(18_750),
+    )
+    assert result["status"] == "consistent"
+    assert result["estimated_kbps"] == 192
