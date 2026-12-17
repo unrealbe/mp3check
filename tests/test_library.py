@@ -381,7 +381,7 @@ def test_manual_review_is_separate_and_invalidates_when_file_changes(library, cl
     suspect = next(row for row in rows if row["status"] == "likely_transcoded")
     consistent = next(row for row in rows if row["status"] == "consistent")
     assert client.post(f"/api/library/files/{consistent['id']}/accept").status_code == 409
-    assert client.post(f"/api/library/files/{suspect['id']}/accept").json() == {"accepted": True}
+    assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).json() == {"accepted": True, "decision":"indeed_transcode"}
     accepted = client.get(f"/api/library/files/{suspect['id']}").json()
     assert accepted["status"] == "likely_transcoded" and accepted["review_accepted"] is True
     assert client.delete(f"/api/library/files/{suspect['id']}/review").json() == {"accepted": False}
@@ -400,9 +400,20 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert albums["total"] == 1
     assert albums["items"][0]["path"] == "A"
     assert albums["items"][0]["tracks"] == 1
-    accepted = client.post("/api/library/albums/accept", json={"path": "A"})
+    accepted = client.post("/api/library/albums/accept", json={"path": "A", "decision":"indeed_transcode"})
     assert accepted.json() == {"accepted": 1}
     assert client.get("/api/library/albums").json()["total"] == 0
     rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_accepted"] is True
+    assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_decision"] == "indeed_transcode"
     assert client.post("/api/library/albums/accept", json={"path": "../.."}).status_code == 400
+
+def test_review_decision_can_be_changed(library, client):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    suspect = next(row for row in client.get("/api/library/files").json()["items"] if row["status"] == "likely_transcoded")
+    url = f"/api/library/files/{suspect['id']}/accept"
+    assert client.post(url, json={"decision": "not_a_transcode"}).status_code == 200
+    assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "not_a_transcode"
+    assert client.post(url, json={"decision": "indeed_transcode"}).status_code == 200
+    assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "indeed_transcode"
