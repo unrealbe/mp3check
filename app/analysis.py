@@ -320,11 +320,71 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. This mismatch is consistent with a lower-bitrate source being re-encoded at a higher bitrate, but does not prove that history.",
         }
 
+    # A spectral tier is a coarse indication, not an exact source-bitrate
+    # measurement. Only a substantial upward mismatch supports a transcode
+    # verdict. Smaller mismatches, and mismatches in the opposite direction,
+    # remain inconclusive rather than being presented as consistent.
+    if claimed is None or claimed <= 0:
+        findings.append({
+            "key": "reported_bitrate_unavailable",
+            "label": "Reported bitrate is unavailable",
+            "level": "uncertain",
+            "detail": "A spectral indication cannot be compared with a valid reported bitrate.",
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": estimated,
+            "findings": findings,
+            "explanation": "A stable spectral cliff was detected, but there is no valid reported bitrate for comparison. No transcode verdict is made.",
+        }
+
+    if claimed < estimated:
+        findings.append({
+            "key": "bitrate_direction_mismatch",
+            "label": f"Reported {claimed} kbps is lower than the spectral indication near {estimated} kbps",
+            "level": "uncertain",
+            "detail": "A higher spectral cutoff does not prove that the file is an original encode. The reported average bitrate and LAME CBR spectral indication are not directly interchangeable.",
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": estimated,
+            "findings": findings,
+            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a LAME CBR profile near {estimated} kbps. This opposite-direction difference is not evidence of a transcode, but the measurements do not agree closely enough for a consistent verdict.",
+        }
+
+    if claimed > estimated and claimed < estimated * 1.25:
+        findings.append({
+            "key": "bitrate_mismatch_uncertain",
+            "label": f"Reported {claimed} kbps is somewhat higher than the spectral indication near {estimated} kbps",
+            "level": "uncertain",
+            "detail": "The difference is below MP3Check's threshold for a likely transcode. Adjacent LAME CBR cutoff tiers are approximate and cannot support a confident verdict on their own.",
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": estimated,
+            "findings": findings,
+            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. The difference is not large enough to support a likely-transcoded verdict, but is too large to call the measurements consistent.",
+        }
+
+    if claimed >= estimated * 1.25:
+        findings.append({
+            "key": "bitrate_mismatch",
+            "label": f"Reported {claimed} kbps is substantially higher than the spectral indication",
+            "level": "warning",
+            "detail": "A higher-bitrate re-encode can retain the spectral limitations of a lower-bitrate source.",
+        })
+        return {
+            "status": "likely_transcoded",
+            "estimated_kbps": estimated,
+            "findings": findings,
+            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. This substantial mismatch is consistent with a lower-bitrate source being re-encoded at a higher bitrate, but does not prove that history.",
+        }
+
     findings.append({
         "key": "bitrate_comparison",
-        "label": "No substantial reported-versus-estimated bitrate mismatch",
+        "label": "Reported bitrate agrees with the spectral indication",
         "level": "supporting",
-        "detail": "The reported bitrate is broadly compatible with this rough LAME CBR spectral indication.",
+        "detail": "The reported bitrate is compatible with this approximate LAME CBR spectral indication.",
     })
     return {
         "status": "consistent",
