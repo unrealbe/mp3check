@@ -79,7 +79,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 #lib-folders{margin-top:18px;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--surface-2)}
 #lib-breadcrumb{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
 #lib-breadcrumb button{border:0;background:transparent;padding:3px 5px;color:var(--acc);font-weight:650}
-#lib-bulk-transcodes{margin-left:auto;background:var(--bad-bg);border-color:color-mix(in srgb,var(--bad) 35%,var(--line));color:var(--bad);font-weight:700}
+#lib-breadcrumb #lib-bulk-transcodes{margin-left:auto;background:var(--bad-bg);border:1px solid color-mix(in srgb,var(--bad) 35%,var(--line));color:var(--bad);font-weight:700}
 @media(max-width:600px){#lib-bulk-transcodes{margin-left:0;width:100%}}
 .lib-folder-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:10px}
 .lib-folder{display:grid;grid-template-columns:10px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;column-gap:10px;row-gap:3px;text-align:left;padding:13px 14px;min-width:0;min-height:66px;background:var(--surface);border:1px solid var(--line);border-radius:13px}
@@ -210,6 +210,8 @@ let libVerifiedOffset=0,libVerifiedTotal=0;
 async function libLoadVerifiedTranscodes(){
  const q=new URLSearchParams({limit:'50',offset:String(libVerifiedOffset)});
  const d=await libRequest('/api/library/reviews/transcodes?'+q),list=$('lib-verified-list');libVerifiedTotal=d.total||0;
+ if(libVerifiedOffset>=libVerifiedTotal&&libVerifiedTotal){libVerifiedOffset=Math.floor((libVerifiedTotal-1)/50)*50;return libLoadVerifiedTranscodes()}
+ if(!libVerifiedTotal)libVerifiedOffset=0;
  $('lib-verified-count').textContent=libVerifiedTotal+' tracks';
  if(!d.items.length)list.innerHTML='<div class="lib-empty">No manually confirmed transcodes yet.</div>';
  else list.innerHTML=d.items.map(x=>'<div class="lib-verified-row"><div class="lib-verified-path">'+esc(x.path)+'<span class="lib-verified-meta">Confirmed transcode · Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Estimated '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div><button type="button" class="lib-verified-open" data-lib-open-file="'+esc(x.path)+'">Open folder</button></div>').join('');
