@@ -320,7 +320,7 @@ $('lib-breadcrumb').addEventListener('click',async e=>{
  const transcodes=e.target.closest('#lib-bulk-transcodes'),falsePositives=e.target.closest('#lib-bulk-false-positives');
  const bulk=transcodes||falsePositives;if(!bulk)return;
  const decision=transcodes?'indeed_transcode':'not_a_transcode';
- $('lib-message').textContent=transcodes?'Confirming unreviewed likely transcodes…':'Marking unreviewed suspect and inconclusive tracks as not a transcode…';
+ $('lib-message').textContent=transcodes?'Confirming unreviewed likely-transcoded and inconclusive tracks…':'Marking unreviewed suspect and inconclusive tracks as not a transcode…';
  const controls=$('lib-breadcrumb').querySelectorAll('.lib-bulk-review');controls.forEach(b=>b.disabled=true);
  try{
   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:libFolderPath,decision})});
