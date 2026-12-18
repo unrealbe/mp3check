@@ -203,8 +203,10 @@ def test_reanalysis_rejects_fifo_without_blocking(tmp_path):
         _operation_lock=threading.Lock(), _lock=threading.RLock(),
         _state={"state": "done"}, _thread=None, db=db,
     )
-    manager = ReanalysisManager(db, scanner, root, lambda path: _result(), lambda: "new-version")
+    analyzed = []
+    manager = ReanalysisManager(db, scanner, root, lambda path: analyzed.append(path) or _result(), lambda: "new-version")
     manager.start()
     manager._thread.join(timeout=5)
     assert not manager._thread.is_alive()
-    assert manager.status()["errors"] == 1
+    assert manager.status()["skipped"] == 1
+    assert analyzed == []
