@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.library.scanner import ScanBusy, ScanError
+from app.library.scanner import ScanBusy, ScanError, analyzer_version
 
 EXPORT_FIELDS = ["path", "status", "reported_bitrate_kbps", "estimated_source_bitrate_kbps", "cutoff_hz",
                  "codec", "vbr", "sample_rate", "duration_s", "analyzed_at", "explanation", "error"]
@@ -125,7 +125,7 @@ def _item(lib, row):
         "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
         "vbr": None if row["vbr"] is None else bool(row["vbr"]),
         "sample_rate": row["sample_rate"], "duration_s": row["duration"],
-        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"],
+        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"], "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version())),
     }
 
 
@@ -137,6 +137,67 @@ def make_router(get_library):
         lib = get_library()
         return {"root": str(lib.root), "root_exists": lib.root.is_dir(), "counts": lib.db.counts(),
                 "scan": lib.manager.status(), "last_scan": lib.db.last_scan()}
+
+    @router.get("/reanalysis")
+    def reanalysis_status(path: str | None = None):
+        lib = get_library()
+        version = lib.manager.version or analyzer_version()
+        folder = None
+        if path:
+            try:
+                folder = lib.manager._resolve(path)
+            except (ScanError, OSError, ValueError) as exc:
+                raise HTTPException(400, str(exc))
+        return {"outdated": lib.db.outdated_count(version),
+                "folder_outdated": lib.db.outdated_count(version, str(folder)) if folder else 0,
+                "queue": lib.reanalysis.status()}
+
+    @router.post("/reanalysis", status_code=202)
+    def start_reanalysis(body: ScanRequest | None = None):
+        lib = get_library()
+        try:
+            queue = lib.reanalysis.start(body.path if body else None)
+        except ScanBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        return {"queue": queue, "outdated": lib.db.outdated_count(lib.manager.version or analyzer_version())}
+
+    @router.post("/reanalysis/files/{file_id}", status_code=202)
+    def reanalyse_file(file_id: int):
+        if file_id < 1 or file_id > 9223372036854775807:
+            raise HTTPException(404, "Unknown file id")
+        lib = get_library()
+        row = lib.db.get(file_id)
+        if not row:
+            raise HTTPException(404, "Unknown file id")
+        version = lib.manager.version or analyzer_version()
+        if row["status"] == "not_analyzed" or row["analyzer_version"] == version:
+            raise HTTPException(409, "File does not have an outdated analysis")
+        try:
+            queue = lib.reanalysis.start(file_id=file_id)
+        except ScanBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        return {"queue": queue}
+
+    @router.post("/reanalysis/pause")
+    def pause_reanalysis():
+        return get_library().reanalysis.pause()
+
+    @router.post("/reanalysis/resume", status_code=202)
+    def resume_reanalysis():
+        try:
+            return get_library().reanalysis.resume()
+        except ScanBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @router.post("/reanalysis/stop")
+    def stop_reanalysis():
+        return get_library().reanalysis.cancel()
 
     @router.post("/scan", status_code=202)
     def start_scan(body: ScanRequest | None = None):

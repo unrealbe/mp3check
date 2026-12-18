@@ -278,4 +278,4 @@ def test_startup_survives_unavailable_library(monkeypatch, caplog):
         with TestClient(main.app):
             pass
 
-    assert "Could not automatically resume interrupted library scan" in caplog.text
+    assert "Could not automatically recover interrupted library work" in caplog.text

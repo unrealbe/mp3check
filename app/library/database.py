@@ -41,6 +41,18 @@ CREATE TABLE IF NOT EXISTS scan_progress(
   path TEXT NOT NULL,
   PRIMARY KEY(scan_id, path)
 );
+CREATE TABLE IF NOT EXISTS reanalysis_runs(
+  id INTEGER PRIMARY KEY, state TEXT NOT NULL, version TEXT NOT NULL, target TEXT,
+  total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0,
+  analyzed INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0, started_at TEXT, finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS reanalysis_items(
+  run_id INTEGER NOT NULL REFERENCES reanalysis_runs(id) ON DELETE CASCADE,
+  file_id INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
+  processed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run_id, file_id)
+);
+CREATE INDEX IF NOT EXISTS idx_reanalysis_items_pending ON reanalysis_items(run_id, processed, file_id);
 """
 
 SORTS = {
@@ -54,7 +66,7 @@ SORTS = {
     "suspicion": "CASE status WHEN 'likely_transcoded' THEN 0 WHEN 'inconclusive' THEN 1 WHEN 'error' THEN 2 ELSE 3 END",
 }
 COLUMNS = ("id, path, size, status, reported_kbps, estimated_kbps, cutoff_hz, codec, vbr, "
-           "sample_rate, duration, analyzed_at, error, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
+           "sample_rate, duration, analyzed_at, error, analyzer_version, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
 
 
 def now():
@@ -86,6 +98,10 @@ class Database:
                 "UPDATE scans SET state='interrupted', finished_at=? WHERE state='running'",
                 (now(),),
             )
+            self._conn.execute(
+                "UPDATE reanalysis_runs SET state='interrupted', finished_at=? WHERE state='running'",
+                (now(),),
+            )
             self._conn.commit()
 
     def _all(self, sql, args=()):
@@ -97,6 +113,101 @@ class Database:
             cur = self._conn.execute(sql, args)
             self._conn.commit()
             return cur
+
+    def outdated_count(self, version, target=None):
+        where = ["(status IS NULL OR status != 'not_analyzed')",
+                 "(analyzer_version IS NULL OR analyzer_version != ?)"]
+        args = [version]
+        if target:
+            prefix = target.rstrip("/") + "/"
+            where.append("(path=? OR substr(path,1,?)=?)")
+            args.extend((target, len(prefix), prefix))
+        return self._all(
+            "SELECT COUNT(*) AS n FROM files WHERE " + " AND ".join(where), args
+        )[0]["n"]
+
+    def outdated_files(self, version, target=None, limit=None):
+        where = ["(status IS NULL OR status != 'not_analyzed')", "(analyzer_version IS NULL OR analyzer_version != ?)"]
+        args = [version]
+        if target:
+            prefix = target.rstrip("/") + "/"
+            where.append("(path=? OR substr(path,1,?)=?)")
+            args.extend((target, len(prefix), prefix))
+        sql = "SELECT id,path,size,mtime_ns FROM files WHERE " + " AND ".join(where) + " ORDER BY path COLLATE NOCASE"
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(limit)
+        return self._all(sql, args)
+
+    def start_reanalysis(self, version, target, rows):
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self._conn.execute(
+                    "INSERT INTO reanalysis_runs(state,version,target,total,started_at) VALUES('running',?,?,?,?)",
+                    (version, target, len(rows), now()),
+                )
+                run_id = cur.lastrowid
+                self._conn.executemany(
+                    "INSERT INTO reanalysis_items(run_id,file_id,path,size,mtime_ns) VALUES(?,?,?,?,?)",
+                    [(run_id, r["id"], r["path"], r["size"], r["mtime_ns"]) for r in rows],
+                )
+                self._conn.commit()
+                return run_id
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def reanalysis_run(self, run_id=None):
+        if run_id is None:
+            rows = self._all("SELECT * FROM reanalysis_runs ORDER BY id DESC LIMIT 1")
+        else:
+            rows = self._all("SELECT * FROM reanalysis_runs WHERE id=?", (run_id,))
+        return dict(rows[0]) if rows else None
+
+    def latest_active_reanalysis(self):
+        rows = self._all("SELECT * FROM reanalysis_runs WHERE state IN ('running','paused','interrupted') ORDER BY id DESC LIMIT 1")
+        return dict(rows[0]) if rows else None
+
+    def reanalysis_pending(self, run_id, limit=1):
+        return self._all(
+            "SELECT * FROM reanalysis_items WHERE run_id=? AND processed=0 ORDER BY file_id LIMIT ?",
+            (run_id, limit),
+        )
+
+    def finish_reanalysis_item(self, run_id, file_id, outcome):
+        if outcome not in ("success", "skipped", "error"):
+            raise ValueError("Unknown reanalysis item outcome")
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute("UPDATE reanalysis_items SET processed=1 WHERE run_id=? AND file_id=?", (run_id,file_id))
+                self._conn.execute(
+                    "UPDATE reanalysis_runs SET done=done+1, analyzed=analyzed+?, skipped=skipped+?, errors=errors+? WHERE id=?",
+                    (int(outcome == "success"), int(outcome == "skipped"), int(outcome == "error"), run_id),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def finish_reanalysis(self, run_id, state):
+        self._run("UPDATE reanalysis_runs SET state=?,finished_at=? WHERE id=?", (state,now(),run_id))
+        # Keep a small history for diagnostics without retaining one row per
+        # library file forever. Active runs are never eligible for pruning.
+        with self._lock:
+            old = self._conn.execute(
+                "SELECT id FROM reanalysis_runs WHERE state IN ('done','stopped') ORDER BY id DESC LIMIT -1 OFFSET 10"
+            ).fetchall()
+            ids = [row["id"] for row in old]
+            if ids:
+                marks = ",".join("?" for _ in ids)
+                self._conn.execute(f"DELETE FROM reanalysis_items WHERE run_id IN ({marks})", ids)
+                self._conn.execute(f"DELETE FROM reanalysis_runs WHERE id IN ({marks})", ids)
+                self._conn.commit()
+
+    def resume_reanalysis(self, run_id):
+        self._run("UPDATE reanalysis_runs SET state='running',finished_at=NULL WHERE id=?", (run_id,))
 
     def stamp(self, path):
         rows = self._all("SELECT size, mtime_ns, analyzer_version, error, status FROM files WHERE path=?", (path,))
@@ -302,7 +413,7 @@ class Database:
         total = self._all("SELECT COUNT(*) AS n" + where)[0]["n"]
         rows = self._all(
             "SELECT files.id, files.path, files.size, files.status, files.reported_kbps, files.estimated_kbps, "
-            "files.cutoff_hz, files.codec, files.vbr, files.sample_rate, files.duration, files.analyzed_at, "
+            "files.cutoff_hz, files.codec, files.vbr, files.sample_rate, files.duration, files.analyzed_at, files.analyzer_version, "
             "files.error, 1 AS accepted, reviews.decision AS review_decision" + where
             + " ORDER BY reviews.accepted_at DESC, files.path COLLATE NOCASE LIMIT ? OFFSET ?",
             (limit, offset),
