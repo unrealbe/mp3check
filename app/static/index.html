@@ -143,30 +143,6 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
   <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
   <div id="lib-folder-note"><span class="lib-dot green" style="display:inline-block;vertical-align:middle"></span> Green: no suspect files after a complete scan · <span class="lib-dot red" style="display:inline-block;vertical-align:middle"></span> Red: at least one likely transcode · <span class="lib-dot orange" style="display:inline-block;vertical-align:middle"></span> Orange: scan incomplete or uncertain results. Counts show indexed files only.</div>
  </div></details>
- 
-<section id="library" aria-labelledby="lib-title">
- <div class="lib-head"><h2 id="lib-title">Music library</h2><span class="muted" id="lib-root">Connecting…</span><span class="spacer"></span><button id="lib-refresh" type="button">Refresh</button></div>
- <div class="lib-controls">
-  <button id="lib-start" type="button" disabled>▶ Scan library</button>
-  <button id="lib-lossless" type="button" disabled>Analyze lossless files (FLAC/WAV/APE)</button>
-  <button id="lib-pause" type="button" disabled>Pause</button>
-  <button id="lib-resume" type="button" disabled>Resume scan</button>
-  <button id="lib-cancel" type="button" disabled>Stop scan</button>
- </div>
- <div class="lib-stats">
-  <div class="lib-stat"><small>Total indexed</small><b id="lib-total">0</b></div>
-  <div class="lib-stat"><small>Suspected transcodes</small><b id="lib-suspect">0</b></div>
-  <div class="lib-stat"><small>Confirmed transcodes</small><b id="lib-confirmed">0</b></div>
-  <div class="lib-stat"><small>Inconclusive</small><b id="lib-uncertain">0</b></div>
-  <div class="lib-stat"><small>Consistent</small><b id="lib-ok">0</b></div>
-  <div class="lib-stat"><small>Errors</small><b id="lib-errors">0</b></div>
- </div>
- <details id="lib-folder-browser"><summary>Music library folders</summary><div id="lib-folders">
-  <div id="lib-breadcrumb"><button type="button" data-lib-path="">Music library</button></div>
-  <div id="lib-folder-actions" hidden><span class="scope" id="lib-folder-action-scope">Select a folder to enable folder-wide review actions.</span><button id="lib-bulk-transcodes" type="button" disabled>Mark all transcodes in this folder</button><button id="lib-bulk-false-positives" type="button" disabled>Mark all as not a transcode</button></div>
-  <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
-  <div id="lib-folder-note"><span class="lib-dot green" style="display:inline-block;vertical-align:middle"></span> Green: no suspect files after a complete scan · <span class="lib-dot red" style="display:inline-block;vertical-align:middle"></span> Red: at least one likely transcode · <span class="lib-dot orange" style="display:inline-block;vertical-align:middle"></span> Orange: scan incomplete or uncertain results. Counts show indexed files only.</div>
- </div></details>
  <details id="lib-scan-errors"><summary><span>Scan errors</span> <span class="muted" id="lib-scan-error-count">Loading…</span></summary><div class="lib-album-content"><div class="actions"><button id="lib-retry-all-errors" type="button">Retry all errors</button><span class="muted" id="lib-retry-error-status"></span></div><div id="lib-scan-error-list" class="lib-verified-list"><div class="lib-empty">File-level scan errors will appear here.</div></div></div></details>
  <details id="lib-eac-logs" hidden><summary><span>Exact Audio Copy logs</span> <span class="muted" id="lib-eac-count"></span></summary><div class="lib-album-content" id="lib-eac-content"></div></details>
  
@@ -297,7 +273,7 @@ async function libLoadEacLogs(){
 async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  libIncludeReviewQueue=includeReviewQueue;
  // A selected folder always exposes its file list, including during live refreshes.
- $('lib-results').open=Boolean(libFolderPath);
+ if(libFolderPath)$('lib-results').open=true;
  try{await libLoadEacLogs()}catch(err){libShowError(err)}
  const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
   if(!includeReviewQueue)q.set('exclude_review_queue','true');
