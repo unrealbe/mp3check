@@ -282,8 +282,16 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  if($('lib-status').value)q.set('status',$('lib-status').value);
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
  const rows=$('lib-rows');
+ // Preserve every expanded analysis row across live table refreshes.
+ const expandedDetails=Array.from(rows.querySelectorAll('tr.lib-detail')).map(detail=>({
+  detail,id:detail.previousElementSibling?.querySelector('[data-lib-detail]')?.dataset.libDetail
+ })).filter(x=>x.id);
  if(!d.items.length){rows.innerHTML='<tr><td class="lib-empty" colspan="6">No matching files. Start a scan or change the filters.</td></tr>'}
  else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill '+(x.review_decision==='indeed_transcode'?'s-likely_transcoded':x.review_decision==='not_a_transcode'?'s-consistent':'s-wait')+'">'+(x.review_decision==='indeed_transcode'?'Confirmed transcode':x.review_decision==='not_a_transcode'?'False positive':'Reviewed')+'</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libSourceEstimate(x))+'</td><td>'+esc(libEncoding(x))+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+((x.status==='likely_transcoded'||x.status==='inconclusive')&&!['flac','alac','ape','wavpack','wv','tta','wav'].includes(String(x.codec||'').toLowerCase())?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-review-file="'+Number(x.id)+'" data-decision="indeed_transcode">Indeed transcode</button><button type="button" class="lib-reject" data-lib-review-file="'+Number(x.id)+'" data-decision="not_a_transcode">Not a transcode</button></div>'):'')+'</td></tr>').join('');
+ for(const expanded of expandedDetails){
+  const refreshedTrigger=Array.from(rows.querySelectorAll('[data-lib-detail]')).find(button=>button.dataset.libDetail===expanded.id);
+  if(refreshedTrigger)refreshedTrigger.closest('tr').after(expanded.detail);
+ }
  $('lib-page-label').textContent=libTotal?((libOffset+1)+'–'+Math.min(libOffset+d.items.length,libTotal)+' of '+libTotal):'0 files';
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
 }
