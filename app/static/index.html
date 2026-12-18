@@ -189,7 +189,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $=id=>document.getElementById(id);
 const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
 const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
-const estimate=d=>d.estimated_kbps?'~'+d.estimated_kbps+' kbps':'not available';
+const estimate=d=>d.estimated_kbps?'~'+d.estimated_kbps+' kbps spectral profile indication':'not available';
 const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s)%60)).padStart(2,'0'):'';
 
 
@@ -385,7 +385,7 @@ async function libLoadVerifiedTranscodes(){
   list.innerHTML=sorted.map(([folderPath,group])=>{
    const rows=group.tracks.map(x=>{
     const name=String(x.path||'').split('/').pop();
-    return '<div class="lib-verified-row"><div class="lib-verified-path">'+esc(name)+'<span class="lib-verified-meta">Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Estimated '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div></div>';
+    return '<div class="lib-verified-row"><div class="lib-verified-path">'+esc(name)+'<span class="lib-verified-meta">Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Spectral profile '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div></div>';
    }).join('');
    return '<details class="lib-verified-folder"><summary>'+esc(group.label)+' · '+group.tracks.length+' tracks</summary><div class="lib-verified-folder-content">'+rows+'<button type="button" class="lib-verified-open" data-lib-open-folder="'+esc(folderPath)+'">Open folder</button></div></details>';
   }).join('');
@@ -488,11 +488,11 @@ $('lib-rows').addEventListener('click',async e=>{
   const findings=(r.findings||[]).map(x=>'<li><b>'+esc(x.label)+'</b>: '+esc(x.detail)+'</li>').join('');
   const detail=document.createElement('tr');detail.className='lib-detail';
   const td=document.createElement('td');td.colSpan=6;
-  td.innerHTML='<b>Analysis details</b>'+(d.review_accepted?'<p><span class="pill '+(d.review_decision==='indeed_transcode'?'s-likely_transcoded':d.review_decision==='not_a_transcode'?'s-consistent':'s-wait')+'">'+(d.review_decision==='indeed_transcode'?'Confirmed transcode':d.review_decision==='not_a_transcode'?'False positive':'Manually reviewed')+'</span></p>':'')+'<p>'+esc(r.explanation||d.error||'No detailed explanation available.')+'</p>'+(r.estimate_confidence==='low'?'<p><b>Source bitrate estimate: low confidence</b></p>':'')+'<p>Measured cutoff: '+esc(kHz(d.cutoff_hz))+' · Sample rate: '+esc(d.sample_rate||'—')+' Hz · Duration: '+esc(d.duration_s||'—')+' s</p><ul>'+findings+'</ul>';
+  td.innerHTML='<b>Analysis details</b>'+(d.review_accepted?'<p><span class="pill '+(d.review_decision==='indeed_transcode'?'s-likely_transcoded':d.review_decision==='not_a_transcode'?'s-consistent':'s-wait')+'">'+(d.review_decision==='indeed_transcode'?'Confirmed transcode':d.review_decision==='not_a_transcode'?'False positive':'Manually reviewed')+'</span></p>':'')+'<p>'+esc(r.explanation||d.error||'No detailed explanation available.')+'</p>'+(r.estimate_confidence==='low'?'<p><b>Spectral profile indication: low confidence</b></p>':'')+'<p>Measured cutoff: '+esc(kHz(d.cutoff_hz))+' · Sample rate: '+esc(d.sample_rate||'—')+' Hz · Duration: '+esc(d.duration_s||'—')+' s</p><ul>'+findings+'</ul>';
   const specButton=document.createElement('button');specButton.type='button';specButton.className='lib-spec-toggle';specButton.textContent='Show spectrogram';td.appendChild(specButton);
   const specImage=document.createElement('img');specImage.className='lib-spectrogram';specImage.alt='Audio spectrogram';specImage.hidden=true;td.appendChild(specImage);
   specButton.addEventListener('click',()=>{const show=specImage.hidden;specImage.hidden=!show;specButton.textContent=show?'Hide spectrogram':'Show spectrogram';if(show&&!specImage.src)specImage.src='/api/library/files/'+id+'/spectrogram.png'});
-  if(d.status==='likely_transcoded'||d.status==='inconclusive'){if(d.review_accepted){const undo=document.createElement('button');undo.type='button';undo.textContent='Undo review';undo.onclick=async()=>{try{await libRequest('/api/library/files/'+id+'/review',{method:'DELETE'});await libRefresh();detail.remove()}catch(err){libShowError(err)}};td.appendChild(undo)}else{for(const [decision,label,cls] of [['indeed_transcode','Indeed transcode','lib-accept'],['not_a_transcode','Not a transcode','lib-reject']]){const action=document.createElement('button');action.type='button';action.className=cls;action.textContent=label;action.onclick=async()=>{const controls=td.querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{await libRequest('/api/library/files/'+id+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({decision})});await libRefresh();detail.remove()}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}};td.appendChild(action)}}}detail.appendChild(td);tr.after(detail);
+  if(d.status==='likely_transcoded'||d.status==='inconclusive'){if(d.review_accepted){const undo=document.createElement('button');undo.type='button';undo.textContent='Undo review';undo.onclick=async()=>{try{await libRequest('/api/library/files/'+id+'/review',{method:'DELETE'});await libRefresh();detail.remove()}catch(err){libShowError(err)}};td.appendChild(undo)}else if(d.vbr!==true){for(const [decision,label,cls] of [['indeed_transcode','Indeed transcode','lib-accept'],['not_a_transcode','Not a transcode','lib-reject']]){const action=document.createElement('button');action.type='button';action.className=cls;action.textContent=label;action.onclick=async()=>{const controls=td.querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{await libRequest('/api/library/files/'+id+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({decision})});await libRefresh();detail.remove()}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}};td.appendChild(action)}}}detail.appendChild(td);tr.after(detail);
  }catch(err){libShowError(err)}
 });
 libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}});
