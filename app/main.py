@@ -123,13 +123,25 @@ def mp3_audio_bytes(path):
     return end - start if end > start else None
 
 
+def _tool_failure(tool, result):
+    """Build a concise, useful decoder error without storing unbounded stderr."""
+    stderr = result.stderr or ""
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    detail = " ".join(str(stderr).strip().split())
+    if len(detail) > 1_500:
+        detail = "…" + detail[-1_500:]
+    message = f"{tool} failed (exit code {result.returncode})"
+    return f"{message}: {detail}" if detail else message
+
+
 def probe(path):
     r = subprocess.run(
         ["ffprobe", "-v", "error", "-print_format", "json",
          "-show_format", "-show_streams", path],
         capture_output=True, text=True)
     if r.returncode:
-        raise HTTPException(400, "Could not read file (ffprobe failed)")
+        raise HTTPException(400, _tool_failure("FFprobe", r))
     j = json.loads(r.stdout)
     s = next((s for s in j["streams"] if s["codec_type"] == "audio"), None)
     if not s:
@@ -159,7 +171,7 @@ def decode(path, sr):
          "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
         capture_output=True)
     if r.returncode:
-        raise HTTPException(400, "Could not decode audio with FFmpeg")
+        raise HTTPException(400, _tool_failure("FFmpeg decode", r))
     x = np.frombuffer(r.stdout, dtype=np.float32)
     if len(x) < N_FFT * 4:
         raise HTTPException(400, "Audio too short to analyse")
