@@ -305,6 +305,55 @@ def test_two_tier_upward_mismatch_remains_likely_transcoded():
     assert result["estimated_kbps"] == 128
 
 
+def test_bestial_mockery_192_cbr_19400_hz_is_not_auto_classified_as_transcode():
+    # Real NAS pattern: all sampled tracks report 192 kbps CBR, with a
+    # stable cutoff near 19.4 kHz (IQR 51 Hz). This remains an inconclusive
+    # opposite-direction comparison; it is not proof of a 192 -> 256 transcode.
+    measurements = _mp3_measurements(19_400)
+    measurements["cutoff_spread_hz"] = 51
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] == 256
+    assert any(f["key"] == "bitrate_direction_mismatch" for f in result["findings"])
+
+
+def test_wide_spread_guard_also_precedes_low_confidence_transcode_path():
+    measurements = _mp3_measurements(20_100)
+    measurements.update({
+        "cutoff_stable": False,
+        "valid_segment_count": 3,
+        "total_segment_count": 6,
+        "valid_segment_ratio": 0.5,
+        "cutoff_spread_hz": 668,
+    })
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 128, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert any(f["key"] == "spectral_profile_unstable" for f in result["findings"])
+
+
+def test_reported_lower_bitrate_with_wide_cutoff_spread_has_no_profile_estimate():
+    # Real NAS pattern: Kutschurft reports 256 kbps, median cutoff near
+    # 20.1 kHz, but the interquartile spread is too wide (668 Hz) for a
+    # reliable LAME CBR profile indication.
+    measurements = _mp3_measurements(20_100)
+    measurements["cutoff_spread_hz"] = 668
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 256, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert any(f["key"] == "spectral_profile_unstable" for f in result["findings"])
+    assert "not evidence of a transcode" in result["explanation"]
+
+
 def test_reported_bitrate_below_spectral_indication_is_inconclusive():
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 132, "vbr": False, "sample_rate": 44_100},

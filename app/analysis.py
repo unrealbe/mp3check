@@ -316,6 +316,32 @@ def assess_file(info: dict, measurements: dict) -> dict:
         }
 
     estimated = estimate_mp3_bitrate(cutoff)
+    # Apply the confidence guard before both stable and low-confidence paths.
+    # Otherwise an unstable segment set could still expose a tier estimate.
+    spread = measurements.get("cutoff_spread_hz")
+    if claimed is not None and estimated is not None and claimed < estimated and spread is not None and spread > 300:
+        findings.append({
+            "key": "spectral_profile_unstable",
+            "label": "Cutoff varies too much for a reliable bitrate indication",
+            "level": "uncertain",
+            "detail": (
+                f"The interquartile spread is {spread} Hz, above the "
+                "300 Hz confidence limit used for this profile comparison. "
+                "The median cutoff alone is not enough to assign a reliable tier."
+            ),
+        })
+        return {
+            "status": "inconclusive",
+            "estimated_kbps": None,
+            "findings": findings,
+            "explanation": (
+                f"The file reports {claimed} kbps and the median cutoff is near "
+                f"{cutoff / 1000:.1f} kHz, but the cutoff varies too much between "
+                f"segments ({spread} Hz spread) to assign a reliable LAME CBR "
+                "profile. This opposite-direction difference is not evidence "
+                "of a transcode."
+            ),
+        }
     if not stable:
         # A low overall detection ratio need not invalidate a transcode signal
         # when the detected cliffs themselves agree closely across segments.

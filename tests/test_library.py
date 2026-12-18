@@ -179,6 +179,69 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     assert len(client.get("/api/library/export.json").json()) == 4
 
 
+
+def test_unsupported_vbr_is_not_sent_to_manual_review_queue(tmp_path):
+    root = tmp_path / "music"
+    touch(root / "Album" / "vbr.mp3")
+    touch(root / "Album" / "cbr.mp3")
+
+    def analyze(path):
+        is_vbr = Path(path).name == "vbr.mp3"
+        return {
+            "status": "inconclusive",
+            "claimed_kbps": 220,
+            "estimated_kbps": None,
+            "cutoff_hz": 18_700,
+            "codec": "mp3",
+            "vbr": is_vbr,
+            "sample_rate": 44_100,
+            "duration": 30.0,
+            "explanation": "No calibrated VBR profile.",
+            "findings": [],
+        }
+
+    lib = build_library(root, ":memory:", analyze, lambda p: b"", version="v1")
+    app = FastAPI()
+    app.include_router(make_router(lambda: lib))
+    client = TestClient(app)
+    assert scan(lib)["state"] == "done"
+
+    albums = client.get("/api/library/albums").json()
+    assert albums["total"] == 1
+    assert albums["items"][0]["tracks"] == 1
+    assert albums["items"][0]["inconclusive"] == 1
+
+    # Unsupported VBR is visible in the ordinary results, not the review queue.
+    ordinary = client.get("/api/library/files", params={"exclude_review_queue": "true"}).json()
+    assert [(item["path"], item["reported_bitrate_kbps"], item["vbr"]) for item in ordinary["items"]] == [
+        ("Album/vbr.mp3", 220, True)
+    ]
+
+    vbr = next(item for item in client.get("/api/library/files").json()["items"] if item["path"] == "Album/vbr.mp3")
+    # Simulate a legacy/manual decision created before this VBR exclusion existed.
+    current = lib.db.get(vbr["id"])
+    lib.db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
+        (current["path"], current["size"], current["mtime_ns"], "2026-12-18T00:00:00+00:00", "indeed_transcode"),
+    )
+    assert client.post(
+        f"/api/library/files/{vbr['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 409
+
+    # Bulk review must also leave the unsupported VBR file untouched.
+    reviewed = client.post(
+        "/api/library/folders/review",
+        json={"path": "Album", "decision": "not_a_transcode", "direct_only": True},
+    )
+    assert reviewed.status_code == 200
+    assert reviewed.json()["accepted"] == 1
+    detail = client.get(f"/api/library/files/{vbr['id']}").json()
+    assert detail["review_accepted"] is True
+    assert detail["review_decision"] == "indeed_transcode"
+    assert client.get("/api/library/albums").json()["total"] == 0
+
+
 def test_files_path_preserves_leading_and_trailing_folder_whitespace(client, library, monkeypatch):
     folder = library.root / "Artist "
     folder.mkdir()
@@ -706,6 +769,19 @@ def test_lossless_files_are_excluded_from_manual_transcode_review(library, clien
             (str(library.root / "Lossless" / "Bulk" / name), 100, 1, "v1", "inconclusive", codec, 320),
         )
     assert library.db.accept_folder_transcodes(str(library.root / "Lossless" / "Bulk")) == 1
+
+
+def test_folder_review_prefix_includes_unicode_max_codepoint_paths(library):
+    folder = library.root / "Unicode"
+    track = folder / ("track" + chr(0x10ffff) + ".mp3")
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (str(track), 100, 1, "v1", "inconclusive", "mp3", 192),
+    )
+    assert library.db.accept_folder(str(folder), "not_a_transcode") == 1
+    row = library.db._all("SELECT decision FROM reviews WHERE path=?", (str(track),))
+    assert row[0]["decision"] == "not_a_transcode"
 
 
 def test_parse_eac_log_ignores_malformed_track_quality():
