@@ -186,6 +186,38 @@ class Database:
                 raise
         return len(rows)
 
+    def review_folder_unreviewed(self, folder, decision):
+        """Apply a bulk decision only to current, not-yet-reviewed eligible tracks."""
+        if decision not in ("indeed_transcode", "not_a_transcode"):
+            return 0
+        prefix = folder.rstrip("/") + "/"
+        statuses = ("likely_transcoded",) if decision == "indeed_transcode" else ("likely_transcoded", "inconclusive")
+        placeholders = ",".join("?" for _ in statuses)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                rows = self._conn.execute(
+                    "SELECT files.path,files.size,files.mtime_ns FROM files "
+                    "LEFT JOIN reviews ON reviews.path=files.path "
+                    "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
+                    f"WHERE substr(files.path, 1, ?) = ? AND files.status IN ({placeholders}) "
+                    "AND reviews.path IS NULL",
+                    (len(prefix), prefix, *statuses),
+                ).fetchall()
+                accepted_at = now()
+                self._conn.executemany(
+                    "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,"
+                    "accepted_at=excluded.accepted_at,decision=excluded.decision "
+                    "WHERE reviews.size != excluded.size OR reviews.mtime_ns != excluded.mtime_ns",
+                    [(x["path"], x["size"], x["mtime_ns"], accepted_at, decision) for x in rows],
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return len(rows)
+
     def albums_needing_review(self, root):
         prefix = root.rstrip("/") + "/"
         rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
