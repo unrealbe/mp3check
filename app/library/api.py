@@ -86,6 +86,12 @@ def make_router(get_library):
     def scan_status():
         return get_library().manager.status()
 
+    @router.get("/scan/errors")
+    def scan_errors(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
+        lib = get_library()
+        rows, total = lib.db.list_files(status="error", sort="path", order="asc", limit=limit, offset=offset)
+        return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, row) for row in rows]}
+
     @router.post("/scan/cancel")
     def cancel_scan():
         get_library().manager.cancel()
