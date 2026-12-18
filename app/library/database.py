@@ -296,7 +296,7 @@ class Database:
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1)",
-                    (prefix,prefix + "\\uffff"),
+                    (prefix,prefix + chr(0x10ffff)),
                 ).fetchall()
                 accepted_at = now()
                 self._conn.executemany(
