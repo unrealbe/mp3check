@@ -165,6 +165,7 @@ const LIB_PAGE_SIZE=50;
 let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="";
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
+const libEncoding=d=>d.codec==='mp3'?(d.vbr===true?'MP3 · VBR':d.vbr===false?'MP3 · CBR':'MP3 · mode unknown'):(d.codec||'—');
 async function libRequest(url,options={}){
  const r=await fetch(url,options);const data=await r.json().catch(()=>({}));
  if(!r.ok)throw new Error(data.detail||('HTTP '+r.status));return data;
@@ -214,7 +215,7 @@ async function libLoadFiles(){
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
  const rows=$('lib-rows');
  if(!d.items.length){rows.innerHTML='<tr><td class="lib-empty" colspan="6">No matching files. Start a scan or change the filters.</td></tr>'}
- else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill s-consistent">'+(x.review_decision==='indeed_transcode'?'Confirmed transcode':x.review_decision==='not_a_transcode'?'False positive':'Reviewed')+'</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(x.codec||'—')+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+(x.status==='likely_transcoded'||x.status==='inconclusive'?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-review-file="'+Number(x.id)+'" data-decision="indeed_transcode">Indeed transcode</button><button type="button" class="lib-reject" data-lib-review-file="'+Number(x.id)+'" data-decision="not_a_transcode">Not a transcode</button></div>'):'')+'</td></tr>').join('');
+ else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill s-consistent">'+(x.review_decision==='indeed_transcode'?'Confirmed transcode':x.review_decision==='not_a_transcode'?'False positive':'Reviewed')+'</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(libEncoding(x))+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+(x.status==='likely_transcoded'||x.status==='inconclusive'?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-review-file="'+Number(x.id)+'" data-decision="indeed_transcode">Indeed transcode</button><button type="button" class="lib-reject" data-lib-review-file="'+Number(x.id)+'" data-decision="not_a_transcode">Not a transcode</button></div>'):'')+'</td></tr>').join('');
  $('lib-page-label').textContent=libTotal?((libOffset+1)+'–'+Math.min(libOffset+d.items.length,libTotal)+' of '+libTotal):'0 files';
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
 }
