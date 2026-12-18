@@ -310,8 +310,7 @@ def test_auto_resume_waits_for_nonempty_library_root(tmp_path):
     db_path = tmp_path / "state" / "library.db"
 
     lib = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
-    lib.db.start_scan(str(root), 1, "standard")
-    scan_id = lib.db.resumable_scan()["id"]
+    scan_id = lib.db.start_scan(str(root), 1, "standard")
     lib.db._run("UPDATE scans SET state='interrupted' WHERE id=?", (scan_id,))
 
     assert lib.manager.auto_resume_interrupted() is False
