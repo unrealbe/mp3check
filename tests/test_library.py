@@ -615,12 +615,14 @@ def test_parse_eac_log_distinguishes_accuraterip_match_from_unverified_tracks():
     report = parse_eac_log("""EAC extraction logfile
 Track  1
      Track quality 100.0 %
+     Test CRC 4F37ED5C
      Copy CRC 4F37ED5C
      Track not fully ripped for AccurateRip lookup
      Copy OK
 
 Track  2
      Track quality 100.0 %
+     Test CRC 9FF89C5C
      Copy CRC 9FF89C5C
      Accurately ripped (confidence 1)  [F9D9CBF6]  (AR v1)
      Copy OK
@@ -630,8 +632,10 @@ Track  2
     assert report["not_fully_looked_up"] == 1
     assert report["copy_ok"] == 2
     assert report["track_quality_100"] == 2
+    assert report["matching_test_copy_crc"] == 2
     assert report["tracks"][0]["accurate_rip"] is None
     assert report["tracks"][1]["accuraterip_confidence"] == 1
+    assert report["tracks"][0]["crc_match"] is True
 
 
 def test_eac_log_endpoint_reads_only_logs_in_selected_folder(library, client):
