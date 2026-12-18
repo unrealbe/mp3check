@@ -366,10 +366,10 @@ def get_library():
 
 def _resume_interrupted_scan():
     """Recover an active scan after an unclean process/container shutdown."""
-    library = get_library()
     try:
+        library = get_library()
         if library.manager.auto_resume_interrupted():
-            logging.getLogger(__name__).info("Automatically resumed interrupted library scan")
+            logging.getLogger("uvicorn.error").info("Automatically resumed interrupted library scan")
     except Exception:
         # Keep the application available if the library bind mount is temporarily
         # unavailable or the saved scan target no longer exists.
