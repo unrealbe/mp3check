@@ -1020,3 +1020,50 @@ def test_scanner_does_not_save_result_when_path_is_replaced_by_symlink(tmp_path)
     assert row["status"] == "error"
     assert "File changed during analysis" in row["error"]
     assert outside.read_bytes() == b"outside audio"
+
+
+@pytest.mark.parametrize("vanish_stage", ["before_open_stat", "during_analysis"])
+def test_resuming_scan_does_not_recount_checkpointed_file_that_disappears(tmp_path, monkeypatch, vanish_stage):
+    root = tmp_path / "music"
+    track = touch(root / "track.mp3", b"initial")
+    manager_box = {}
+    calls = {"count": 0}
+
+    def analyze(path):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            manager_box["manager"].pause()
+            return fake_result(path)
+        if vanish_stage == "during_analysis":
+            raise FileNotFoundError("file disappeared during analysis")
+        return fake_result(path)
+
+    lib = build_library(root, ":memory:", analyze, lambda path: b"", version="v1")
+    manager_box["manager"] = lib.manager
+    lib.manager.start()
+    lib.manager.join(10)
+
+    before = lib.manager.status()
+    assert before["state"] == "paused"
+    assert before["done"] == 1
+    assert before["skipped"] == 0
+
+    # Make the checkpointed row stale so resume attempts to open/analyse it.
+    track.write_bytes(b"changed content")
+
+    if vanish_stage == "before_open_stat":
+        def disappear_on_open(path, flags, *args, **kwargs):
+            if Path(path) == track:
+                track.unlink()
+                raise FileNotFoundError("file disappeared before lstat")
+            return os.open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr("app.library.scanner.os.open", disappear_on_open)
+
+    lib.manager.resume()
+    lib.manager.join(10)
+
+    after = lib.manager.status()
+    assert after["state"] == "done"
+    assert after["done"] == before["done"]
+    assert after["skipped"] == before["skipped"]
