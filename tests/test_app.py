@@ -196,6 +196,7 @@ def test_mp3_audio_bytes_returns_none_for_missing_file(tmp_path):
 
 
 def test_startup_lifespan_resumes_interrupted_scan(tmp_path, monkeypatch):
+    from pathlib import Path
     from fastapi.testclient import TestClient
     from app import main
     from app.library import build_library
