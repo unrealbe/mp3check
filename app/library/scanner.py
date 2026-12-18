@@ -85,13 +85,16 @@ class ScanManager:
     def status(self):
         with self._lock:
             state = dict(self._state)
-            elapsed = max(0.0, time.monotonic() - self._eta_started)
-            progressed = max(0, int(state.get('done', 0)) - self._eta_start_done)
-            rate = progressed / elapsed if elapsed >= 2.0 else 0.0
+            session_elapsed = max(0.0, time.monotonic() - self._eta_started)
+            session_progressed = max(0, int(state.get('done', 0)) - self._eta_start_done)
+            rate = session_progressed / session_elapsed if session_elapsed >= 2.0 and session_progressed else 0.0
+            # Measure only this active run/resume session. Do not divide the
+            # cumulative file count by wall-clock time since the original start:
+            # that interval can include long pauses or container downtime.
             state['percent'] = round(min(100.0, state['done'] / state['total'] * 100), 1) if state['total'] else 0.0
-            state['files_per_second'] = round(rate, 2) if rate else None
+            state['files_per_second'] = round(rate, 3) if rate > 0 else None
             remaining = max(0, state['total'] - state['done'])
-            state['eta_seconds'] = int(remaining / rate) if rate >= 0.05 and remaining else (0 if remaining == 0 and state['total'] else None)
+            state['eta_seconds'] = int(remaining / rate) if rate > 0.001 and remaining else (0 if remaining == 0 and state['total'] else None)
             return state
 
     def _set(self, **kw):

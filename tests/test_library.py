@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.library import build_library
-from app.library.api import make_router
+from app.library.api import make_router, parse_eac_log
 from app.library.database import Database
 from app.library.scanner import iter_audio_files
 
@@ -414,7 +414,7 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_decision"] == "indeed_transcode"
     assert client.post("/api/library/albums/accept", json={"path": "../..", "decision":"indeed_transcode"}).status_code == 400
 
-def test_bulk_folder_transcode_review_only_accepts_unreviewed_likely_transcodes(library, client):
+def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(library, client):
     touch(library.root / "A" / "Nested" / "nested_fake.mp3")
     touch(library.root / "A" / "🎵" / "emoji_fake.mp3")
     touch(library.root / "A" / "uncertain.mp3")
@@ -426,7 +426,7 @@ def test_bulk_folder_transcode_review_only_accepts_unreviewed_likely_transcodes(
     assert client.post(url, json={"decision":"not_a_transcode"}).status_code == 200
     # Bulk action must not overwrite an existing manual false-positive decision.
     result = client.post("/api/library/folders/accept-transcodes", json={"path":"A"})
-    assert result.json() == {"accepted": 2}
+    assert result.json() == {"accepted": 3}
     assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "not_a_transcode"
 
     assert client.delete(f"/api/library/files/{suspect['id']}/review").status_code == 200
@@ -436,7 +436,8 @@ def test_bulk_folder_transcode_review_only_accepts_unreviewed_likely_transcodes(
     rows = {row["path"]: row for row in client.get("/api/library/files").json()["items"]}
     assert rows["A/Nested/nested_fake.mp3"]["review_decision"] == "indeed_transcode"
     assert rows["A/🎵/emoji_fake.mp3"]["review_decision"] == "indeed_transcode"
-    assert rows["A/uncertain.mp3"]["review_accepted"] is False
+    assert rows["A/uncertain.mp3"]["review_accepted"] is True
+    assert rows["A/uncertain.mp3"]["review_decision"] == "indeed_transcode"
     outside = next(row for row in client.get("/api/library/files", params={"path":"Outside"}).json()["items"] if row["path"] == "Outside/outside_fake.mp3")
     assert outside["review_accepted"] is False
     reviewed = client.get(f"/api/library/files/{suspect['id']}").json()
@@ -471,6 +472,7 @@ def test_verified_transcodes_endpoint_lists_only_current_indeed_transcode_review
     assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).status_code == 200
     assert client.post(f"/api/library/files/{inconclusive['id']}/accept", json={"decision":"not_a_transcode"}).status_code == 200
     result = client.get("/api/library/reviews/transcodes").json()
+    assert result["limit"] == 50
     assert result["total"] == 1
     assert result["items"][0]["id"] == suspect["id"]
     assert result["items"][0]["review_decision"] == "indeed_transcode"
@@ -491,11 +493,15 @@ def test_review_decision_can_be_changed(library, client):
 def test_scan_error_endpoint_exposes_path_and_message(library, client):
     path = str(library.root / "A" / "broken.mp3")
     library.db.save_error(path, 123, 456, "test-version", "Decoder failed: invalid frame")
+    long_path = str(library.root / "A" / "long-broken.mp3")
+    long_message = "FFmpeg decode failed (exit code 1): " + "x" * 1500
+    library.db.save_error(long_path, 123, 456, "test-version", long_message)
     response = client.get("/api/library/scan/errors")
     assert response.status_code == 200
-    assert response.json()["total"] == 1
-    assert response.json()["items"][0]["path"] == "A/broken.mp3"
-    assert response.json()["items"][0]["error"] == "Decoder failed: invalid frame"
+    assert response.json()["total"] == 2
+    items = {item["path"]: item for item in response.json()["items"]}
+    assert items["A/broken.mp3"]["error"] == "Decoder failed: invalid frame"
+    assert items["A/long-broken.mp3"]["error"] == long_message
 
 
 def test_scan_status_includes_percentage_and_eta_fields(library, client):
@@ -533,3 +539,190 @@ def test_lossless_scan_does_not_prune_lossy_library_records(library):
     library.manager.start(mode="lossless")
     library.manager.join(10)
     assert library.db.list_files()[1] == before
+
+
+def test_bulk_folder_false_positive_marks_unreviewed_suspect_and_inconclusive_only(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    touch(library.root / "Outside" / "outside_fake.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    inconclusive = next(row for row in rows if row["status"] == "inconclusive")
+    assert client.post(
+        f"/api/library/files/{suspect['id']}/accept",
+        json={"decision": "indeed_transcode"},
+    ).status_code == 200
+    result = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "not_a_transcode"},
+    )
+    assert result.status_code == 200
+    assert result.json() == {"accepted": 1, "decision": "not_a_transcode"}
+    assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "indeed_transcode"
+    assert client.get(f"/api/library/files/{inconclusive['id']}").json()["review_decision"] == "not_a_transcode"
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "not_a_transcode"},
+    ).json()["accepted"] == 0
+    outside = next(row for row in client.get("/api/library/files", params={"path": "Outside"}).json()["items"] if row["path"] == "Outside/outside_fake.mp3")
+    assert outside["review_accepted"] is False
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": "../..", "decision": "not_a_transcode"},
+    ).status_code == 400
+
+
+def test_scan_eta_excludes_paused_time_before_first_resumed_file(library):
+    from datetime import datetime, timedelta, timezone
+
+    library.manager._state.update(
+        state="running",
+        started_at=(datetime.now(timezone.utc) - timedelta(seconds=100)).isoformat(),
+        total=200,
+        done=50,
+    )
+    library.manager._eta_started = float('inf')
+    library.manager._eta_start_done = 50
+    status = library.manager.status()
+    assert status["files_per_second"] is None
+    assert status["eta_seconds"] is None
+
+
+def test_lossless_files_are_excluded_from_manual_transcode_review(library, client):
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (str(library.root / "Lossless" / "Album" / "track.flac"), 100, 1, "v1", "inconclusive", "flac", 900),
+    )
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (str(library.root / "Lossless" / "Album" / "track.mp3"), 100, 1, "v1", "inconclusive", "mp3", 320),
+    )
+    rows = library.db._all("SELECT id,path FROM files WHERE path LIKE '%Lossless/Album/%' ORDER BY path")
+    flac_id = next(x["id"] for x in rows if x["path"].endswith(".flac"))
+    mp3_id = next(x["id"] for x in rows if x["path"].endswith(".mp3"))
+    assert library.db.accept_file(flac_id, "not_a_transcode") is False
+    assert library.db.accept_file(mp3_id, "not_a_transcode") is True
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (str(library.root / "Lossless" / "Album" / "pcm.wav"), 100, 1, "v1", "inconclusive", "pcm_s16le", 1411),
+    )
+    pcm_id = next(x["id"] for x in library.db._all("SELECT id,path FROM files") if x["path"].endswith("pcm.wav"))
+    assert library.db.accept_file(pcm_id, "indeed_transcode") is False
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (str(library.root / "Lossless" / "Album" / "track2.mp3"), 100, 1, "v1", "inconclusive", "mp3", 320),
+    )
+    albums = library.db.albums_needing_review(str(library.root.resolve()))
+    album = next(x for x in albums if x["path"].endswith("Lossless/Album"))
+    assert album["tracks"] == 1
+    assert album["inconclusive"] == 1
+    assert library.db.review_folder_unreviewed(str(library.root / "Lossless" / "Album"), "indeed_transcode") == 1
+    assert library.db.accept_folder_transcodes(str(library.root / "Lossless" / "Album")) == 0
+    assert library.db.review_folder_unreviewed(str(library.root / "Lossless" / "Album"), "not_a_transcode") == 0
+    for name, codec in (("lossless.flac", "flac"), ("pcm.wav", "pcm_s16le"), ("eligible.mp3", "mp3")):
+        library.db._run(
+            "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (str(library.root / "Lossless" / "Bulk" / name), 100, 1, "v1", "inconclusive", codec, 320),
+        )
+    assert library.db.accept_folder_transcodes(str(library.root / "Lossless" / "Bulk")) == 1
+
+
+def test_parse_eac_log_ignores_malformed_track_quality():
+    report = parse_eac_log("Track 1\n Track quality ... %\n Copy OK")
+    assert report["track_count"] == 1
+    assert report["tracks"][0]["track_quality"] is None
+    assert report["copy_ok"] == 1
+
+
+def test_scan_eta_preserves_low_throughput_precision(library, monkeypatch):
+    monkeypatch.setattr("app.library.scanner.time.monotonic", lambda: 1100.0)
+    library.manager._state.update(state="running", total=100, done=2)
+    library.manager._eta_started = 100.0
+    library.manager._eta_start_done = 0
+    status = library.manager.status()
+    assert status["files_per_second"] == 0.002
+    assert status["eta_seconds"] == 49000
+
+
+def test_parse_eac_log_distinguishes_accuraterip_match_from_unverified_tracks():
+    report = parse_eac_log("""EAC extraction logfile
+Track  1
+     Track quality 100.0 %
+     Test CRC 4F37ED5C
+     Copy CRC 4F37ED5C
+     Track not fully ripped for AccurateRip lookup
+     Copy OK
+
+Track  2
+     Track quality 100.0 %
+     Test CRC 9FF89C5C
+     Copy CRC 9FF89C5C
+     Accurately ripped (confidence 1)  [F9D9CBF6]  (AR v1)
+     Copy OK
+""")
+    assert report["track_count"] == 2
+    assert report["accurately_ripped"] == 1
+    assert report["not_fully_looked_up"] == 1
+    assert report["copy_ok"] == 2
+    assert report["track_quality_100"] == 2
+    assert report["matching_test_copy_crc"] == 2
+    assert report["tracks"][0]["accurate_rip"] is None
+    assert report["tracks"][1]["accuraterip_confidence"] == 1
+    assert report["tracks"][0]["crc_match"] is True
+
+
+
+def test_parse_eac_log_preserves_negative_accuraterip_confidence():
+    report = parse_eac_log("""EAC extraction logfile
+Track 1
+    Cannot be verified as accurate (confidence 3)
+    Copy OK
+Track 2
+    Not found in AccurateRip database
+    Copy OK
+""")
+    first, second = report["tracks"]
+    assert first["accurate_rip"] is False
+    assert first["accuraterip_confidence"] == 3
+    assert first["accuraterip_lookup"] == "not_verified"
+    assert report["not_verified"] == 1
+    assert second["accurate_rip"] is False
+    assert second["accuraterip_lookup"] == "not_found"
+    assert report["not_found"] == 1
+
+
+def test_eac_log_endpoint_skips_files_over_two_mib(library, client):
+    touch(library.root / "A" / "oversized.log", b"x" * (2 * 1024 * 1024 + 1))
+    response = client.get("/api/library/folders/eac-logs", params={"path": "A"})
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+
+
+def test_eac_log_endpoint_reads_only_logs_in_selected_folder(library, client):
+    log = touch(library.root / "A" / "rip.log", b"""EAC extraction logfile
+Track  1
+ Track quality 100.0 %
+ Copy CRC 4F37ED5C
+ Accurately ripped (confidence 2) [F9D9CBF6] (AR v1)
+ Copy OK
+""")
+    touch(library.root / "A" / "nested" / "nested.log", b"Track 1\nTrack quality 100.0 %")
+    touch(library.root / "B" / "sibling.log", b"Track 1\nTrack quality 100.0 %")
+    response = client.get("/api/library/folders/eac-logs", params={"path": "A"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 1
+    assert data["logs"][0]["filename"] == "rip.log"
+    assert data["logs"][0]["accurately_ripped"] == 1
+    assert data["logs"][0]["copy_ok"] == 1
+    nested = client.get("/api/library/folders/eac-logs", params={"path": "A/nested"}).json()
+    assert nested["total"] == 1 and nested["logs"][0]["filename"] == "nested.log"
+    sibling = client.get("/api/library/folders/eac-logs", params={"path": "B"}).json()
+    assert sibling["total"] == 1 and sibling["logs"][0]["filename"] == "sibling.log"
+    assert client.get("/api/library/folders/eac-logs", params={"path": "../.."}).status_code == 400
