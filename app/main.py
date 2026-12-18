@@ -323,7 +323,12 @@ def probe(path):
 
 def sample_windows(duration):
     """Return bounded, evenly distributed 20-second windows for long tracks."""
-    if duration is None or duration <= MAX_SECONDS:
+    if duration is None or not np.isfinite(duration) or duration <= 0:
+        raise HTTPException(
+            422,
+            "Cannot analyse sampling coverage because FFprobe did not report a valid track duration.",
+        )
+    if duration <= MAX_SECONDS:
         return []
     count = min(SAMPLE_WINDOW_COUNT, max(1, int(MAX_SECONDS // SAMPLE_WINDOW_SECONDS)))
     window = min(SAMPLE_WINDOW_SECONDS, float(duration))
@@ -335,7 +340,7 @@ def sample_windows(duration):
     return [(start, min(float(duration), start + window)) for start in starts]
 
 
-def decode(path, sr, duration=None):
+def decode(path, sr, duration):
     windows = sample_windows(duration)
     if windows:
         # Use separate seekable FFmpeg inputs so a long track is not decoded
