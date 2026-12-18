@@ -87,7 +87,7 @@ The test tooling is available in the repository so that contributors can reprodu
 
 The current bitrate indication is based on measured cutoffs from **LAME constant-bitrate (CBR) MP3 encodes at 44.1 kHz**. It is not a universal encoder detector.
 
-- VBR MP3s (such as LAME V0/V2) and files whose encoding mode cannot be identified are reported as inconclusive. Unsupported VBR MP3s are not placed in the manual review queue because the current CBR-only calibration cannot support a useful manual bitrate verdict.
+- VBR MP3s (such as LAME V0/V2) are reported as inconclusive and are not placed in the manual review queue because the current CBR-only calibration cannot support a useful manual bitrate verdict. Files whose encoding mode cannot be identified are generally inconclusive; a narrow exception allows a stable cutoff near 20 kHz on a reported 320 kbps file to be marked consistent without a bitrate estimate.
 - Sample rates other than 44.1 kHz are not assigned a LAME CBR bitrate indication.
 - Other encoders, mastering choices, earlier filtering, resampling and source material can affect the spectrum.
 - The current calibration cannot reliably distinguish every neighbouring bitrate tier; in particular, 96/112 kbps and 224/256 kbps have similar measured cutoffs.
