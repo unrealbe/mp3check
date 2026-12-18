@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
 
 def test_fastapi_application_imports():
@@ -191,3 +192,90 @@ def test_mp3_claimed_bitrate_ignores_apev2_footer(monkeypatch, tmp_path):
 def test_mp3_audio_bytes_returns_none_for_missing_file(tmp_path):
     from app import main
     assert main.mp3_audio_bytes(str(tmp_path / "nope.mp3")) is None
+
+
+
+def test_startup_lifespan_resumes_interrupted_scan(tmp_path, monkeypatch):
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.library import build_library
+
+    root = tmp_path / "music"
+    root.mkdir()
+    (root / "one.mp3").write_bytes(b"one")
+    (root / "two.mp3").write_bytes(b"two")
+    db_path = tmp_path / "state" / "library.db"
+    calls = []
+    manager_box = {}
+
+    def analyze(path):
+        calls.append(Path(path).name)
+        if Path(path).name == "one.mp3" and calls.count("one.mp3") == 1:
+            manager_box["manager"].pause()
+        return {"status": "consistent", "claimed_kbps": 320, "estimated_kbps": 320,
+                "cutoff_hz": 20100, "codec": "mp3", "vbr": False,
+                "sample_rate": 44100, "duration": 30.0, "explanation": "ok", "findings": []}
+
+    first = build_library(root, db_path, analyze, lambda p: b"", version="v1")
+    manager_box["manager"] = first.manager
+    first.manager.start()
+    first.manager.join(10)
+    assert first.manager.status()["state"] == "paused"
+    assert first.manager.status()["done"] == 1
+    first.db._run("UPDATE scans SET state='running' WHERE id=?", (first.manager._scan_id,))
+
+    restarted = build_library(root, db_path, analyze, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+    monkeypatch.setattr(main, "get_library", lambda: restarted)
+
+    with TestClient(main.app):
+        restarted.manager.join(10)
+        assert restarted.manager.status()["state"] == "done"
+        assert restarted.manager.status()["done"] == 2
+
+    assert calls == ["one.mp3", "two.mp3"]
+
+
+def test_startup_lifespan_survives_library_initialization_failure(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    def unavailable():
+        raise OSError("library database unavailable")
+
+    monkeypatch.setattr(main, "get_library", unavailable)
+    with TestClient(main.app):
+        assert main.app.title == "MP3Check"
+
+
+
+def test_startup_automatically_resumes_interrupted_scan(monkeypatch, caplog):
+    import logging
+    from app import main
+
+    class Manager:
+        def auto_resume_interrupted(self):
+            return True
+
+    monkeypatch.setattr(main, "get_library", lambda: SimpleNamespace(manager=Manager()))
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        with TestClient(main.app):
+            pass
+
+    assert "Automatically resumed interrupted library scan" in caplog.text
+
+
+def test_startup_survives_unavailable_library(monkeypatch, caplog):
+    import logging
+    from app import main
+
+    def unavailable_library():
+        raise FileNotFoundError("music mount is not available")
+
+    monkeypatch.setattr(main, "get_library", unavailable_library)
+    with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
+        with TestClient(main.app):
+            pass
+
+    assert "Could not automatically resume interrupted library scan" in caplog.text

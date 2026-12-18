@@ -1,6 +1,8 @@
 import base64
+from contextlib import asynccontextmanager
 import io
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -18,11 +20,21 @@ from app.analysis import analyze_segments, assess_file
 from app.library import build_library
 from app.library.api import make_router as make_library_router
 
-app = FastAPI(title="MP3Check")
 
 MAX_SECONDS = 120
 LOSSLESS = {"flac", "alac", "ape", "wavpack", "tta", "tak"}
 N_FFT, HOP = 4096, 2048
+
+
+@asynccontextmanager
+async def lifespan(app):
+    # The callback runs after module import, so get_library and the scan
+    # recovery function are defined by the time startup begins.
+    _resume_interrupted_scan()
+    yield
+
+
+app = FastAPI(title="MP3Check", lifespan=lifespan)
 
 
 def _mp3_frame_header(header):
@@ -350,6 +362,18 @@ def get_library():
                     analyze_path, spectrogram_png,
                 )
     return _library_instance
+
+
+def _resume_interrupted_scan():
+    """Recover an active scan after an unclean process/container shutdown."""
+    try:
+        library = get_library()
+        if library.manager.auto_resume_interrupted():
+            logging.getLogger("uvicorn.error").info("Automatically resumed interrupted library scan")
+    except Exception:
+        # Keep the application available if the library bind mount is temporarily
+        # unavailable or the saved scan target no longer exists.
+        logging.getLogger("uvicorn.error").exception("Could not automatically resume interrupted library scan")
 
 
 app.include_router(make_library_router(get_library))

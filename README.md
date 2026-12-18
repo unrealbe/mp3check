@@ -24,7 +24,7 @@ Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks f
 - **Whole-library scanning** — scan a mounted music collection from the browser dashboard.
 - **Read-only by design** — music files are never modified, converted, renamed, moved or deleted.
 - **Incremental rescans** — unchanged files are skipped; changed files and new analyzer versions are re-analysed.
-- **Pause and resume** — scanning progress is checkpointed in SQLite, so large scans can be paused and resumed later, including after a container restart.
+- **Pause and resume** — scanning progress is checkpointed in SQLite. Scans interrupted by a container restart resume automatically when the music mount is available and non-empty at startup; otherwise they remain interrupted until the mount returns and you resume them manually. Scans you deliberately paused stay paused until you resume them.
 - **Folder-based overview** — browse your library with status indicators and review tracks in their folder context.
 - **Manual review decisions** — mark a suspected file or folder as a confirmed transcode or a false positive without changing the automatic assessment.
 - **Bulk folder review** — apply review decisions to unreviewed likely-transcoded or inconclusive tracks in a folder and its subfolders; existing review decisions for unchanged files are protected from overwrite.

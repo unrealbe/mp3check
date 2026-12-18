@@ -248,7 +248,6 @@ def test_paused_scan_resumes_after_database_restart_without_reanalysing_checkpoi
     db_path = tmp_path / "state" / "library.db"
     calls = []
     manager_box = {}
-
     def analyze(path):
         calls.append(Path(path).name)
         if Path(path).name == "a.mp3" and len(calls) == 1:
@@ -263,11 +262,15 @@ def test_paused_scan_resumes_after_database_restart_without_reanalysing_checkpoi
     assert first.manager.status()["done"] == 1
     assert first.db.progress_count(first.manager._scan_id) == 1
 
+    # A deliberate user pause must never be auto-resumed at startup.
+    assert first.manager.auto_resume_interrupted() is False
+    assert first.manager.status()["state"] == "paused"
+
     # Simulate a process dying after its last durable checkpoint.
     first.db._run("UPDATE scans SET state='running' WHERE id=?", (first.manager._scan_id,))
     restarted = build_library(root, db_path, analyze, lambda p: b"", version="v1")
     assert restarted.manager.status()["state"] == "interrupted"
-    restarted.manager.resume()
+    assert restarted.manager.auto_resume_interrupted() is True
     restarted.manager.join(10)
 
     assert restarted.manager.status()["state"] == "done"
@@ -298,6 +301,22 @@ def test_api_exposes_pause_and_resume_endpoints(tmp_path):
     assert client.post("/api/library/scan/resume").status_code == 202
     lib.manager.join(10)
     assert lib.manager.status()["state"] == "done"
+
+
+def test_auto_resume_waits_for_nonempty_library_root(tmp_path):
+    root = tmp_path / "music"
+    root.mkdir()
+    db_path = tmp_path / "state" / "library.db"
+
+    first = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    scan_id = first.db.start_scan(str(root), 1, "standard")
+    first.db._run("UPDATE scans SET state='interrupted' WHERE id=?", (scan_id,))
+
+    restarted = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+    assert restarted.manager.auto_resume_interrupted() is False
+    assert restarted.manager.status()["state"] == "interrupted"
+    assert restarted.db.resumable_scan()["state"] == "interrupted"
 
 
 def test_empty_root_does_not_prune_existing_library_records(library):
@@ -477,7 +496,6 @@ def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(lib
     assert reviewed["review_decision"] == "indeed_transcode"
 
     assert client.post("/api/library/folders/accept-transcodes", json={"path":"../.."}).status_code == 400
-
 
 def test_album_bulk_review_only_affects_direct_child_tracks(library, client):
     touch(library.root / "A" / "Nested" / "nested_fake.mp3")
@@ -856,3 +874,37 @@ def test_retry_scan_errors_rejects_running_scan(client, library):
     assert response.status_code == 409
     single = client.post(f"/api/library/files/{file_id}/retry")
     assert single.status_code == 409
+
+
+
+def test_auto_resume_waits_when_music_mount_loses_audio_and_preserves_checkpoints(tmp_path):
+    root = tmp_path / "music"
+    first_track = touch(root / "artist" / "first.mp3")
+    second_track = touch(root / "artist" / "second.mp3")
+    db_path = tmp_path / "state" / "library.db"
+    manager_box = {}
+
+    def pause_after_first(path):
+        manager_box["manager"].pause()
+        return fake_result(path)
+
+    first = build_library(root, db_path, pause_after_first, lambda p: b"", version="v1")
+    manager_box["manager"] = first.manager
+    assert first.manager.start() is None
+    first.manager.join(10)
+    assert first.manager.status()["state"] == "paused"
+    scan_id = first.manager._scan_id
+    assert first.db.progress_count(scan_id) == 1
+
+    # Simulate an unclean shutdown after one durable file checkpoint, followed
+    # by the NAS mount becoming empty before the container starts again.
+    first.db._run("UPDATE scans SET state='running' WHERE id=?", (scan_id,))
+    first_track.unlink()
+    second_track.unlink()
+
+    restarted = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+    assert restarted.manager.auto_resume_interrupted() is False
+    assert restarted.manager.status()["state"] == "interrupted"
+    assert restarted.db.resumable_scan()["state"] == "interrupted"
+    assert restarted.db.progress_count(scan_id) == 1

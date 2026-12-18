@@ -156,6 +156,25 @@ class ScanManager:
         with self._operation_lock:
             return self._resume_locked()
 
+    def auto_resume_interrupted(self):
+        """Resume a scan abandoned by process/container shutdown, but never a user pause."""
+        with self._operation_lock:
+            saved = self.db.resumable_scan()
+            if not saved or saved.get("state") != "interrupted":
+                return False
+            # A missing bind mount should not prevent the web application from starting.
+            if not self.root.is_dir():
+                return False
+            try:
+                # An empty mount can be a temporarily unavailable NAS share.
+                # Do not let a zero-file scan complete and discard durable checkpoints.
+                if next(iter_audio_files(self.root), None) is None:
+                    return False
+            except OSError:
+                return False
+            self._resume_locked()
+            return True
+
     def _resume_locked(self):
         with self._lock:
             if self._thread and self._thread.is_alive():
