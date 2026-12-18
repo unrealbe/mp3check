@@ -201,10 +201,10 @@ function libFormatEta(seconds){
 async function libLoadScanErrors(){
  const d=await libRequest('/api/library/scan/errors?limit=100&offset=0');
  $('lib-scan-error-count').textContent=(d.total||0)+' files';
- $('lib-retry-all-errors').disabled=!(d.total||0);
+ $('lib-retry-all-errors').disabled=libBusy||!(d.total||0);
  const list=$('lib-scan-error-list');
  if(!d.items.length){list.innerHTML='<div class="lib-empty">No file-level scan errors.</div>';return}
- list.innerHTML=d.items.map(x=>'<div class="lib-verified-row"><div style="min-width:0"><strong>'+esc(x.path)+'</strong><div class="muted">'+esc(x.error||'Unknown error')+'</div></div><button type="button" data-lib-retry-error="'+x.id+'">Retry</button></div>').join('');
+ list.innerHTML=d.items.map(x=>'<div class="lib-verified-row"><div style="min-width:0"><strong>'+esc(x.path)+'</strong><div class="muted">'+esc(x.error||'Unknown error')+'</div></div><button type="button" data-lib-retry-error="'+x.id+'"'+(libBusy?' disabled':'')+'>Retry</button></div>').join('');
  if(d.total>100)list.insertAdjacentHTML('beforeend','<div class="muted">Showing first 100 of '+d.total+' errors. Retry all processes up to 500 errors per request.</div>');
 }
 async function libRetryOneError(id,button){
@@ -217,13 +217,21 @@ async function libRetryOneError(id,button){
 }
 async function libRetryAllErrors(){
  const button=$('lib-retry-all-errors');button.disabled=true;button.textContent='Retrying…';
- $('lib-retry-error-status').textContent='Retrying up to 500 files…';
+ const status=$('lib-retry-error-status');status.setAttribute('role','status');
+ let cursor=0,attempted=0,succeeded=0,failed=0;
  try{
-  const result=await libRequest('/api/library/scan/retry-errors?limit=500',{method:'POST'});
-  $('lib-retry-error-status').textContent='Retried '+result.attempted+': '+result.succeeded+' succeeded, '+result.failed+' still failing.';
+  while(true){
+   status.textContent='Retried '+attempted+' files so far…';
+   const result=await libRequest('/api/library/scan/retry-errors?limit=500&after_id='+cursor,{method:'POST'});
+   attempted+=result.attempted;succeeded+=result.succeeded;failed+=result.failed;
+   if(result.next_after_id===null||result.next_after_id===undefined)break;
+   if(result.next_after_id<=cursor)throw new Error('Retry batch cursor did not advance safely.');
+   cursor=result.next_after_id;
+  }
+  status.textContent='Retried '+attempted+': '+succeeded+' succeeded, '+failed+' still failing.';
   await libLoadOverview();await libLoadScanErrors();await libLoadFolders();await libLoadFiles();
- }catch(e){libShowError(e)}
- finally{button.disabled=false;button.textContent='Retry all errors'}
+ }catch(e){status.textContent='Retry failed: '+e.message;libShowError(e)}
+ finally{button.textContent='Retry all errors';button.disabled=libBusy||Number(($('lib-scan-error-count').textContent.match(/\\d+/)||[])[0]||0)===0}
 }
 function libRenderScan(scan){
  const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable;$('lib-lossless').disabled=running||resumable;
