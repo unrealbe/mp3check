@@ -271,8 +271,9 @@ class ScanManager:
                         try:
                             entry_stat = path.lstat()
                         except FileNotFoundError:
-                            self._inc("skipped")
-                            self._inc("done")
+                            if not already:
+                                self._inc("skipped")
+                                self._inc("done")
                             continue
                         if exc.errno == errno.ELOOP or not stat.S_ISREG(entry_stat.st_mode):
                             reason = (
