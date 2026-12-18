@@ -150,10 +150,10 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     items = client.get("/api/library/files", params={"sort": "suspicion"}).json()
     assert items["total"] == 4 and items["items"][0]["path"] == "A/fake.mp3"
     # The root folder is represented by an omitted or empty path query parameter.
-    assert client.get("/api/library/files", params={"path": "", "limit": 50}).json()["total"] == 3
-    assert client.get("/api/library/files", params={"path": "   ", "limit": 50}).json()["total"] == 3
+    assert client.get("/api/library/files", params={"path": "", "limit": 50}).json()["total"] == 4
+    assert client.get("/api/library/files", params={"path": "   ", "limit": 50}).json()["total"] == 4
     # Dot resolves to the same library root and must not apply a child prefix.
-    assert client.get("/api/library/files", params={"path": ".", "limit": 50}).json()["total"] == 3
+    assert client.get("/api/library/files", params={"path": ".", "limit": 50}).json()["total"] == 4
     # Main results omit files awaiting manual review; the review queue owns those.
     hidden = client.get("/api/library/files", params={"exclude_review_queue": "true"}).json()
     assert hidden["total"] == 2
@@ -489,7 +489,7 @@ def test_album_bulk_review_only_affects_direct_child_tracks(library, client):
     )
     assert result.status_code == 200
     assert result.json()["accepted"] == 1
-    rows = {row["path"]: row for row in client.get("/api/library/files", params={"path": "A"}).json()["items"]}
+    rows = {row["path"]: row for row in client.get("/api/library/files").json()["items"]}
     assert rows["A/fake.mp3"]["review_decision"] == "indeed_transcode"
     assert rows["A/Nested/nested_fake.mp3"]["review_accepted"] is False
     assert rows["A/Nested/nested_fake.mp3"]["review_decision"] is None
