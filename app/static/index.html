@@ -78,6 +78,8 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 #lib-folders{margin-top:18px;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--surface-2)}
 #lib-breadcrumb{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
 #lib-breadcrumb button{border:0;background:transparent;padding:3px 5px;color:var(--acc);font-weight:650}
+#lib-bulk-transcodes{margin-left:auto;background:var(--bad-bg);border-color:color-mix(in srgb,var(--bad) 35%,var(--line));color:var(--bad);font-weight:700}
+@media(max-width:600px){#lib-bulk-transcodes{margin-left:0;width:100%}}
 .lib-folder-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:10px}
 .lib-folder{display:grid;grid-template-columns:10px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;column-gap:10px;row-gap:3px;text-align:left;padding:13px 14px;min-width:0;min-height:66px;background:var(--surface);border:1px solid var(--line);border-radius:13px}
 .lib-folder .lib-dot{grid-column:1;grid-row:1 / span 2;align-self:center}
@@ -225,7 +227,7 @@ async function libLoadFolders(){
  const q=new URLSearchParams({path:libFolderPath});
  const d=await libRequest('/api/library/folders?'+q);
  const parts=libFolderPath?libFolderPath.split('/').filter(Boolean):[];
- $('lib-breadcrumb').innerHTML='<button type="button" data-lib-path="">Music library</button>'+parts.map((part,i)=>'<span class="muted">/</span><button type="button" data-lib-path="'+esc(parts.slice(0,i+1).join('/'))+'">'+esc(part)+'</button>').join('');
+ $('lib-breadcrumb').innerHTML='<button type="button" data-lib-path="">Music library</button>'+parts.map((part,i)=>'<span class="muted">/</span><button type="button" data-lib-path="'+esc(parts.slice(0,i+1).join('/'))+'">'+esc(part)+'</button>').join('')+'<button type="button" id="lib-bulk-transcodes">Mark all transcodes in this folder</button>';
  const list=$('lib-folder-list');
  if(!d.items.length){list.innerHTML='<div class="lib-empty">No indexed subfolders here yet.</div>';return}
  list.innerHTML=d.items.map(x=>'<button type="button" class="lib-folder" data-lib-path="'+esc(x.path)+'"><span class="lib-dot '+esc(x.assessment)+'"></span><span class="lib-folder-name">'+esc(x.name)+'</span><span class="lib-folder-meta">'+Number(x.total)+' indexed · '+Number(x.likely_transcoded)+' suspect</span></button>').join('');
@@ -256,6 +258,18 @@ function libWatchScan(){
 }
 $('lib-start').onclick=libStartScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
 $('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
+$('lib-breadcrumb').addEventListener('click',async e=>{
+ const bulk=e.target.closest('#lib-bulk-transcodes');
+ if(bulk){
+  if(!confirm('Mark every unreviewed “Likely transcoded” track in this folder and its subfolders as “Indeed transcode”? Inconclusive tracks and previously reviewed files will be left unchanged.'))return;
+  bulk.disabled=true;
+  try{
+   const result=await libRequest('/api/library/folders/accept-transcodes',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:libFolderPath})});
+   $('lib-message').textContent='Confirmed '+result.accepted+' unreviewed transcodes in this folder.';
+   await libLoadOverview();await libLoadFolders();await libLoadFiles();await libLoadAlbums();
+  }catch(err){bulk.disabled=false;libShowError(err)}
+ }
+});
 $('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
  const albumAction=e.target.closest('[data-lib-review-album]');
