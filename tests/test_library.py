@@ -755,10 +755,11 @@ def test_retry_scan_error_endpoint_updates_result_and_preserves_new_error_detail
     stat = target.stat()
     library.db.save_error(str(target), stat.st_size, stat.st_mtime_ns, "v1",
                           "FFmpeg decode failed (exit code 1): old diagnostic")
-    response = client.post("/api/library/files/2/retry")
+    file_id = library.db.list_files(status="error")[0][0]["id"]
+    response = client.post(f"/api/library/files/{file_id}/retry")
     assert response.status_code == 200
     assert response.json()["success"] is True
-    row = client.get("/api/library/files/2").json()
+    row = client.get(f"/api/library/files/{file_id}").json()
     assert row["status"] == "likely_transcoded"
     assert row["error"] is None
 
