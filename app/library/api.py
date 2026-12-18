@@ -198,7 +198,7 @@ def make_router(get_library):
         if candidate.is_symlink() or root not in resolved.parents or not resolved.is_file():
             raise HTTPException(400, "File is outside the library or is not a regular file")
         try:
-            result = lib.analyze_fn(str(resolved))
+            result = lib.manager.analyze_fn(str(resolved))
             after = resolved.stat()
             if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
                 raise RuntimeError("File changed during retry; no result was saved")
