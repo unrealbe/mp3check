@@ -224,6 +224,15 @@ class Database:
         rows = self._all(f"SELECT {columns} FROM files{clause} ORDER BY {key} {direction}, id{limit_sql}", args + extra)
         return rows, total
 
+    def list_verified_transcodes(self, limit=50, offset=0):
+        where = " FROM files JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE reviews.decision='indeed_transcode'"
+        total = self._all("SELECT COUNT(*) AS n" + where)[0]["n"]
+        rows = self._all(
+            "SELECT " + COLUMNS + where + " ORDER BY reviews.accepted_at DESC, files.path COLLATE NOCASE LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        return rows, total
+
     def folder_children(self, prefix):
         """Aggregate indexed descendants into immediate child folders."""
         upper = prefix + "\uffff"
