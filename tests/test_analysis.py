@@ -206,6 +206,8 @@ def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
 
 
 def test_320_kbps_near_320_cutoff_passes_when_segments_are_exceptionally_stable():
+    # Real NAS observation: Behexen, "The Wand Of Shadows", with a stable
+    # cutoff around 20.1 kHz across six segments (8 Hz spread).
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
         _mp3_measurements(20_000),
@@ -216,6 +218,8 @@ def test_320_kbps_near_320_cutoff_passes_when_segments_are_exceptionally_stable(
 
 
 def test_320_kbps_upper_transition_cutoff_passes_with_full_segment_agreement():
+    # Real NAS observation: Hellhammer, "Revelations of Doom" (Demon Entrails),
+    # reported 320 CBR; measured cutoff about 19.9 kHz, 6/6 segments, 46 Hz spread.
     measurements = _mp3_measurements(19_900)
     measurements["cutoff_spread_hz"] = 46
     result = assess_file(
@@ -360,3 +364,31 @@ def test_lossless_without_spectral_cliff_explains_limits_of_provenance():
     assert result["estimated_kbps"] is None
     assert "Exact Audio Copy" in result["explanation"]
     assert result["findings"][0]["key"] == "lossless_interpretation"
+
+
+def test_real_nas_ulver_preface_with_unstable_cutoff_remains_inconclusive():
+    # Original NAS observation: Ulver / Svidd neger / "01 Preface.mp3".
+    # It reported 320 CBR, but the measured cutoff (16,031 Hz) varied by
+    # 1,494 Hz across segments; this is not reliable source-bitrate evidence.
+    measurements = _mp3_measurements(16_031)
+    measurements["cutoff_spread_hz"] = 1_494
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimate_confidence"] == "low"
+    assert "not enough coherent evidence" in result["explanation"]
+
+
+def test_real_nas_vbr_compilation_has_no_cbr_source_estimate():
+    # Original NAS observation: Northern Black Metal compilation track,
+    # VBR average 204 kbps, cutoff around 18.6 kHz, 6/6 segments, 35 Hz spread.
+    measurements = _mp3_measurements(18_600)
+    measurements["cutoff_spread_hz"] = 35
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 204, "vbr": True, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
