@@ -394,7 +394,7 @@ $('lib-album-list').addEventListener('click',async e=>{
  if(review){const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);try{const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});$('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.';await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path)}catch(err){buttons.forEach(b=>b.disabled=false);libShowError(err)}return}
  const b=e.target.closest('[data-lib-album-path]');if(!b)return;
  libFolderPath=b.dataset.libAlbumPath||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
- try{await libLoadFolders();await libLoadFiles();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}
+ try{await libLoadFolders();await libLoadFiles(true);$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}
 });
 $('lib-verified').addEventListener('toggle',()=>{if($('lib-verified').open)libLoadVerifiedTranscodes().catch(libShowError)});
 $('lib-verified-list').addEventListener('click',async e=>{
