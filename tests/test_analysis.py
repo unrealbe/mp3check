@@ -215,6 +215,29 @@ def test_320_kbps_near_320_cutoff_passes_when_segments_are_exceptionally_stable(
     assert any(f["key"] == "high_bitrate_spectral_compatibility" for f in result["findings"])
 
 
+def test_320_kbps_upper_transition_cutoff_passes_with_full_segment_agreement():
+    measurements = _mp3_measurements(19_900)
+    measurements["cutoff_spread_hz"] = 46
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "consistent"
+    assert result["estimated_kbps"] == 320
+    assert any(f["key"] == "high_bitrate_spectral_compatibility" for f in result["findings"])
+    assert "not proof" in result["explanation"]
+
+
+def test_320_kbps_upper_transition_cutoff_stays_inconclusive_with_wide_spread():
+    measurements = _mp3_measurements(19_900)
+    measurements["cutoff_spread_hz"] = 101
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+
+
 def test_320_kbps_near_320_cutoff_stays_inconclusive_without_strong_segment_agreement():
     measurements = _mp3_measurements(20_000)
     measurements["valid_segment_ratio"] = 0.83
