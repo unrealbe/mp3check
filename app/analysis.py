@@ -167,7 +167,7 @@ def assess_file(info: dict, measurements: dict) -> dict:
         findings.append({
             "key": "sampling_coverage",
             "label": "Distributed samples across the full track",
-            "level": "supporting",
+            "level": "neutral",
             "detail": (
                 f"To keep processing bounded, MP3Check analysed "
                 f"{len(sampled_windows)} windows distributed across the track: {positions}. "
