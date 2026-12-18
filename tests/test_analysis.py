@@ -372,6 +372,7 @@ def test_real_nas_ulver_preface_with_unstable_cutoff_remains_inconclusive():
     # 1,494 Hz across segments; this is not reliable source-bitrate evidence.
     measurements = _mp3_measurements(16_031)
     measurements["cutoff_spread_hz"] = 1_494
+    measurements["cutoff_stable"] = False
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
         measurements,
