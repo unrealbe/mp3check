@@ -2,6 +2,7 @@
 import hashlib
 import os
 import threading
+import time
 from pathlib import Path
 
 from app.library.database import now
@@ -61,6 +62,8 @@ class ScanManager:
         self._cancel = threading.Event()
         self._thread = None
         self._scan_id = None
+        self._eta_started = time.monotonic()
+        self._eta_start_done = 0
         self._state = self._fresh("idle")
         saved = self.db.resumable_scan()
         if saved:
@@ -80,7 +83,15 @@ class ScanManager:
 
     def status(self):
         with self._lock:
-            return dict(self._state)
+            state = dict(self._state)
+            elapsed = max(0.0, time.monotonic() - self._eta_started)
+            progressed = max(0, int(state.get('done', 0)) - self._eta_start_done)
+            rate = progressed / elapsed if elapsed >= 2.0 else 0.0
+            state['percent'] = round(min(100.0, state['done'] / state['total'] * 100), 1) if state['total'] else 0.0
+            state['files_per_second'] = round(rate, 2) if rate else None
+            remaining = max(0, state['total'] - state['done'])
+            state['eta_seconds'] = int(remaining / rate) if rate >= 0.05 and remaining else (0 if remaining == 0 and state['total'] else None)
+            return state
 
     def _set(self, **kw):
         with self._lock:
@@ -122,6 +133,8 @@ class ScanManager:
             self._cancel.clear()
             self._state = self._fresh("running")
             self._state.update(target=str(target), total=0, started_at=now())
+            self._eta_started = time.monotonic()
+            self._eta_start_done = 0
             self._thread = threading.Thread(target=self._run, args=(target, scan_id), daemon=True)
             self._thread.start()
 
