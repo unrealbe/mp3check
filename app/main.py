@@ -130,7 +130,7 @@ def _tool_failure(tool, result):
         stderr = stderr.decode("utf-8", errors="replace")
     detail = " ".join(str(stderr).strip().split())
     if len(detail) > 1_500:
-        detail = "…" + detail[-1_500:]
+        detail = "…" + detail[-1_499:]
     message = f"{tool} failed (exit code {result.returncode})"
     return f"{message}: {detail}" if detail else message
 
