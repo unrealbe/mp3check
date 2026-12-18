@@ -205,16 +205,25 @@ def test_startup_lifespan_resumes_interrupted_scan(tmp_path, monkeypatch):
     (root / "one.mp3").write_bytes(b"one")
     (root / "two.mp3").write_bytes(b"two")
     db_path = tmp_path / "state" / "library.db"
+    calls = []
+    manager_box = {}
 
     def analyze(path):
+        from pathlib import Path
+        name = Path(path).name
+        calls.append(name)
+        if name == "one.mp3" and len(calls) == 1:
+            manager_box["manager"].pause()
         return {"status": "consistent", "claimed_kbps": 320, "estimated_kbps": 320,
                 "cutoff_hz": 20100, "codec": "mp3", "vbr": False,
                 "sample_rate": 44100, "duration": 30.0, "explanation": "ok", "findings": []}
 
     first = build_library(root, db_path, analyze, lambda p: b"", version="v1")
+    manager_box["manager"] = first.manager
     first.manager.start()
     first.manager.join(10)
-    assert first.manager.status()["state"] == "done"
+    assert first.manager.status()["state"] == "paused"
+    assert first.manager.status()["done"] == 1
     first.db._run("UPDATE scans SET state='running' WHERE id=?", (first.manager._scan_id,))
 
     restarted = build_library(root, db_path, analyze, lambda p: b"", version="v1")
@@ -225,6 +234,7 @@ def test_startup_lifespan_resumes_interrupted_scan(tmp_path, monkeypatch):
         restarted.manager.join(10)
         assert restarted.manager.status()["state"] == "done"
         assert restarted.manager.status()["done"] == 2
+        assert calls == ["one.mp3", "two.mp3"]
 
 
 def test_startup_lifespan_survives_library_initialization_failure(monkeypatch):
