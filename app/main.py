@@ -22,7 +22,11 @@ from app.library import build_library
 from app.library.api import make_router as make_library_router
 
 
+# The total decoded sample remains bounded; long tracks are sampled at
+# evenly distributed positions rather than only at the beginning.
 MAX_SECONDS = 120
+SAMPLE_WINDOW_SECONDS = 20.0
+SAMPLE_WINDOW_COUNT = 6
 
 
 def _positive_timeout(name, default):
@@ -317,12 +321,51 @@ def probe(path):
     }
 
 
-def decode(path, sr):
+def sample_windows(duration):
+    """Return bounded, evenly distributed 20-second windows for long tracks."""
+    if duration is None or duration <= MAX_SECONDS:
+        return []
+    count = min(SAMPLE_WINDOW_COUNT, max(1, int(MAX_SECONDS // SAMPLE_WINDOW_SECONDS)))
+    window = min(SAMPLE_WINDOW_SECONDS, float(duration))
+    last_start = max(0.0, float(duration) - window)
+    if count == 1:
+        starts = [0.0]
+    else:
+        starts = [last_start * index / (count - 1) for index in range(count)]
+    return [(start, min(float(duration), start + window)) for start in starts]
+
+
+def decode(path, sr, duration=None):
+    windows = sample_windows(duration)
+    if windows:
+        # Use separate seekable FFmpeg inputs so a long track is not decoded
+        # from the beginning merely to reach its later sample windows.
+        command = ["ffmpeg", "-v", "error"]
+        filters = []
+        labels = []
+        for index, (start, end) in enumerate(windows):
+            command.extend(["-ss", f"{start:.3f}", "-i", path])
+            label = f"sample{index}"
+            filters.append(
+                f"[{index}:a:0]atrim=duration={end - start:.3f},"
+                f"asetpts=PTS-STARTPTS[{label}]"
+            )
+            labels.append(f"[{label}]")
+        filters.append(
+            "".join(labels) + f"concat=n={len(windows)}:v=0:a=1[out]"
+        )
+        command.extend([
+            "-filter_complex", ";".join(filters), "-map", "[out]",
+            "-ac", "1", "-ar", str(sr), "-f", "f32le", "-",
+        ])
+    else:
+        command = [
+            "ffmpeg", "-v", "error", "-t", str(MAX_SECONDS), "-i", path,
+            "-ac", "1", "-ar", str(sr), "-f", "f32le", "-",
+        ]
     try:
         r = subprocess.run(
-            ["ffmpeg", "-v", "error", "-t", str(MAX_SECONDS), "-i", path,
-             "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
-            capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+            command, capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as exc:
         raise HTTPException(
             504, f"FFmpeg decode timed out after {FFMPEG_TIMEOUT_SECONDS:g} seconds"
@@ -345,7 +388,7 @@ def stft_db(x):
     return out
 
 
-def render(S, sr, cutoff):
+def render(S, sr, cutoff, sampled_windows=None):
     nyq = sr / 2000
     fig, ax = plt.subplots(figsize=(10, 4), dpi=100)
     vmax = float(np.percentile(S, 99.9))
@@ -354,7 +397,9 @@ def render(S, sr, cutoff):
               extent=[0, S.shape[0] * HOP / sr, 0, nyq])
     if cutoff is not None:
         ax.axhline(cutoff / 1000, color="cyan", ls="--", lw=1)
-    ax.set_xlabel("seconds")
+    ax.set_xlabel(
+        "sampled audio (windows concatenated)" if sampled_windows else "seconds"
+    )
     ax.set_ylabel("kHz")
     fig.tight_layout()
     buf = io.BytesIO()
@@ -365,8 +410,14 @@ def render(S, sr, cutoff):
 
 def _analyze_core(path):
     info = probe(path)
-    S = stft_db(decode(path, info["sample_rate"]))
+    windows = sample_windows(info.get("duration"))
+    S = stft_db(decode(path, info["sample_rate"], info.get("duration")))
     measurements = analyze_segments(S, info["sample_rate"], HOP, N_FFT)
+    if windows:
+        measurements["sampled_windows"] = [
+            {"start_seconds": round(start, 3), "end_seconds": round(end, 3)}
+            for start, end in windows
+        ]
     return info, S, measurements, assess_file(info, measurements)
 
 
@@ -390,7 +441,7 @@ analyze_path.supports_open_fd = True
 
 def spectrogram_png(path):
     info, S, measurements, _ = _analyze_core(path)
-    return base64.b64decode(render(S, info["sample_rate"], measurements["cutoff_hz"]))
+    return base64.b64decode(render(S, info["sample_rate"], measurements["cutoff_hz"], measurements.get("sampled_windows")))
 
 
 @app.post("/api/analyze")
