@@ -187,11 +187,11 @@ class Database:
         return len(rows)
 
     def review_folder_unreviewed(self, folder, decision):
-        """Apply a bulk decision only to current, not-yet-reviewed eligible tracks."""
+        """Apply a bulk decision to all unreviewed possible transcodes in this folder tree."""
         if decision not in ("indeed_transcode", "not_a_transcode"):
             return 0
         prefix = folder.rstrip("/") + "/"
-        statuses = ("likely_transcoded",) if decision == "indeed_transcode" else ("likely_transcoded", "inconclusive")
+        statuses = ("likely_transcoded", "inconclusive")
         placeholders = ",".join("?" for _ in statuses)
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
