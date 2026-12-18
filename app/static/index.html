@@ -385,7 +385,7 @@ async function libLoadVerifiedTranscodes(){
   list.innerHTML=sorted.map(([folderPath,group])=>{
    const rows=group.tracks.map(x=>{
     const name=String(x.path||'').split('/').pop();
-    return '<div class="lib-verified-row"><div class="lib-verified-path">'+esc(name)+'<span class="lib-verified-meta">Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Spectral profile '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div></div>';
+    return '<div class="lib-verified-row"><div class="lib-verified-path">'+esc(name)+'<span class="lib-verified-meta">Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Spectral profile indication '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div></div>';
    }).join('');
    return '<details class="lib-verified-folder"><summary>'+esc(group.label)+' · '+group.tracks.length+' tracks</summary><div class="lib-verified-folder-content">'+rows+'<button type="button" class="lib-verified-open" data-lib-open-folder="'+esc(folderPath)+'">Open folder</button></div></details>';
   }).join('');
