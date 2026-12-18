@@ -496,13 +496,13 @@ $('lib-rows').addEventListener('click',async e=>{
  }catch(err){libShowError(err)}
 });
 libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}});
-function summaryLine(d){return d.filename+' — '+(LABEL[d.status]||'INCONCLUSIVE').toUpperCase()+' — reported '+reported(d)+' ('+d.codec+'), cutoff '+kHz(d.cutoff_hz)+', estimate '+estimate(d)+', '+d.sample_rate+' Hz'}
+function summaryLine(d){return d.filename+' — '+(LABEL[d.status]||'INCONCLUSIVE').toUpperCase()+' — reported '+reported(d)+' ('+d.codec+'), cutoff '+kHz(d.cutoff_hz)+', spectral profile indication '+estimate(d)+', '+d.sample_rate+' Hz'}
 function reportText(d){
  const f=(d.findings||[]).map(x=>'- '+x.label+': '+x.detail).join('\n');
  const seg=(d.segment_cutoffs_hz||[]).map(v=>v==null?'n/a':(Number(v)/1000).toFixed(1)).join(' · ');
- return d.filename+'\nStatus: '+(LABEL[d.status]||'Inconclusive')+'\nReported: '+reported(d)+' · '+d.codec+' · '+d.sample_rate+' Hz\nMeasured cutoff: '+kHz(d.cutoff_hz)+' (spread '+(d.cutoff_spread_hz==null?'n/a':d.cutoff_spread_hz+' Hz')+', valid segments '+Math.round((d.valid_segment_ratio||0)*100)+'%)\nEstimate: '+estimate(d)+' (LAME CBR-calibrated indication)\n\n'+(d.explanation||d.message||'')+'\n\nEvidence:\n'+f+'\n\nCutoff per segment (kHz): '+(seg||'n/a');
+ return d.filename+'\nStatus: '+(LABEL[d.status]||'Inconclusive')+'\nReported: '+reported(d)+' · '+d.codec+' · '+d.sample_rate+' Hz\nMeasured cutoff: '+kHz(d.cutoff_hz)+' (spread '+(d.cutoff_spread_hz==null?'n/a':d.cutoff_spread_hz+' Hz')+', valid segments '+Math.round((d.valid_segment_ratio||0)*100)+'%)\nSpectral profile indication: '+estimate(d)+' (LAME CBR-calibrated indication)\n\n'+(d.explanation||d.message||'')+'\n\nEvidence:\n'+f+'\n\nCutoff per segment (kHz): '+(seg||'n/a');
 }
-const COLS=[['File',d=>d.filename],['Status',d=>LABEL[d.status]||d.status],['Codec',d=>d.codec],['Reported kbps',d=>d.claimed_kbps],['Estimated kbps',d=>d.estimated_kbps],['Cutoff Hz',d=>d.cutoff_hz],['Spread Hz',d=>d.cutoff_spread_hz],['Sample rate',d=>d.sample_rate],['VBR',d=>d.vbr==null?'':d.vbr],['Explanation',d=>d.explanation||d.message]];
+const COLS=[['File',d=>d.filename],['Status',d=>LABEL[d.status]||d.status],['Codec',d=>d.codec],['Reported kbps',d=>d.claimed_kbps],['Spectral profile indication (kbps)',d=>d.estimated_kbps],['Cutoff Hz',d=>d.cutoff_hz],['Spread Hz',d=>d.cutoff_spread_hz],['Sample rate',d=>d.sample_rate],['VBR',d=>d.vbr==null?'':d.vbr],['Explanation',d=>d.explanation||d.message]];
 const cell=v=>String(v??'');
 const toTSV=l=>[COLS.map(c=>c[0]),...l.map(d=>COLS.map(c=>c[1](d)))].map(r=>r.map(v=>cell(v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n');
 const toCSV=l=>[COLS.map(c=>c[0]),...l.map(d=>COLS.map(c=>c[1](d)))].map(r=>r.map(v=>'"'+cell(v).replace(/"/g,'""')+'"').join(',')).join('\r\n');
