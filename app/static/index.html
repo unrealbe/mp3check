@@ -235,7 +235,8 @@ async function libLoadEacLogs(){
 }
 async function libLoadFiles(){
  try{await libLoadEacLogs()}catch(err){libShowError(err)}
- const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc',path:libFolderPath});
+ const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
+ if(libFolderPath)q.set('path',libFolderPath);
  if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
  if($('lib-status').value)q.set('status',$('lib-status').value);
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;

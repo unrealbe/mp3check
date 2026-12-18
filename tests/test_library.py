@@ -148,6 +148,11 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     assert overview["last_scan"]["state"] == "done"
     items = client.get("/api/library/files", params={"sort": "suspicion"}).json()
     assert items["total"] == 3 and items["items"][0]["path"] == "A/fake.mp3"
+    # The root folder is represented by an omitted or empty path query parameter.
+    assert client.get("/api/library/files", params={"path": "", "limit": 50}).json()["total"] == 3
+    assert client.get("/api/library/files", params={"path": "   ", "limit": 50}).json()["total"] == 3
+    # Dot resolves to the same library root and must not apply a child prefix.
+    assert client.get("/api/library/files", params={"path": ".", "limit": 50}).json()["total"] == 3
     assert items["items"][0]["reported_bitrate_kbps"] == 320
     assert items["items"][0]["estimated_source_bitrate_kbps"] == 128
     only = client.get("/api/library/files", params={"status": "not_analyzed", "q": "song"}).json()
@@ -162,6 +167,23 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     assert lines[0].startswith("path,status,reported_bitrate_kbps,estimated_source_bitrate_kbps")
     assert len(lines) == 2 and "A/fake.mp3" in lines[1]
     assert len(client.get("/api/library/export.json").json()) == 3
+
+
+def test_files_path_preserves_leading_and_trailing_folder_whitespace(client, library, monkeypatch):
+    folder = library.root / "Artist "
+    folder.mkdir()
+    original_resolve = library.manager._resolve
+    resolved_paths = []
+
+    def recording_resolve(path):
+        resolved_paths.append(path)
+        return original_resolve(path)
+
+    monkeypatch.setattr(library.manager, "_resolve", recording_resolve)
+    response = client.get("/api/library/files", params={"path": "Artist "})
+
+    assert response.status_code == 200
+    assert resolved_paths == ["Artist "]
 
 
 def test_api_rejects_bad_paths_and_concurrent_scans(tmp_path):
