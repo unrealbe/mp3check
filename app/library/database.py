@@ -150,6 +150,36 @@ class Database:
             self._conn.commit()
         return len(rows)
 
+    def accept_folder_transcodes(self, folder):
+        """Mark only unreviewed likely-transcoded files in this folder tree as confirmed transcodes."""
+        prefix = folder.rstrip("/") + "/"
+        # Keep selection and writes in one immediate transaction. This prevents a
+        # concurrent manual decision from being overwritten by the bulk action.
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                rows = self._conn.execute(
+                    "SELECT files.path,files.size,files.mtime_ns FROM files "
+                    "LEFT JOIN reviews ON reviews.path=files.path "
+                    "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
+                    "WHERE substr(files.path, 1, ?) = ? "
+                    "AND files.status='likely_transcoded' AND reviews.path IS NULL",
+                    (len(prefix), prefix),
+                ).fetchall()
+                accepted_at = now()
+                self._conn.executemany(
+                    "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,"
+                    "accepted_at=excluded.accepted_at,decision=excluded.decision "
+                    "WHERE reviews.size != excluded.size OR reviews.mtime_ns != excluded.mtime_ns",
+                    [(x["path"], x["size"], x["mtime_ns"], accepted_at, "indeed_transcode") for x in rows],
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+        return len(rows)
+
     def albums_needing_review(self, root):
         prefix = root.rstrip("/") + "/"
         rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
@@ -178,8 +208,16 @@ class Database:
         return rows[0] if rows else None
 
     def counts(self):
-        return {r["status"] or "unknown": r["n"] for r in
-                self._all("SELECT status, COUNT(*) AS n FROM files GROUP BY status")}
+        rows = self._all(
+            "SELECT files.status, "
+            "CASE WHEN reviews.decision='indeed_transcode' THEN 'confirmed_transcode' "
+            "WHEN reviews.decision='not_a_transcode' THEN 'reviewed_false_positive' "
+            "ELSE COALESCE(files.status, 'unknown') END AS bucket, COUNT(*) AS n "
+            "FROM files LEFT JOIN reviews ON reviews.path=files.path "
+            "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
+            "GROUP BY bucket"
+        )
+        return {row["bucket"]: row["n"] for row in rows}
 
     def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None):
         where, args = [], []
@@ -200,6 +238,18 @@ class Database:
         extra = [limit, offset] if limit is not None else []
         columns = COLUMNS + ", result_json" if with_result else COLUMNS
         rows = self._all(f"SELECT {columns} FROM files{clause} ORDER BY {key} {direction}, id{limit_sql}", args + extra)
+        return rows, total
+
+    def list_verified_transcodes(self, limit=50, offset=0):
+        where = " FROM files JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE reviews.decision='indeed_transcode'"
+        total = self._all("SELECT COUNT(*) AS n" + where)[0]["n"]
+        rows = self._all(
+            "SELECT files.id, files.path, files.size, files.status, files.reported_kbps, files.estimated_kbps, "
+            "files.cutoff_hz, files.codec, files.vbr, files.sample_rate, files.duration, files.analyzed_at, "
+            "files.error, 1 AS accepted, reviews.decision AS review_decision" + where
+            + " ORDER BY reviews.accepted_at DESC, files.path COLLATE NOCASE LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
         return rows, total
 
     def folder_children(self, prefix):

@@ -14,7 +14,7 @@ from app.library.scanner import iter_audio_files
 
 def fake_result(path):
     n = os.path.basename(path)
-    status = "likely_transcoded" if "fake" in n else "consistent"
+    status = "inconclusive" if "uncertain" in n else ("likely_transcoded" if "fake" in n else "consistent")
     return {"status": status, "claimed_kbps": 320, "estimated_kbps": 128 if "fake" in n else 320,
             "cutoff_hz": 16700, "codec": "mp3", "vbr": False, "sample_rate": 44100, "duration": 30.0,
             "explanation": f"explained {n}", "findings": []}
@@ -413,6 +413,69 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_accepted"] is True
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_decision"] == "indeed_transcode"
     assert client.post("/api/library/albums/accept", json={"path": "../..", "decision":"indeed_transcode"}).status_code == 400
+
+def test_bulk_folder_transcode_review_only_accepts_unreviewed_likely_transcodes(library, client):
+    touch(library.root / "A" / "Nested" / "nested_fake.mp3")
+    touch(library.root / "A" / "🎵" / "emoji_fake.mp3")
+    touch(library.root / "A" / "uncertain.mp3")
+    touch(library.root / "Outside" / "outside_fake.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    suspect = next(row for row in client.get("/api/library/files", params={"path":"A"}).json()["items"] if row["status"] == "likely_transcoded")
+    url = f"/api/library/files/{suspect['id']}/accept"
+    assert client.post(url, json={"decision":"not_a_transcode"}).status_code == 200
+    # Bulk action must not overwrite an existing manual false-positive decision.
+    result = client.post("/api/library/folders/accept-transcodes", json={"path":"A"})
+    assert result.json() == {"accepted": 2}
+    assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "not_a_transcode"
+
+    assert client.delete(f"/api/library/files/{suspect['id']}/review").status_code == 200
+    result = client.post("/api/library/folders/accept-transcodes", json={"path":"A"})
+    assert result.json() == {"accepted": 1}
+    assert client.post("/api/library/folders/accept-transcodes", json={"path":"A"}).json() == {"accepted": 0}
+    rows = {row["path"]: row for row in client.get("/api/library/files").json()["items"]}
+    assert rows["A/Nested/nested_fake.mp3"]["review_decision"] == "indeed_transcode"
+    assert rows["A/🎵/emoji_fake.mp3"]["review_decision"] == "indeed_transcode"
+    assert rows["A/uncertain.mp3"]["review_accepted"] is False
+    outside = next(row for row in client.get("/api/library/files", params={"path":"Outside"}).json()["items"] if row["path"] == "Outside/outside_fake.mp3")
+    assert outside["review_accepted"] is False
+    reviewed = client.get(f"/api/library/files/{suspect['id']}").json()
+    assert reviewed["review_accepted"] is True
+    assert reviewed["review_decision"] == "indeed_transcode"
+
+    assert client.post("/api/library/folders/accept-transcodes", json={"path":"../.."}).status_code == 400
+
+
+def test_overview_separates_suspected_confirmed_and_false_positive_reviews(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path":"A"}).json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    inconclusive = next(row for row in rows if row["status"] == "inconclusive")
+    assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).status_code == 200
+    assert client.post(f"/api/library/files/{inconclusive['id']}/accept", json={"decision":"not_a_transcode"}).status_code == 200
+    counts = client.get("/api/library").json()["counts"]
+    assert counts["confirmed_transcode"] == 1
+    assert counts.get("likely_transcoded", 0) == 0
+    assert counts["reviewed_false_positive"] == 1
+
+
+def test_verified_transcodes_endpoint_lists_only_current_indeed_transcode_reviews(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path":"A"}).json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    inconclusive = next(row for row in rows if row["status"] == "inconclusive")
+    assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).status_code == 200
+    assert client.post(f"/api/library/files/{inconclusive['id']}/accept", json={"decision":"not_a_transcode"}).status_code == 200
+    result = client.get("/api/library/reviews/transcodes").json()
+    assert result["total"] == 1
+    assert result["items"][0]["id"] == suspect["id"]
+    assert result["items"][0]["review_decision"] == "indeed_transcode"
+    assert client.get("/api/library/reviews/transcodes", params={"limit":1,"offset":1}).json()["items"] == []
+
 
 def test_review_decision_can_be_changed(library, client):
     assert client.post("/api/library/scan").status_code == 202

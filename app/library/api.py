@@ -24,6 +24,10 @@ class AlbumAcceptRequest(BaseModel):
     decision: Literal["indeed_transcode", "not_a_transcode"]
 
 
+class FolderTranscodesRequest(BaseModel):
+    path: str
+
+
 class ReviewDecisionRequest(BaseModel):
     decision: Literal["indeed_transcode", "not_a_transcode"]
 
@@ -138,6 +142,17 @@ def make_router(get_library):
             items.append(album)
         return {"items": items, "total": len(items)}
 
+    @router.post("/folders/accept-transcodes")
+    def accept_folder_transcodes(body: FolderTranscodesRequest):
+        lib = get_library()
+        try:
+            target = lib.manager._resolve(body.path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc))
+        if not target.is_dir():
+            raise HTTPException(400, "Choose a folder inside the music library")
+        return {"accepted": lib.db.accept_folder_transcodes(str(target))}
+
     @router.post("/albums/accept")
     def accept_album(body: AlbumAcceptRequest):
         lib = get_library()
@@ -156,6 +171,12 @@ def make_router(get_library):
     def reset_file_review(file_id: int):
         if file_id < 1 or file_id > 9223372036854775807 or not get_library().db.reset_review(file_id): raise HTTPException(404, "Unknown file id")
         return {"accepted": False}
+    @router.get("/reviews/transcodes")
+    def verified_transcodes(limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+        lib = get_library()
+        rows, total = lib.db.list_verified_transcodes(limit, offset)
+        return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, row) for row in rows]}
+
     @router.get("/files")
     def files(status: str | None = None, q: str | None = None, path: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
