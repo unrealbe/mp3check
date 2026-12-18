@@ -414,7 +414,7 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_decision"] == "indeed_transcode"
     assert client.post("/api/library/albums/accept", json={"path": "../..", "decision":"indeed_transcode"}).status_code == 400
 
-def test_bulk_folder_transcode_review_only_accepts_unreviewed_likely_transcodes(library, client):
+def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(library, client):
     touch(library.root / "A" / "Nested" / "nested_fake.mp3")
     touch(library.root / "A" / "🎵" / "emoji_fake.mp3")
     touch(library.root / "A" / "uncertain.mp3")
@@ -436,7 +436,8 @@ def test_bulk_folder_transcode_review_only_accepts_unreviewed_likely_transcodes(
     rows = {row["path"]: row for row in client.get("/api/library/files").json()["items"]}
     assert rows["A/Nested/nested_fake.mp3"]["review_decision"] == "indeed_transcode"
     assert rows["A/🎵/emoji_fake.mp3"]["review_decision"] == "indeed_transcode"
-    assert rows["A/uncertain.mp3"]["review_accepted"] is False
+    assert rows["A/uncertain.mp3"]["review_accepted"] is True
+    assert rows["A/uncertain.mp3"]["review_decision"] == "indeed_transcode"
     outside = next(row for row in client.get("/api/library/files", params={"path":"Outside"}).json()["items"] if row["path"] == "Outside/outside_fake.mp3")
     assert outside["review_accepted"] is False
     reviewed = client.get(f"/api/library/files/{suspect['id']}").json()
