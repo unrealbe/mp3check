@@ -745,7 +745,8 @@ Track  2
     assert report["accurately_ripped"] == 1
     assert report["not_fully_looked_up"] == 1
     assert report["copy_ok"] == 2
-    assert report["track_quality_100"] == 2    assert report["matching_test_copy_crc"] == 2
+    assert report["track_quality_100"] == 2
+    assert report["matching_test_copy_crc"] == 2
     assert report["tracks"][0]["accurate_rip"] is None
     assert report["tracks"][1]["accuraterip_confidence"] == 1
     assert report["tracks"][0]["crc_match"] is True
