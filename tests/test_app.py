@@ -191,3 +191,48 @@ def test_mp3_claimed_bitrate_ignores_apev2_footer(monkeypatch, tmp_path):
 def test_mp3_audio_bytes_returns_none_for_missing_file(tmp_path):
     from app import main
     assert main.mp3_audio_bytes(str(tmp_path / "nope.mp3")) is None
+
+
+
+def test_startup_lifespan_resumes_interrupted_scan(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    from app.library import build_library
+
+    root = tmp_path / "music"
+    root.mkdir()
+    (root / "one.mp3").write_bytes(b"one")
+    (root / "two.mp3").write_bytes(b"two")
+    db_path = tmp_path / "state" / "library.db"
+
+    def analyze(path):
+        return {"status": "consistent", "claimed_kbps": 320, "estimated_kbps": 320,
+                "cutoff_hz": 20100, "codec": "mp3", "vbr": False,
+                "sample_rate": 44100, "duration": 30.0, "explanation": "ok", "findings": []}
+
+    first = build_library(root, db_path, analyze, lambda p: b"", version="v1")
+    first.manager.start()
+    first.manager.join(10)
+    assert first.manager.status()["state"] == "done"
+    first.db._run("UPDATE scans SET state='running' WHERE id=?", (first.manager._scan_id,))
+
+    restarted = build_library(root, db_path, analyze, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+    monkeypatch.setattr(main, "get_library", lambda: restarted)
+
+    with TestClient(main.app):
+        restarted.manager.join(10)
+        assert restarted.manager.status()["state"] == "done"
+        assert restarted.manager.status()["done"] == 2
+
+
+def test_startup_lifespan_survives_library_initialization_failure(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    def unavailable():
+        raise OSError("library database unavailable")
+
+    monkeypatch.setattr(main, "get_library", unavailable)
+    with TestClient(main.app):
+        assert main.app.title == "MP3Check"
