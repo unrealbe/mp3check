@@ -1067,3 +1067,4 @@ def test_resuming_scan_does_not_recount_checkpointed_file_that_disappears(tmp_pa
     assert after["state"] == "done"
     assert after["done"] == before["done"]
     assert after["skipped"] == before["skipped"]
+    assert lib.db.stamp(str(track)) is None
