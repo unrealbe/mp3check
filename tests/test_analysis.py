@@ -444,3 +444,26 @@ def test_real_nas_vbr_compilation_has_no_cbr_source_estimate():
     )
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
+
+
+
+def test_distributed_sampling_coverage_is_explained_in_assessment():
+    result = assess_file(
+        {"codec": "aac", "lossless": False, "claimed_kbps": 131},
+        {
+            "cutoff_hz": None,
+            "sampled_windows": [
+                {"start_seconds": 0.0, "end_seconds": 20.0},
+                {"start_seconds": 76.4, "end_seconds": 96.4},
+                {"start_seconds": 152.8, "end_seconds": 172.8},
+                {"start_seconds": 229.2, "end_seconds": 249.2},
+                {"start_seconds": 305.6, "end_seconds": 325.6},
+                {"start_seconds": 382.3, "end_seconds": 402.3},
+            ],
+        },
+    )
+
+    coverage = next(item for item in result["findings"] if item["key"] == "sampling_coverage")
+    assert coverage["label"] == "Distributed samples across the full track"
+    assert "six windows" in coverage["detail"]
+    assert "382.3–402.3s" in coverage["detail"]
