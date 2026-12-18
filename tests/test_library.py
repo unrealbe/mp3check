@@ -565,3 +565,19 @@ def test_bulk_folder_false_positive_marks_unreviewed_suspect_and_inconclusive_on
         "/api/library/folders/review",
         json={"path": "../..", "decision": "not_a_transcode"},
     ).status_code == 400
+
+
+def test_scan_eta_uses_full_scan_average_when_resumed_file_has_not_finished(library):
+    from datetime import datetime, timedelta, timezone
+
+    library.manager._state.update(
+        state="running",
+        started_at=(datetime.now(timezone.utc) - timedelta(seconds=100)).isoformat(),
+        total=200,
+        done=50,
+    )
+    library.manager._eta_started = time.monotonic()
+    library.manager._eta_start_done = 50
+    status = library.manager.status()
+    assert status["files_per_second"] == 0.5
+    assert status["eta_seconds"] == 300
