@@ -568,7 +568,7 @@ def test_bulk_folder_false_positive_marks_unreviewed_suspect_and_inconclusive_on
     ).status_code == 400
 
 
-def test_scan_eta_uses_full_scan_average_when_resumed_file_has_not_finished(library):
+def test_scan_eta_excludes_paused_time_before_first_resumed_file(library):
     from datetime import datetime, timedelta, timezone
 
     library.manager._state.update(
@@ -580,8 +580,8 @@ def test_scan_eta_uses_full_scan_average_when_resumed_file_has_not_finished(libr
     library.manager._eta_started = float('inf')
     library.manager._eta_start_done = 50
     status = library.manager.status()
-    assert status["files_per_second"] == 0.5
-    assert status["eta_seconds"] == 300
+    assert status["files_per_second"] is None
+    assert status["eta_seconds"] is None
 
 
 def test_lossless_files_are_excluded_from_manual_transcode_review(library, client):
@@ -603,12 +603,29 @@ def test_lossless_files_are_excluded_from_manual_transcode_review(library, clien
     library.db._run(
         "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
         "VALUES(?,?,?,?,?,?,?)",
+        (str(library.root / "Lossless" / "Album" / "pcm.wav"), 100, 1, "v1", "inconclusive", "pcm_s16le", 1411),
+    )
+    pcm_id = next(x["id"] for x in library.db._all("SELECT id,path FROM files") if x["path"].endswith("pcm.wav"))
+    assert library.db.accept_file(pcm_id, "indeed_transcode") is False
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
         (str(library.root / "Lossless" / "Album" / "track2.mp3"), 100, 1, "v1", "inconclusive", "mp3", 320),
     )
     albums = library.db.albums_needing_review(str(library.root.resolve()))
     album = next(x for x in albums if x["path"].endswith("Lossless/Album"))
     assert album["tracks"] == 1
     assert album["inconclusive"] == 1
+    assert library.db.review_folder_unreviewed(str(library.root / "Lossless" / "Album"), "indeed_transcode") == 1
+    assert library.db.accept_folder_transcodes(str(library.root / "Lossless" / "Album")) == 0
+    assert library.db.review_folder_unreviewed(str(library.root / "Lossless" / "Album"), "not_a_transcode") == 0
+    for name, codec in (("lossless.flac", "flac"), ("pcm.wav", "pcm_s16le"), ("eligible.mp3", "mp3")):
+        library.db._run(
+            "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (str(library.root / "Lossless" / "Bulk" / name), 100, 1, "v1", "inconclusive", codec, 320),
+        )
+    assert library.db.accept_folder_transcodes(str(library.root / "Lossless" / "Bulk")) == 1
 
 
 def test_parse_eac_log_distinguishes_accuraterip_match_from_unverified_tracks():
@@ -646,6 +663,8 @@ Track  1
  Accurately ripped (confidence 2) [F9D9CBF6] (AR v1)
  Copy OK
 """)
+    touch(library.root / "A" / "nested" / "nested.log", b"Track 1\nTrack quality 100.0 %")
+    touch(library.root / "B" / "sibling.log", b"Track 1\nTrack quality 100.0 %")
     response = client.get("/api/library/folders/eac-logs", params={"path": "A"})
     assert response.status_code == 200
     data = response.json()
@@ -653,4 +672,8 @@ Track  1
     assert data["logs"][0]["filename"] == "rip.log"
     assert data["logs"][0]["accurately_ripped"] == 1
     assert data["logs"][0]["copy_ok"] == 1
+    nested = client.get("/api/library/folders/eac-logs", params={"path": "A/nested"}).json()
+    assert nested["total"] == 1 and nested["logs"][0]["filename"] == "nested.log"
+    sibling = client.get("/api/library/folders/eac-logs", params={"path": "B"}).json()
+    assert sibling["total"] == 1 and sibling["logs"][0]["filename"] == "sibling.log"
     assert client.get("/api/library/folders/eac-logs", params={"path": "../.."}).status_code == 400
