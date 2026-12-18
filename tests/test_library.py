@@ -927,6 +927,38 @@ def test_overview_review_counts_ignore_stale_file_metadata(library):
     assert refreshed["review_decision"] is None
 
 
+def test_scanner_keeps_existing_result_and_review_when_analyzer_tool_is_missing(tmp_path):
+    root = tmp_path / "music"
+    track = touch(root / "track.mp3", b"audio")
+    broken = {"enabled": False}
+
+    def analyze(path):
+        if broken["enabled"]:
+            raise FileNotFoundError("ffprobe executable not found")
+        return fake_result(path)
+
+    lib = build_library(root, ":memory:", analyze, lambda path: b"", version="v1")
+    assert scan(lib)["state"] == "done"
+    row = lib.db.list_files()[0][0]
+    assert lib.db.accept_file(row["id"], "not_a_transcode") is True
+    before = lib.db.get(row["id"])
+    assert before["review_decision"] == "not_a_transcode"
+
+    # Force reanalysis without changing the source file's identity or metadata.
+    lib.manager.version = "v2"
+    broken["enabled"] = True
+    state = scan(lib)
+
+    assert state["state"] == "done"
+    assert state["errors"] == 1
+    after = lib.db.get(row["id"])
+    assert after is not None
+    assert after["status"] == "error"
+    assert "ffprobe executable not found" in after["error"]
+    assert after["review_decision"] == "not_a_transcode"
+    assert track.exists()
+
+
 def test_scanner_rejects_fifo_without_calling_analyzer(tmp_path):
     import os
 
