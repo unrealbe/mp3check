@@ -200,8 +200,16 @@ class Database:
         return rows[0] if rows else None
 
     def counts(self):
-        return {r["status"] or "unknown": r["n"] for r in
-                self._all("SELECT status, COUNT(*) AS n FROM files GROUP BY status")}
+        rows = self._all(
+            "SELECT files.status, "
+            "CASE WHEN reviews.decision='indeed_transcode' THEN 'confirmed_transcode' "
+            "WHEN reviews.decision='not_a_transcode' THEN 'reviewed_false_positive' "
+            "ELSE COALESCE(files.status, 'unknown') END AS bucket, COUNT(*) AS n "
+            "FROM files LEFT JOIN reviews ON reviews.path=files.path "
+            "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
+            "GROUP BY bucket"
+        )
+        return {row["bucket"]: row["n"] for row in rows}
 
     def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None):
         where, args = [], []
