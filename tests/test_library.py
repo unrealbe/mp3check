@@ -748,3 +748,39 @@ Track  1
     sibling = client.get("/api/library/folders/eac-logs", params={"path": "B"}).json()
     assert sibling["total"] == 1 and sibling["logs"][0]["filename"] == "sibling.log"
     assert client.get("/api/library/folders/eac-logs", params={"path": "../.."}).status_code == 400
+
+
+def test_retry_scan_error_endpoint_updates_result_and_preserves_new_error_details(library, client):
+    target = library.root / "A" / "fake.mp3"
+    stat = target.stat()
+    library.db.save_error(str(target), stat.st_size, stat.st_mtime_ns, "v1",
+                          "FFmpeg decode failed (exit code 1): old diagnostic")
+    response = client.post("/api/library/files/2/retry")
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    row = client.get("/api/library/files/2").json()
+    assert row["status"] == "likely_transcoded"
+    assert row["error"] is None
+
+    stat = target.stat()
+    library.db.save_error(str(target), stat.st_size, stat.st_mtime_ns, "v1",
+                          "FFmpeg decode failed (exit code 1): retry diagnostic")
+    def fail(_path):
+        raise RuntimeError("FFmpeg decode failed (exit code 1): detailed retry failure")
+    library.manager.analyze_fn = fail
+    response = client.post("/api/library/scan/retry-errors")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["attempted"] == 1
+    assert data["succeeded"] == 0
+    assert data["failed"] == 1
+    assert "detailed retry failure" in data["results"][0]["error"]
+    errors = client.get("/api/library/scan/errors").json()
+    assert errors["total"] == 1
+    assert "detailed retry failure" in errors["items"][0]["error"]
+
+
+def test_retry_scan_errors_rejects_running_scan(client, library):
+    library.manager._set(state="running")
+    response = client.post("/api/library/scan/retry-errors")
+    assert response.status_code == 409
