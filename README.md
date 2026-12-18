@@ -27,7 +27,7 @@ Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks f
 - **Pause and resume** — scanning progress is checkpointed in SQLite, so large scans can be paused and resumed later, including after a container restart.
 - **Folder-based overview** — browse your library with status indicators and review tracks in their folder context.
 - **Manual review decisions** — mark a suspected file or folder as a confirmed transcode or a false positive without changing the automatic assessment.
-- **Bulk folder review** — apply review decisions to eligible tracks in a folder and its subfolders; inconclusive and already-reviewed files are protected from accidental overwrite.
+- **Bulk folder review** — apply review decisions to unreviewed likely-transcoded or inconclusive tracks in a folder and its subfolders; existing review decisions for unchanged files are protected from overwrite.
 - **Verified transcodes** — keep a separate, folder-grouped overview of manually confirmed transcodes.
 - **Lossless workflow** — run a separate analysis pass for FLAC, WAV and other supported lossless formats. This is a separate workflow, not proof of lossy-source provenance.
 - **Scan diagnostics and progress** — inspect file-level errors and decoder diagnostics, plus scan throughput and ETA.
