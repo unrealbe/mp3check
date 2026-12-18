@@ -634,7 +634,7 @@ def test_lossless_files_are_excluded_from_manual_transcode_review(library, clien
 
 
 def test_parse_eac_log_ignores_malformed_track_quality():
-    report = parse_eac_log("Track 1\\n Track quality ... %\\n Copy OK")
+    report = parse_eac_log("Track 1\n Track quality ... %\n Copy OK")
     assert report["track_count"] == 1
     assert report["tracks"][0]["track_quality"] is None
     assert report["copy_ok"] == 1
