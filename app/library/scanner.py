@@ -160,6 +160,8 @@ class ScanManager:
                                analyzed=saved["analyzed"] or 0, skipped=saved["skipped"] or 0,
                                errors=saved["errors"] or 0, removed=saved["removed"] or 0,
                                started_at=saved["started_at"])
+            self._eta_started = time.monotonic()
+            self._eta_start_done = int(saved["done"] or 0)
             self.db.resume_scan(scan_id)
             self._thread = threading.Thread(target=self._run, args=(target, scan_id), daemon=True)
             self._thread.start()
