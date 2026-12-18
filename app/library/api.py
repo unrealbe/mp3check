@@ -32,6 +32,7 @@ class FolderTranscodesRequest(BaseModel):
 class FolderReviewRequest(BaseModel):
     path: str
     decision: Literal["indeed_transcode", "not_a_transcode"]
+    direct_only: bool = False
 
 
 class ReviewDecisionRequest(BaseModel):
@@ -355,7 +356,7 @@ def make_router(get_library):
             raise HTTPException(400, str(exc))
         if target == lib.root.resolve() or not target.is_dir():
             raise HTTPException(400, "Choose a subfolder inside the music library; bulk review of the entire library is disabled")
-        return {"accepted": lib.db.review_folder_unreviewed(str(target), body.decision), "decision": body.decision}
+        return {"accepted": lib.db.review_folder_unreviewed(str(target), body.decision, direct_only=body.direct_only), "decision": body.decision}
 
     @router.post("/albums/accept")
     def accept_album(body: AlbumAcceptRequest):
