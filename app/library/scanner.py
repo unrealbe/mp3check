@@ -10,7 +10,7 @@ from pathlib import Path
 
 from app.library.database import now
 
-ANALYZER_REVISION = 9
+ANALYZER_REVISION = 10
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wv", ".ape", ".tta"}
 SKIP_PREFIXES = (".", "@", "#")
 LOSSLESS_EXT = {".flac", ".alac", ".ape", ".wv", ".tta", ".wav"}
