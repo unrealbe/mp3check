@@ -279,11 +279,48 @@ def assess_file(info: dict, measurements: dict) -> dict:
 
     estimated = estimate_mp3_bitrate(cutoff)
     if not stable:
+        # A low overall detection ratio need not invalidate a transcode signal
+        # when the detected cliffs themselves agree closely across segments.
+        # Keep the source-bitrate estimate explicitly low-confidence.
+        ratio = float(measurements.get("valid_segment_ratio") or 0.0)
+        spread = measurements.get("cutoff_spread_hz")
+        strong_mismatch = bool(claimed and estimated and claimed >= estimated * 1.5)
+        coherent_cliff = ratio >= 0.5 and spread is not None and spread <= 1_200
+        if strong_mismatch and coherent_cliff:
+            findings.append({
+                "key": "transcode_indicator",
+                "label": "Consistent lower-bitrate spectral signature in detected segments",
+                "level": "warning",
+                "detail": (
+                    f"The cliff was detected in {ratio * 100:.0f}% of sampled segments and "
+                    f"the detected cutoffs agree within an interquartile spread of {spread} Hz. "
+                    "This supports a transcode assessment, but not a precise source-bitrate claim."
+                ),
+            })
+            findings.append({
+                "key": "source_bitrate_confidence",
+                "label": f"Estimated source bitrate: approximately {estimated} kbps (low confidence)",
+                "level": "uncertain",
+                "detail": "The spectral tier is indicative only; segment coverage was insufficient for a reliable exact bitrate comparison.",
+            })
+            return {
+                "status": "likely_transcoded",
+                "estimated_kbps": estimated,
+                "estimate_confidence": "low",
+                "findings": findings,
+                "explanation": (
+                    "The detected spectral cliffs are coherent and substantially below the reported bitrate, "
+                    "which is strong evidence of a lossy transcode. However, the cliff was not present in enough "
+                    "segments to assign the source bitrate reliably; the displayed bitrate is only an approximate, "
+                    "low-confidence indication."
+                ),
+            }
         return {
             "status": "inconclusive",
             "estimated_kbps": estimated,
+            "estimate_confidence": "low" if estimated is not None else None,
             "findings": findings,
-            "explanation": "A spectral cliff was detected, but it varies too much between time segments for a reliable bitrate comparison.",
+            "explanation": "A spectral cliff was detected, but the available segments do not provide enough coherent evidence for a reliable transcode verdict or bitrate comparison.",
         }
 
     # The 256/320 calibration boundary is a heuristic midpoint, not a

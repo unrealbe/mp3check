@@ -67,7 +67,7 @@ def test_iter_audio_files_skips_file_symlinks_outside_root(tmp_path):
 
 def test_second_scan_skips_unchanged_files_and_reanalyzes_changed_ones(library):
     first = scan(library)
-    assert (first["state"], first["total"], first["analyzed"], first["skipped"]) == ("done", 3, 3, 0)
+    assert (first["state"], first["total"], first["analyzed"], first["skipped"]) == ("done", 3, 2, 1)
     second = scan(library)
     assert (second["analyzed"], second["skipped"]) == (0, 3)
     changed = library.root / "A" / "real.mp3"
@@ -79,7 +79,7 @@ def test_second_scan_skips_unchanged_files_and_reanalyzes_changed_ones(library):
 def test_new_analyzer_version_triggers_full_rescan(library):
     scan(library)
     library.manager.version = "v2"
-    assert scan(library)["analyzed"] == 3
+    assert scan(library)["analyzed"] == 2
 
 
 def test_deleted_files_are_removed_but_subfolder_scan_leaves_others_alone(library):
@@ -144,13 +144,13 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
     overview = client.get("/api/library").json()
-    assert overview["counts"] == {"consistent": 2, "likely_transcoded": 1}
+    assert overview["counts"] == {"consistent": 1, "likely_transcoded": 1, "not_analyzed": 1}
     assert overview["last_scan"]["state"] == "done"
     items = client.get("/api/library/files", params={"sort": "suspicion"}).json()
     assert items["total"] == 3 and items["items"][0]["path"] == "A/fake.mp3"
     assert items["items"][0]["reported_bitrate_kbps"] == 320
     assert items["items"][0]["estimated_source_bitrate_kbps"] == 128
-    only = client.get("/api/library/files", params={"status": "consistent", "q": "song"}).json()
+    only = client.get("/api/library/files", params={"status": "not_analyzed", "q": "song"}).json()
     assert [i["path"] for i in only["items"]] == ["B/song.flac"]
     detail = client.get(f"/api/library/files/{items['items'][0]['id']}").json()
     assert detail["result"]["explanation"] == "explained fake.mp3"
@@ -307,8 +307,8 @@ def test_folder_browser_aggregates_status_and_lists_direct_files(client, library
     assert by_name["A"]["likely_transcoded"] == 1
     assert by_name["A"]["assessment"] == "red"
     assert by_name["B"]["total"] == 1
-    assert by_name["B"]["consistent"] == 1
-    assert by_name["B"]["assessment"] == "green"
+    assert by_name["B"]["unknown"] == 1
+    assert by_name["B"]["assessment"] == "orange"
 
     nested = client.get("/api/library/folders", params={"path": "A"}).json()
     assert nested["items"] == []
@@ -486,3 +486,50 @@ def test_review_decision_can_be_changed(library, client):
     assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "not_a_transcode"
     assert client.post(url, json={"decision": "indeed_transcode"}).status_code == 200
     assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "indeed_transcode"
+
+
+def test_scan_error_endpoint_exposes_path_and_message(library, client):
+    path = str(library.root / "A" / "broken.mp3")
+    library.db.save_error(path, 123, 456, "test-version", "Decoder failed: invalid frame")
+    response = client.get("/api/library/scan/errors")
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["path"] == "A/broken.mp3"
+    assert response.json()["items"][0]["error"] == "Decoder failed: invalid frame"
+
+
+def test_scan_status_includes_percentage_and_eta_fields(library, client):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    status = client.get("/api/library/scan").json()
+    assert status["percent"] == 100.0
+    assert status["eta_seconds"] == 0
+    assert "files_per_second" in status
+
+def test_standard_scan_defers_lossless_files_until_dedicated_scan(library):
+    first = scan(library)
+    assert first["analyzed"] == 2
+    flac = next(row for row in library.db.list_files()[0] if row["path"].endswith("song.flac"))
+    assert flac["status"] == "not_analyzed"
+
+    library.manager.start(mode="lossless")
+    library.manager.join(10)
+    lossless = library.manager.status()
+    assert lossless["state"] == "done"
+    assert lossless["mode"] == "lossless"
+    assert lossless["total"] == 1
+    assert lossless["analyzed"] == 1
+    assert library.calls[-1].endswith("song.flac")
+
+    # A subsequent standard scan must preserve a completed lossless assessment.
+    scan(library)
+    flac = next(row for row in library.db.list_files()[0] if row["path"].endswith("song.flac"))
+    assert flac["status"] == "consistent"
+
+
+def test_lossless_scan_does_not_prune_lossy_library_records(library):
+    scan(library)
+    before = library.db.list_files()[1]
+    library.manager.start(mode="lossless")
+    library.manager.join(10)
+    assert library.db.list_files()[1] == before

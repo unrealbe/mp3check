@@ -67,6 +67,16 @@ def make_router(get_library):
             raise HTTPException(400, str(exc))
         return get_library().manager.status()
 
+    @router.post("/scan/lossless", status_code=202)
+    def start_lossless_scan(body: ScanRequest | None = None):
+        try:
+            get_library().manager.start(body.path if body else None, mode="lossless")
+        except ScanBusy as exc:
+            raise HTTPException(409, str(exc))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        return get_library().manager.status()
+
     @router.post("/scan/pause")
     def pause_scan():
         get_library().manager.pause()
@@ -85,6 +95,12 @@ def make_router(get_library):
     @router.get("/scan")
     def scan_status():
         return get_library().manager.status()
+
+    @router.get("/scan/errors")
+    def scan_errors(limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
+        lib = get_library()
+        rows, total = lib.db.list_files(status="error", sort="path", order="asc", limit=limit, offset=offset)
+        return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, row) for row in rows]}
 
     @router.post("/scan/cancel")
     def cancel_scan():

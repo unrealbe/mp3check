@@ -240,3 +240,34 @@ def test_matching_reported_and_spectral_tier_remains_consistent():
     )
     assert result["status"] == "consistent"
     assert result["estimated_kbps"] == 192
+
+def test_coherent_partial_cliff_can_confirm_transcode_without_precise_bitrate_claim():
+    measurements = {
+        "cutoff_hz": 16_900,
+        "cutoff_stable": False,
+        "valid_segment_ratio": 0.54,
+        "cutoff_spread_hz": 576,
+    }
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "likely_transcoded"
+    assert result["estimated_kbps"] == 128
+    assert result["estimate_confidence"] == "low"
+    assert any(f["key"] == "transcode_indicator" for f in result["findings"])
+    assert any(f["key"] == "source_bitrate_confidence" for f in result["findings"])
+
+
+def test_partial_cliff_without_coherent_cutoffs_stays_inconclusive():
+    measurements = {
+        "cutoff_hz": 16_900,
+        "cutoff_stable": False,
+        "valid_segment_ratio": 0.54,
+        "cutoff_spread_hz": 1_800,
+    }
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
