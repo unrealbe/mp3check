@@ -159,7 +159,7 @@ class Database:
             "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
             "WHERE files.path >= ? AND files.path < ? "
             "AND files.status='likely_transcoded' AND reviews.path IS NULL",
-            (prefix, prefix + "\\uffff"),
+            (prefix, prefix + "\uffff"),
         )
         accepted_at = now()
         with self._lock:
