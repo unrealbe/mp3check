@@ -72,7 +72,7 @@ def parse_eac_log(content: str):
             current["accuraterip_lookup"] = "not_fully_looked_up"
         elif re.search(r"\bCopy OK\b", line, re.IGNORECASE):
             current["copy_ok"] = True
-        quality = re.search(r"Track quality\s+([0-9.]+)\s*%", line, re.IGNORECASE)
+        quality = re.search(r"Track quality\s+(100(?:\.0)?|[0-9]{1,2}(?:\.[0-9]{1,2})?)\s*%", line, re.IGNORECASE)
         if quality:
             current["track_quality"] = float(quality.group(1))
         test_crc = re.search(r"Test CRC\s+([0-9A-F]{8})", line, re.IGNORECASE)
@@ -298,7 +298,7 @@ def make_router(get_library):
         if file_id < 1 or file_id > 9223372036854775807 or not get_library().db.reset_review(file_id): raise HTTPException(404, "Unknown file id")
         return {"accepted": False}
     @router.get("/reviews/transcodes")
-    def verified_transcodes(limit: int = Query(5000, ge=1, le=10000), offset: int = Query(0, ge=0)):
+    def verified_transcodes(limit: int = Query(50, ge=1, le=10000), offset: int = Query(0, ge=0)):
         lib = get_library()
         rows, total = lib.db.list_verified_transcodes(limit, offset)
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, row) for row in rows]}
