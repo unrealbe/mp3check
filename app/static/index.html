@@ -231,7 +231,7 @@ async function libLoadEacLogs(){
  libEacPath=requestedPath;
  if(!d.total){box.hidden=true;return}
  box.hidden=false;$('lib-eac-count').textContent=d.total+' log(s)';
- $('lib-eac-content').innerHTML=d.logs.map(log=>'<section class="lib-eac-log"><strong>'+esc(log.filename)+'</strong><p>'+log.accurately_ripped+' accurately ripped · '+log.not_fully_looked_up+' not fully looked up · '+log.copy_ok+'/'+log.track_count+' Copy OK · '+log.matching_test_copy_crc+'/'+log.track_count+' matching CRCs · '+log.track_quality_100+'/'+log.track_count+' at 100% quality · '+(log.no_errors_reported?'no errors reported':'errors not explicitly ruled out')</p><p class="muted">'+esc(log.interpretation)+'</p><details><summary>Track-by-track results</summary><ul>'+log.tracks.map(t=>'<li>Track '+t.track+': '+(t.accurate_rip?'AccurateRip match (confidence '+t.accuraterip_confidence+')':t.accuraterip_lookup==='not_fully_looked_up'?'Not verified by AccurateRip':'No AccurateRip match reported')+' · '+(t.copy_ok?'Copy OK':'Copy status not reported')+' · CRC '+(t.crc_match===true?'matches':t.crc_match===false?'differs':'not compared')+' · quality '+(t.track_quality===null?'—':t.track_quality+'%')+'</li>').join('')+'</ul></details></section>').join('');
+ $('lib-eac-content').innerHTML=d.logs.map(log=>'<section class="lib-eac-log"><strong>'+esc(log.filename)+'</strong><p>'+log.accurately_ripped+' accurately ripped · '+log.not_fully_looked_up+' not fully looked up · '+(log.not_verified||0)+' not verified · '+(log.not_found||0)+' not found · '+log.copy_ok+'/'+log.track_count+' Copy OK · '+log.matching_test_copy_crc+'/'+log.track_count+' matching CRCs · '+log.track_quality_100+'/'+log.track_count+' at 100% quality · '+(log.no_errors_reported?'no errors reported':'errors not explicitly ruled out')</p><p class="muted">'+esc(log.interpretation)+'</p><details><summary>Track-by-track results</summary><ul>'+log.tracks.map(t=>'<li>Track '+t.track+': '+(t.accurate_rip===true?'AccurateRip match (confidence '+t.accuraterip_confidence+')':t.accurate_rip===false&&t.accuraterip_confidence!==null?'Not verified by AccurateRip (confidence '+t.accuraterip_confidence+')':t.accuraterip_lookup==='not_fully_looked_up'?'Not fully looked up by AccurateRip':t.accuraterip_lookup==='not_found'?'Not found in AccurateRip database':'No AccurateRip result reported')+' · '+(t.copy_ok?'Copy OK':'Copy status not reported')+' · CRC '+(t.crc_match===true?'matches':t.crc_match===false?'differs':'not compared')+' · quality '+(t.track_quality===null?'—':t.track_quality+'%')+'</li>').join('')+'</ul></details></section>').join('');
 }
 async function libLoadFiles(){
  try{await libLoadEacLogs()}catch(err){libShowError(err)}
@@ -273,25 +273,30 @@ async function libAdvanceReviewQueue(forceNext=false,fromPath=libFolderPath){
  return true;
 }
 async function libLoadVerifiedTranscodes(){
-  const d=await libRequest('/api/library/reviews/transcodes?limit=10000&offset=0'),list=$('lib-verified-list');
-  const total=Number(d.total||0);
-  $('lib-verified-count').textContent=total+' tracks';
-  if(!d.items.length){list.innerHTML='<div class="lib-empty">No manually confirmed transcodes yet.</div>';return}
-  const groups=new Map();
-  for(const x of d.items){
-   const path=String(x.path||''),slash=path.lastIndexOf('/'),folder=slash>=0?path.slice(0,slash):'Music library';
-   if(!groups.has(folder))groups.set(folder,[]);
-   groups.get(folder).push(x);
+  const list=$('lib-verified-list'),pageSize=500;
+  const first=await libRequest('/api/library/reviews/transcodes?limit='+pageSize+'&offset=0');
+  const total=Number(first.total||0),items=[...(first.items||[])];
+  for(let offset=items.length;offset<total;offset+=pageSize){
+   const page=await libRequest('/api/library/reviews/transcodes?limit='+pageSize+'&offset='+offset);
+   if(!page.items||!page.items.length)break;
+   items.push(...page.items);
   }
-  const sorted=[...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0],undefined,{sensitivity:'base'}));
-  list.innerHTML=sorted.map(([folder,tracks])=>{
-   const rows=tracks.map(x=>{
+  $('lib-verified-count').textContent=total+' tracks';
+  if(!items.length){list.innerHTML='<div class="lib-empty">No manually confirmed transcodes yet.</div>';return}
+  const groups=new Map();
+  for(const x of items){
+   const path=String(x.path||''),slash=path.lastIndexOf('/'),folderPath=slash>=0?path.slice(0,slash):'',folderLabel=folderPath||'Music library';
+   if(!groups.has(folderPath))groups.set(folderPath,{label:folderLabel,tracks:[]});
+   groups.get(folderPath).tracks.push(x);
+  }
+  const sorted=[...groups.entries()].sort((a,b)=>a[1].label.localeCompare(b[1].label,undefined,{sensitivity:'base'}));
+  list.innerHTML=sorted.map(([folderPath,group])=>{
+   const rows=group.tracks.map(x=>{
     const name=String(x.path||'').split('/').pop();
     return '<div class="lib-verified-row"><div class="lib-verified-path">'+esc(name)+'<span class="lib-verified-meta">Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Estimated '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div></div>';
    }).join('');
-   return '<details class="lib-verified-folder"><summary>'+esc(folder)+' · '+tracks.length+' tracks</summary><div class="lib-verified-folder-content">'+rows+'<button type="button" class="lib-verified-open" data-lib-open-folder="'+esc(folder==='Music library'?'':folder)+'">Open folder</button></div></details>';
+   return '<details class="lib-verified-folder"><summary>'+esc(group.label)+' · '+group.tracks.length+' tracks</summary><div class="lib-verified-folder-content">'+rows+'<button type="button" class="lib-verified-open" data-lib-open-folder="'+esc(folderPath)+'">Open folder</button></div></details>';
   }).join('');
-  if(total>d.items.length)list.insertAdjacentHTML('beforeend','<div class="muted">Showing '+d.items.length+' of '+total+' confirmed tracks.</div>');
  }
 async function libLoadFolders(){
  const q=new URLSearchParams({path:libFolderPath});
