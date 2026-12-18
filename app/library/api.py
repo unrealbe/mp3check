@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -36,6 +37,61 @@ class FolderReviewRequest(BaseModel):
 class ReviewDecisionRequest(BaseModel):
     decision: Literal["indeed_transcode", "not_a_transcode"]
 
+
+
+
+def parse_eac_log(content: str):
+    """Extract conservative, human-readable rip evidence from an EAC extraction log."""
+    tracks = []
+    current = None
+    for line in content.splitlines():
+        match = re.match(r"^\s*Track\s+(\d+)\s*$", line, re.IGNORECASE)
+        if match:
+            if current:
+                tracks.append(current)
+            current = {
+                "track": int(match.group(1)),
+                "accurate_rip": None,
+                "accuraterip_confidence": None,
+                "accuraterip_lookup": "not_reported",
+                "copy_ok": False,
+                "track_quality": None,
+                "copy_crc": None,
+            }
+            continue
+        if current is None:
+            continue
+        accurate = re.search(r"Accurately ripped\s*\(confidence\s+(\d+)\)", line, re.IGNORECASE)
+        if accurate:
+            current["accurate_rip"] = True
+            current["accuraterip_confidence"] = int(accurate.group(1))
+            current["accuraterip_lookup"] = "matched"
+        elif "not fully ripped for AccurateRip lookup" in line:
+            current["accuraterip_lookup"] = "not_fully_looked_up"
+        elif re.search(r"\bCopy OK\b", line, re.IGNORECASE):
+            current["copy_ok"] = True
+        quality = re.search(r"Track quality\s+([0-9.]+)\s*%", line, re.IGNORECASE)
+        if quality:
+            current["track_quality"] = float(quality.group(1))
+        crc = re.search(r"Copy CRC\s+([0-9A-F]{8})", line, re.IGNORECASE)
+        if crc:
+            current["copy_crc"] = crc.group(1).upper()
+    if current:
+        tracks.append(current)
+    summary = {
+        "track_count": len(tracks),
+        "accurately_ripped": sum(x["accurate_rip"] is True for x in tracks),
+        "not_fully_looked_up": sum(x["accuraterip_lookup"] == "not_fully_looked_up" for x in tracks),
+        "copy_ok": sum(x["copy_ok"] for x in tracks),
+        "track_quality_100": sum(x["track_quality"] == 100.0 for x in tracks),
+        "tracks": tracks,
+    }
+    summary["interpretation"] = (
+        "AccurateRip matches verify only the tracks with a reported confidence value. "
+        "Tracks not fully looked up are unverified, not failed. Copy OK and track quality are EAC extraction results, "
+        "not proof that the audio was never transcoded before the CD rip."
+    )
+    return summary
 
 def _item(lib, row):
     p = Path(row["path"])
@@ -162,6 +218,35 @@ def make_router(get_library):
             except ValueError: continue
             items.append(album)
         return {"items": items, "total": len(items)}
+
+
+    @router.get("/folders/eac-logs")
+    def folder_eac_logs(path: str = Query(default="")):
+        lib = get_library()
+        try:
+            target = lib.manager._resolve(path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc))
+        if not target.is_dir():
+            raise HTTPException(400, "Choose a folder inside the music library")
+        logs = []
+        for candidate in sorted(target.iterdir(), key=lambda p: p.name.casefold()):
+            if not candidate.is_file() or candidate.suffix.lower() != ".log" or candidate.is_symlink():
+                continue
+            try:
+                if candidate.stat().st_size > 2 * 1024 * 1024:
+                    continue
+                raw = candidate.read_bytes()
+                try:
+                    content = raw.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    content = raw.decode("cp1252", errors="replace")
+            except OSError:
+                continue
+            parsed = parse_eac_log(content)
+            parsed["filename"] = candidate.name
+            logs.append(parsed)
+        return {"path": path, "logs": logs, "total": len(logs)}
 
     @router.post("/folders/accept-transcodes")
     def accept_folder_transcodes(body: FolderTranscodesRequest):
