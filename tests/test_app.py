@@ -302,6 +302,15 @@ def test_mp3_mode_fallback_does_not_inflate_short_stream_with_overlapping_sample
     assert mp3_is_vbr(str(path)) is None
 
 
+def test_mp3_mode_fallback_does_not_skip_vbr_between_overlapping_windows(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "short-late-vbr.mp3"
+    indexes = [9] * 33 + [8, 10, 7, 10] + [9] * 63
+    path.write_bytes(b"".join(_mpeg1_layer3_frame(index) for index in indexes))
+    assert mp3_is_vbr(str(path)) is True
+
+
 def test_probe_timeout_is_reported_as_gateway_timeout(monkeypatch):
     from app import main
     from fastapi import HTTPException
