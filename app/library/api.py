@@ -24,6 +24,10 @@ class AlbumAcceptRequest(BaseModel):
     decision: Literal["indeed_transcode", "not_a_transcode"]
 
 
+class FolderTranscodesRequest(BaseModel):
+    path: str
+
+
 class ReviewDecisionRequest(BaseModel):
     decision: Literal["indeed_transcode", "not_a_transcode"]
 
@@ -137,6 +141,17 @@ def make_router(get_library):
             except ValueError: continue
             items.append(album)
         return {"items": items, "total": len(items)}
+
+    @router.post("/folders/accept-transcodes")
+    def accept_folder_transcodes(body: FolderTranscodesRequest):
+        lib = get_library()
+        try:
+            target = lib.manager._resolve(body.path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc))
+        if not target.is_dir():
+            raise HTTPException(400, "Choose a folder inside the music library")
+        return {"accepted": lib.db.accept_folder_transcodes(str(target))}
 
     @router.post("/albums/accept")
     def accept_album(body: AlbumAcceptRequest):
