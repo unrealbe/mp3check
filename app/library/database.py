@@ -228,7 +228,10 @@ class Database:
         where = " FROM files JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE reviews.decision='indeed_transcode'"
         total = self._all("SELECT COUNT(*) AS n" + where)[0]["n"]
         rows = self._all(
-            "SELECT " + COLUMNS + where + " ORDER BY reviews.accepted_at DESC, files.path COLLATE NOCASE LIMIT ? OFFSET ?",
+            "SELECT files.id, files.path, files.size, files.status, files.reported_kbps, files.estimated_kbps, "
+            "files.cutoff_hz, files.codec, files.vbr, files.sample_rate, files.duration, files.analyzed_at, "
+            "files.error, 1 AS accepted, reviews.decision AS review_decision" + where
+            + " ORDER BY reviews.accepted_at DESC, files.path COLLATE NOCASE LIMIT ? OFFSET ?",
             (limit, offset),
         )
         return rows, total
