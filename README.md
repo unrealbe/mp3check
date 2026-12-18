@@ -85,7 +85,7 @@ The current bitrate indication is based on measured cutoffs from **LAME constant
 - The current calibration cannot reliably distinguish every neighbouring bitrate tier; in particular, 96/112 kbps and 224/256 kbps have similar measured cutoffs.
 - AAC, Opus and lossless files are not assigned an MP3 source-bitrate estimate.
 - A full-band spectrum does not prove that a file is lossless.
-- Analysis is limited to the first 120 seconds of each file. A stable cutoff requires at least four confirming 20-second segments, or all available segments when fewer than four exist. This improves confidence in temporal consistency but does not replace validation against a broad labelled corpus.
+- Analysis is limited to the first 120 seconds of each file. A stable cutoff requires at least four confirming 20-second segments, or all available segments when fewer than four exist. For example, a five-segment sample can pass with four confirming segments. This improves confidence in temporal consistency but does not replace validation against a broad labelled corpus.
 
 The project includes controlled test tooling, but its calibration has not yet been validated against a sufficiently broad real-world corpus. Treat results as useful leads for review—not as definitive proof. False accusations of transcoding are worse than an inconclusive result, so the tool is intentionally conservative.
 
