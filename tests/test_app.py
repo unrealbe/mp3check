@@ -386,3 +386,43 @@ def test_timeout_environment_variables_are_wired_to_production_constants(monkeyp
         # Restore module-level constants as well as the environment. Other tests
         # may call probe()/decode() and must see the real process configuration.
         importlib.reload(main)
+
+
+
+def test_long_track_sampling_windows_cover_full_duration_evenly():
+    from app.main import sample_windows
+
+    assert sample_windows(90) == []
+    windows = sample_windows(402.332)
+    assert len(windows) == 6
+    assert windows[0][0] == 0
+    assert windows[-1][1] == pytest.approx(402.332)
+    assert all(end - start == pytest.approx(20.0) for start, end in windows)
+    gaps = [windows[i + 1][0] - windows[i][1] for i in range(len(windows) - 1)]
+    assert max(gaps) - min(gaps) < 0.01
+
+
+def test_long_track_decode_uses_six_seeked_windows(monkeypatch):
+    import numpy as np
+    from app import main
+
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(
+            returncode=0,
+            stdout=np.zeros(main.N_FFT * 4, dtype=np.float32).tobytes(),
+        )
+
+    monkeypatch.setattr(main.subprocess, "run", fake_run)
+    main.decode("long-track.mp3", 44_100, duration=402.332)
+
+    command = calls[0]
+    assert command.count("-i") == 6
+    assert command.count("-ss") == 6
+    assert "-filter_complex" in command
+    graph = command[command.index("-filter_complex") + 1]
+    assert graph.count("atrim=duration=20.000") == 6
+    assert "concat=n=6" in graph
+    assert "-t" not in command
