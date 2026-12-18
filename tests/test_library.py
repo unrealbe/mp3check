@@ -148,6 +148,9 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     assert overview["last_scan"]["state"] == "done"
     items = client.get("/api/library/files", params={"sort": "suspicion"}).json()
     assert items["total"] == 3 and items["items"][0]["path"] == "A/fake.mp3"
+    # The root folder is represented by an omitted or empty path query parameter.
+    assert client.get("/api/library/files", params={"path": "", "limit": 50}).json()["total"] == 3
+    assert client.get("/api/library/files", params={"path": "   ", "limit": 50}).json()["total"] == 3
     assert items["items"][0]["reported_bitrate_kbps"] == 320
     assert items["items"][0]["estimated_source_bitrate_kbps"] == 128
     only = client.get("/api/library/files", params={"status": "not_analyzed", "q": "song"}).json()
