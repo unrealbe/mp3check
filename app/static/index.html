@@ -136,7 +136,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  </div>
  <details id="lib-folder-browser"><summary>Music library folders</summary><div id="lib-folders">
   <div id="lib-breadcrumb"><button type="button" data-lib-path="">Music library</button></div>
-  <div id="lib-folder-actions"><span class="scope" id="lib-folder-action-scope">Select a folder to enable folder-wide review actions.</span><button id="lib-bulk-transcodes" type="button" disabled>Mark all transcodes in this folder</button><button id="lib-bulk-false-positives" type="button" disabled>Mark all as not a transcode</button></div>
+  <div id="lib-folder-actions" hidden><span class="scope" id="lib-folder-action-scope">Select a folder to enable folder-wide review actions.</span><button id="lib-bulk-transcodes" type="button" disabled>Mark all transcodes in this folder</button><button id="lib-bulk-false-positives" type="button" disabled>Mark all as not a transcode</button></div>
   <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
   <div id="lib-folder-note"><span class="lib-dot green" style="display:inline-block;vertical-align:middle"></span> Green: no suspect files after a complete scan · <span class="lib-dot red" style="display:inline-block;vertical-align:middle"></span> Red: at least one likely transcode · <span class="lib-dot orange" style="display:inline-block;vertical-align:middle"></span> Orange: scan incomplete or uncertain results. Counts show indexed files only.</div>
  </div></details>
@@ -330,6 +330,7 @@ async function libLoadFolders(){
  const parts=libFolderPath?libFolderPath.split('/').filter(Boolean):[];
  $('lib-breadcrumb').innerHTML='<button type="button" data-lib-path="">Music library</button>'+parts.map((part,i)=>'<span class="muted">/</span><button type="button" data-lib-path="'+esc(parts.slice(0,i+1).join('/'))+'">'+esc(part)+'</button>').join('');
  const scoped=Boolean(libFolderPath);
+ $('lib-folder-actions').hidden=!scoped;
  $('lib-folder-action-scope').textContent=scoped?'Bulk actions apply to: '+libFolderPath:'Select a folder to enable folder-wide review actions.';
  $('lib-bulk-transcodes').disabled=!scoped;
  $('lib-bulk-false-positives').disabled=!scoped;
