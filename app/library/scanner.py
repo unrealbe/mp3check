@@ -344,17 +344,21 @@ class ScanManager:
                         except FileNotFoundError:
                             # The file disappeared during analysis. Do not store an
                             # error or checkpoint it: a completed scan should prune
-                            # its stale database row.
-                            self._inc("skipped")
-                            self._inc("done")
+                            # its stale database row. A checkpointed file is already
+                            # included in the persisted counters.
+                            if not already:
+                                self._inc("skipped")
+                                self._inc("done")
                             continue
                         except Exception as exc:
                             self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc))
                             self._inc("errors")
                 except FileNotFoundError:
                     # Disappeared after directory enumeration but before stat.
-                    self._inc("skipped")
-                    self._inc("done")
+                    # Do not count a file again when resuming an existing checkpoint.
+                    if not already:
+                        self._inc("skipped")
+                        self._inc("done")
                     continue
                 except OSError as exc:
                     final = "error"
