@@ -925,3 +925,27 @@ def test_overview_review_counts_ignore_stale_file_metadata(library):
     assert counts["likely_transcoded"] == 1
     refreshed = library.db.get(fake["id"])
     assert refreshed["review_decision"] is None
+
+
+def test_scanner_rejects_fifo_without_calling_analyzer(tmp_path):
+    import os
+
+    root = tmp_path / "music"
+    root.mkdir()
+    fifo = root / "pipe.mp3"
+    os.mkfifo(fifo)
+    calls = []
+
+    lib = build_library(
+        root, ":memory:",
+        lambda path: calls.append(path) or fake_result(path),
+        lambda path: b"", version="v1",
+    )
+    state = scan(lib)
+
+    assert state["state"] == "done"
+    assert state["errors"] == 1
+    assert calls == []
+    row = lib.db.list_files()[0][0]
+    assert row["status"] == "error"
+    assert "non-regular file" in row["error"]
