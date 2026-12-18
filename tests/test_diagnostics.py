@@ -25,7 +25,7 @@ def test_ffmpeg_decode_error_includes_stderr(monkeypatch, tmp_path):
         lambda *args, **kwargs: SimpleNamespace(returncode=1, stderr=diagnostic, stdout=b""),
     )
     with pytest.raises(HTTPException) as exc:
-        main.decode(str(tmp_path / "broken.flac"), 44100)
+        main.decode(str(tmp_path / "broken.flac"), 44100, 60)
     assert "invalid frame header" in str(exc.value.detail)
     assert "FFmpeg decode failed (exit code 1)" in str(exc.value.detail)
 
