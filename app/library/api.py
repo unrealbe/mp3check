@@ -56,7 +56,9 @@ def parse_eac_log(content: str):
                 "accuraterip_lookup": "not_reported",
                 "copy_ok": False,
                 "track_quality": None,
+                "test_crc": None,
                 "copy_crc": None,
+                "crc_match": None,
             }
             continue
         if current is None:
@@ -73,9 +75,14 @@ def parse_eac_log(content: str):
         quality = re.search(r"Track quality\s+([0-9.]+)\s*%", line, re.IGNORECASE)
         if quality:
             current["track_quality"] = float(quality.group(1))
+        test_crc = re.search(r"Test CRC\s+([0-9A-F]{8})", line, re.IGNORECASE)
+        if test_crc:
+            current["test_crc"] = test_crc.group(1).upper()
         crc = re.search(r"Copy CRC\s+([0-9A-F]{8})", line, re.IGNORECASE)
         if crc:
             current["copy_crc"] = crc.group(1).upper()
+        if current["test_crc"] and current["copy_crc"]:
+            current["crc_match"] = current["test_crc"] == current["copy_crc"]
     if current:
         tracks.append(current)
     summary = {
@@ -84,6 +91,8 @@ def parse_eac_log(content: str):
         "not_fully_looked_up": sum(x["accuraterip_lookup"] == "not_fully_looked_up" for x in tracks),
         "copy_ok": sum(x["copy_ok"] for x in tracks),
         "track_quality_100": sum(x["track_quality"] == 100.0 for x in tracks),
+        "matching_test_copy_crc": sum(x["crc_match"] is True for x in tracks),
+        "no_errors_reported": "No errors occurred" in content,
         "tracks": tracks,
     }
     summary["interpretation"] = (
