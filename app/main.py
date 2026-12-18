@@ -370,6 +370,11 @@ def analyze_path(path):
             "message": assessment["explanation"]}
 
 
+# The library scanner uses an O_NOFOLLOW descriptor and passes its stable
+# /proc/<pid>/fd/<n> path to the production analyzer.
+analyze_path.supports_open_fd = True
+
+
 def spectrogram_png(path):
     info, S, measurements, _ = _analyze_core(path)
     return base64.b64decode(render(S, info["sample_rate"], measurements["cutoff_hz"]))
