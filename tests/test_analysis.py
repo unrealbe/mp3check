@@ -305,6 +305,22 @@ def test_two_tier_upward_mismatch_remains_likely_transcoded():
     assert result["estimated_kbps"] == 128
 
 
+def test_reported_lower_bitrate_with_wide_cutoff_spread_has_no_profile_estimate():
+    # Real NAS pattern: Kutschurft reports 256 kbps, median cutoff near
+    # 20.1 kHz, but the interquartile spread is too wide (668 Hz) for a
+    # reliable LAME CBR profile indication.
+    measurements = _mp3_measurements(20_100)
+    measurements["cutoff_spread_hz"] = 668
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 256, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert any(f["key"] == "spectral_profile_unstable" for f in result["findings"])
+    assert "not evidence of a transcode" in result["explanation"]
+
+
 def test_reported_bitrate_below_spectral_indication_is_inconclusive():
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 132, "vbr": False, "sample_rate": 44_100},
