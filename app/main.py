@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -351,6 +352,20 @@ def get_library():
                 )
     return _library_instance
 
+
+def _resume_interrupted_scan():
+    """Recover an active scan after an unclean process/container shutdown."""
+    library = get_library()
+    try:
+        if library.manager.auto_resume_interrupted():
+            logging.getLogger(__name__).info("Automatically resumed interrupted library scan")
+    except Exception:
+        # Keep the application available if the library bind mount is temporarily
+        # unavailable or the saved scan target no longer exists.
+        logging.getLogger(__name__).exception("Could not automatically resume interrupted library scan")
+
+
+app.add_event_handler("startup", _resume_interrupted_scan)
 
 app.include_router(make_library_router(get_library))
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))
