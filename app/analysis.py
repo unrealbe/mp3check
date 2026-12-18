@@ -160,17 +160,30 @@ def assess_file(info: dict, measurements: dict) -> dict:
     findings = []
 
     if cutoff is None:
-        findings.append({
-            "key": "spectral_cutoff",
-            "label": "No encoder-style high-frequency cliff detected",
-            "level": "neutral",
-            "detail": "The sampled spectrum did not contain a steep, sustained drop matching the detector's criteria. This does not prove lossless or original-quality audio.",
-        })
+        if info.get("lossless"):
+            findings.append({
+                "key": "lossless_interpretation",
+                "label": "Lossless file — source history unknown",
+                "level": "neutral",
+                "detail": "No encoder-style high-frequency cliff was detected. This cannot establish whether the file is a secure CD rip or whether it was previously encoded from lossy audio.",
+            })
+            explanation = (
+                "This lossless file has no detected encoder-style spectral cliff, but spectral analysis cannot establish its rip quality or encoding history. "
+                "An Exact Audio Copy log and AccurateRip result, if available, are more relevant evidence for a CD rip."
+            )
+        else:
+            findings.append({
+                "key": "spectral_cutoff",
+                "label": "No encoder-style high-frequency cliff detected",
+                "level": "neutral",
+                "detail": "The sampled spectrum did not contain a steep, sustained drop matching the detector's criteria. This does not prove lossless or original-quality audio.",
+            })
+            explanation = "No clear encoder-style spectral cliff was detected. There is not enough evidence to infer the source bitrate."
         return {
             "status": "inconclusive",
             "estimated_kbps": None,
             "findings": findings,
-            "explanation": "No clear encoder-style spectral cliff was detected. There is not enough evidence to infer the source bitrate.",
+            "explanation": explanation,
         }
 
     findings.append({
