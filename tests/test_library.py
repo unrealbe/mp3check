@@ -640,11 +640,10 @@ def test_parse_eac_log_ignores_malformed_track_quality():
     assert report["copy_ok"] == 1
 
 
-def test_scan_eta_preserves_low_throughput_precision(library):
-    import time
-
+def test_scan_eta_preserves_low_throughput_precision(library, monkeypatch):
+    monkeypatch.setattr("app.library.scanner.time.monotonic", lambda: 1100.0)
     library.manager._state.update(state="running", total=100, done=2)
-    library.manager._eta_started = time.monotonic() - 1000
+    library.manager._eta_started = 100.0
     library.manager._eta_start_done = 0
     status = library.manager.status()
     assert status["files_per_second"] == 0.002
@@ -676,6 +675,33 @@ Track  2
     assert report["tracks"][0]["accurate_rip"] is None
     assert report["tracks"][1]["accuraterip_confidence"] == 1
     assert report["tracks"][0]["crc_match"] is True
+
+
+
+def test_parse_eac_log_preserves_negative_accuraterip_confidence():
+    report = parse_eac_log("""EAC extraction logfile
+Track 1
+    Cannot be verified as accurate (confidence 3)
+    Copy OK
+Track 2
+    Not found in AccurateRip database
+    Copy OK
+""")
+    first, second = report["tracks"]
+    assert first["accurate_rip"] is False
+    assert first["accuraterip_confidence"] == 3
+    assert first["accuraterip_lookup"] == "not_verified"
+    assert report["not_verified"] == 1
+    assert second["accurate_rip"] is False
+    assert second["accuraterip_lookup"] == "not_found"
+    assert report["not_found"] == 1
+
+
+def test_eac_log_endpoint_skips_files_over_two_mib(library, client):
+    touch(library.root / "A" / "oversized.log", b"x" * (2 * 1024 * 1024 + 1))
+    response = client.get("/api/library/folders/eac-logs", params={"path": "A"})
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
 
 
 def test_eac_log_endpoint_reads_only_logs_in_selected_folder(library, client):
