@@ -533,3 +533,35 @@ def test_lossless_scan_does_not_prune_lossy_library_records(library):
     library.manager.start(mode="lossless")
     library.manager.join(10)
     assert library.db.list_files()[1] == before
+
+
+def test_bulk_folder_false_positive_marks_unreviewed_suspect_and_inconclusive_only(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    touch(library.root / "Outside" / "outside_fake.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    inconclusive = next(row for row in rows if row["status"] == "inconclusive")
+    assert client.post(
+        f"/api/library/files/{suspect['id']}/accept",
+        json={"decision": "indeed_transcode"},
+    ).status_code == 200
+    result = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "not_a_transcode"},
+    )
+    assert result.status_code == 200
+    assert result.json() == {"accepted": 1, "decision": "not_a_transcode"}
+    assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "indeed_transcode"
+    assert client.get(f"/api/library/files/{inconclusive['id']}").json()["review_decision"] == "not_a_transcode"
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "not_a_transcode"},
+    ).json()["accepted"] == 0
+    outside = next(row for row in client.get("/api/library/files", params={"path": "Outside"}).json()["items"] if row["path"] == "Outside/outside_fake.mp3")
+    assert outside["review_accepted"] is False
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": "../..", "decision": "not_a_transcode"},
+    ).status_code == 400
