@@ -137,7 +137,7 @@ def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
 
                 position = first_pos
                 collected = 0
-                while collected < frames_per_window and position not in seen_positions:
+                while collected < frames_per_window and position < file_size:
                     f.seek(position)
                     header = _mp3_frame_header(f.read(4))
                     if (
@@ -147,9 +147,10 @@ def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
                         or position + header["frame_length"] > file_size
                     ):
                         break
-                    seen_positions.add(position)
-                    bitrates.append(header["bitrate_index"])
-                    collected += 1
+                    if position not in seen_positions:
+                        seen_positions.add(position)
+                        bitrates.append(header["bitrate_index"])
+                        collected += 1
                     position += header["frame_length"]
             return bitrates
     except OSError:
