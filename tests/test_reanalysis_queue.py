@@ -1,0 +1,210 @@
+from pathlib import Path
+
+from app.library.database import Database
+
+
+def _result(status="consistent"):
+    return {
+        "status": status,
+        "claimed_kbps": 320,
+        "estimated_kbps": None,
+        "cutoff_hz": 20000,
+        "codec": "mp3",
+        "vbr": False,
+        "sample_rate": 44100,
+        "duration": 12.0,
+    }
+
+
+def test_outdated_count_and_folder_selection_exclude_pending_lossless(tmp_path):
+    db = Database(tmp_path / "library.db")
+    old = "old-version"
+    current = "new-version"
+    db.save_result("/music/a.mp3", 100, 1, old, _result())
+    db.save_result("/music/album/b.mp3", 100, 1, old, _result("inconclusive"))
+    db.save_pending_lossless("/music/album/c.flac", 100, 1, old)
+
+    assert db.outdated_count(current) == 2
+    assert [r["path"] for r in db.outdated_files(current, "/music/album")] == [
+        "/music/album/b.mp3"
+    ]
+
+
+def test_reanalysis_queue_is_persistent_and_keeps_manual_review(tmp_path):
+    path = tmp_path / "library.db"
+    db = Database(path)
+    db.save_result("/music/a.mp3", 100, 1, "old-version", _result("inconclusive"))
+    row = db._all("SELECT id FROM files WHERE path=?", ("/music/a.mp3",))[0]
+    assert db.accept_file(row["id"], "not_a_transcode")
+
+    queued = db.outdated_files("new-version")
+    run_id = db.start_reanalysis("new-version", "/music", queued)
+    pending = db.reanalysis_pending(run_id)
+    assert len(pending) == 1
+    assert pending[0]["path"] == "/music/a.mp3"
+
+    db.save_result("/music/a.mp3", 100, 1, "new-version", _result("consistent"))
+    db.finish_reanalysis_item(run_id, pending[0]["file_id"], "success")
+    db.finish_reanalysis(run_id, "paused")
+
+    reopened = Database(path)
+    saved = reopened.reanalysis_run(run_id)
+    assert saved["state"] == "paused"
+    assert saved["done"] == 1
+    assert reopened.reanalysis_pending(run_id) == []
+    reviewed = reopened.get(row["id"])
+    assert reviewed["review_decision"] == "not_a_transcode"
+
+
+def test_reanalysis_run_can_be_resumed_without_requeueing_completed_files(tmp_path):
+    db = Database(tmp_path / "library.db")
+    for name in ("one.mp3", "two.mp3"):
+        db.save_result(f"/music/{name}", 100, 1, "old-version", _result())
+    run_id = db.start_reanalysis("new-version", "/music", db.outdated_files("new-version"))
+    first = db.reanalysis_pending(run_id)[0]
+    db.finish_reanalysis_item(run_id, first["file_id"], "success")
+    db.finish_reanalysis(run_id, "interrupted")
+    db.resume_reanalysis(run_id)
+
+    remaining = db.reanalysis_pending(run_id)
+    assert len(remaining) == 1
+    assert remaining[0]["path"] != first["path"]
+    assert db.reanalysis_run(run_id)["state"] == "running"
+
+
+def test_outdated_count_includes_null_status_but_excludes_pending_lossless(tmp_path):
+    db = Database(tmp_path / "library.db")
+    db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status) VALUES(?,?,?,?,?)",
+        ("/music/unknown.mp3", 10, 1, None, None),
+    )
+    db.save_pending_lossless("/music/pending.flac", 10, 1, "old-version")
+    assert db.outdated_count("current") == 1
+    assert [r["path"] for r in db.outdated_files("current")] == ["/music/unknown.mp3"]
+
+
+def test_stopping_paused_reanalysis_is_terminal(tmp_path):
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+
+    db = Database(tmp_path / "library.db")
+    db.save_result("/music/a.mp3", 100, 1, "old-version", _result())
+    run_id = db.start_reanalysis("new-version", "/music", db.outdated_files("new-version"))
+    db.finish_reanalysis(run_id, "paused")
+
+    manager = ReanalysisManager(db, SimpleNamespace(), tmp_path, lambda path: _result(), lambda: "new-version")
+    assert manager.cancel()["state"] == "stopped"
+    assert db.latest_active_reanalysis() is None
+
+
+def test_new_reanalysis_is_rejected_while_previous_queue_is_paused(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    import pytest
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ScanBusy
+
+    db = Database(tmp_path / "library.db")
+    db.save_result("/music/a.mp3", 100, 1, "old-version", _result())
+    run_id = db.start_reanalysis("new-version", "/music", db.outdated_files("new-version"))
+    db.finish_reanalysis(run_id, "paused")
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    manager = ReanalysisManager(db, scanner, tmp_path, lambda path: _result(), lambda: "new-version")
+    with pytest.raises(ScanBusy):
+        manager.start()
+    assert db.latest_active_reanalysis()["id"] == run_id
+
+
+def test_reanalysis_uses_open_descriptor_and_preserves_review(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+
+    root = tmp_path / "music"
+    root.mkdir()
+    track = root / "track.mp3"
+    track.write_bytes(b"test audio bytes")
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(track), track.stat().st_size, track.stat().st_mtime_ns,
+                   "old-version", _result("inconclusive"))
+    row = db._all("SELECT id FROM files WHERE path=?", (str(track),))[0]
+    assert db.accept_file(row["id"], "not_a_transcode")
+
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    seen = []
+    def analyze(path):
+        assert str(path).startswith("/proc/") and "/fd/" in str(path)
+        seen.append(Path(path).read_bytes())
+        return _result("consistent")
+
+    manager = ReanalysisManager(db, scanner, root, analyze, lambda: "new-version")
+    manager.start(file_id=row["id"])
+    manager._thread.join(timeout=5)
+
+    assert not manager._thread.is_alive()
+    assert manager.status()["state"] == "done"
+    assert seen == [b"test audio bytes"]
+    refreshed = db.get(row["id"])
+    assert refreshed["analyzer_version"] == "new-version"
+    assert refreshed["review_decision"] == "not_a_transcode"
+
+
+def test_reanalysis_skips_path_replaced_during_analysis(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+
+    root = tmp_path / "music"
+    root.mkdir()
+    track = root / "track.mp3"
+    track.write_bytes(b"original")
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(track), track.stat().st_size, track.stat().st_mtime_ns,
+                   "old-version", _result("inconclusive"))
+    row = db._all("SELECT id FROM files WHERE path=?", (str(track),))[0]
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    def analyze(descriptor):
+        track.unlink()
+        track.write_bytes(b"replacement")
+        return _result("consistent")
+
+    manager = ReanalysisManager(db, scanner, root, analyze, lambda: "new-version")
+    manager.start(file_id=row["id"])
+    manager._thread.join(timeout=5)
+    assert not manager._thread.is_alive()
+    assert manager.status()["skipped"] == 1
+    assert db.get(row["id"])["analyzer_version"] == "old-version"
+
+
+def test_reanalysis_rejects_fifo_without_blocking(tmp_path):
+    import os
+    import threading
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+
+    root = tmp_path / "music"
+    root.mkdir()
+    fifo = root / "pipe.mp3"
+    os.mkfifo(fifo)
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(fifo), 0, fifo.lstat().st_mtime_ns,
+                   "old-version", _result("inconclusive"))
+    row = db._all("SELECT id FROM files WHERE path=?", (str(fifo),))[0]
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    manager = ReanalysisManager(db, scanner, root, lambda path: _result(), lambda: "new-version")
+    manager.start()
+    manager._thread.join(timeout=5)
+    assert not manager._thread.is_alive()
+    assert manager.status()["errors"] == 1
