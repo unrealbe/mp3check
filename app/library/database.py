@@ -186,13 +186,15 @@ class Database:
                 raise
         return len(rows)
 
-    def review_folder_unreviewed(self, folder, decision):
+    def review_folder_unreviewed(self, folder, decision, direct_only=False):
         """Apply a bulk decision to all unreviewed possible transcodes in this folder tree."""
         if decision not in ("indeed_transcode", "not_a_transcode"):
             return 0
         prefix = folder.rstrip("/") + "/"
         statuses = ("likely_transcoded", "inconclusive")
         placeholders = ",".join("?" for _ in statuses)
+        direct_clause = " AND instr(substr(files.path, ?), '/') = 0" if direct_only else ""
+        query_args = (len(prefix), prefix, *statuses, *((len(prefix) + 1,) if direct_only else ()))
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -202,8 +204,8 @@ class Database:
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     f"WHERE substr(files.path, 1, ?) = ? AND files.status IN ({placeholders}) "
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') ""AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
-                    "AND reviews.path IS NULL",
-                    (len(prefix), prefix, *statuses),
+                    f"AND reviews.path IS NULL{direct_clause}",
+                    query_args,
                 ).fetchall()
                 accepted_at = now()
                 self._conn.executemany(
