@@ -576,7 +576,7 @@ def test_scan_eta_uses_full_scan_average_when_resumed_file_has_not_finished(libr
         total=200,
         done=50,
     )
-    library.manager._eta_started = time.monotonic()
+    library.manager._eta_started = float('inf')
     library.manager._eta_start_done = 50
     status = library.manager.status()
     assert status["files_per_second"] == 0.5
