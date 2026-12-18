@@ -209,10 +209,8 @@ def test_startup_lifespan_resumes_interrupted_scan(tmp_path, monkeypatch):
     manager_box = {}
 
     def analyze(path):
-        from pathlib import Path
-        name = Path(path).name
-        calls.append(name)
-        if name == "one.mp3" and len(calls) == 1:
+        calls.append(Path(path).name)
+        if Path(path).name == "one.mp3" and calls.count("one.mp3") == 1:
             manager_box["manager"].pause()
         return {"status": "consistent", "claimed_kbps": 320, "estimated_kbps": 320,
                 "cutoff_hz": 20100, "codec": "mp3", "vbr": False,
@@ -234,7 +232,8 @@ def test_startup_lifespan_resumes_interrupted_scan(tmp_path, monkeypatch):
         restarted.manager.join(10)
         assert restarted.manager.status()["state"] == "done"
         assert restarted.manager.status()["done"] == 2
-        assert calls == ["one.mp3", "two.mp3"]
+
+    assert calls == ["one.mp3", "two.mp3"]
 
 
 def test_startup_lifespan_survives_library_initialization_failure(monkeypatch):
