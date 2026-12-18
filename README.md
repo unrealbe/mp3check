@@ -28,6 +28,7 @@ Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks f
 - **Pause and resume** — scanning progress is checkpointed in SQLite. Scans interrupted by a container restart resume automatically when the music mount is available and non-empty at startup; otherwise they remain interrupted until the mount returns and you resume them manually. Scans you deliberately paused stay paused until you resume them.
 - **Folder-based overview** — browse your library with status indicators and review tracks in their folder context.
 - **Manual review decisions** — mark a suspected file or folder as a confirmed transcode or a false positive without changing the automatic assessment.
+- **Focused review queue** — unsupported VBR MP3s remain visible with their reported average bitrate, but are excluded from manual review because no calibrated VBR profile is available. Existing manual decisions remain intact.
 - **Bulk folder review** — apply review decisions to unreviewed likely-transcoded or inconclusive tracks in a folder and its subfolders; existing review decisions for unchanged files are protected from overwrite.
 - **Verified transcodes** — keep a separate, folder-grouped overview of manually confirmed transcodes.
 - **Lossless workflow** — run a separate analysis pass for FLAC, WAV and other supported lossless formats. This is a separate workflow, not proof of lossy-source provenance.
@@ -86,12 +87,12 @@ The test tooling is available in the repository so that contributors can reprodu
 
 The current bitrate indication is based on measured cutoffs from **LAME constant-bitrate (CBR) MP3 encodes at 44.1 kHz**. It is not a universal encoder detector.
 
-- VBR MP3s (such as LAME V0/V2) and files whose encoding mode cannot be identified are reported as inconclusive.
+- VBR MP3s (such as LAME V0/V2) and files whose encoding mode cannot be identified are reported as inconclusive. Unsupported VBR MP3s are not placed in the manual review queue because the current CBR-only calibration cannot support a useful manual bitrate verdict.
 - Sample rates other than 44.1 kHz are not assigned a LAME CBR bitrate indication.
 - Other encoders, mastering choices, earlier filtering, resampling and source material can affect the spectrum.
 - The current calibration cannot reliably distinguish every neighbouring bitrate tier; in particular, 96/112 kbps and 224/256 kbps have similar measured cutoffs.
 - AAC, Opus and lossless files are not assigned an MP3 source-bitrate estimate.
-- A full-band spectrum does not prove that a file is lossless.
+- A full-band spectrum does not prove that a file is lossless. For opposite-direction comparisons (reported bitrate below the CBR spectral indication), a wide interquartile cutoff spread above 300 Hz suppresses the profile estimate rather than presenting an unstable tier.
 - Analysis is limited to the first 120 seconds of each file. A stable cutoff requires at least four confirming 20-second segments, or all available segments when fewer than four exist. For example, a five-segment sample can pass with four confirming segments. This improves confidence in temporal consistency but does not replace validation against a broad labelled corpus.
 
 The project includes controlled test tooling, but its calibration has not yet been validated against a sufficiently broad real-world corpus. Treat results as useful leads for review—not as definitive proof. False accusations of transcoding are worse than an inconclusive result, so the tool is intentionally conservative. Regression tests also encode selected measurements from the original NAS library (including Hellhammer, Behexen, Ulver and a VBR compilation); those tests validate the recorded measurements, not fresh analysis of the original audio files.
