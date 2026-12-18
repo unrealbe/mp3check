@@ -248,7 +248,6 @@ def test_paused_scan_resumes_after_database_restart_without_reanalysing_checkpoi
     db_path = tmp_path / "state" / "library.db"
     calls = []
     manager_box = {}
-
     def analyze(path):
         calls.append(Path(path).name)
         if Path(path).name == "a.mp3" and len(calls) == 1:
@@ -498,7 +497,6 @@ def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(lib
 
     assert client.post("/api/library/folders/accept-transcodes", json={"path":"../.."}).status_code == 400
 
-
 def test_album_bulk_review_only_affects_direct_child_tracks(library, client):
     touch(library.root / "A" / "Nested" / "nested_fake.mp3")
     assert client.post("/api/library/scan").status_code == 202
@@ -747,8 +745,7 @@ Track  2
     assert report["accurately_ripped"] == 1
     assert report["not_fully_looked_up"] == 1
     assert report["copy_ok"] == 2
-    assert report["track_quality_100"] == 2
-    assert report["matching_test_copy_crc"] == 2
+    assert report["track_quality_100"] == 2    assert report["matching_test_copy_crc"] == 2
     assert report["tracks"][0]["accurate_rip"] is None
     assert report["tracks"][1]["accuraterip_confidence"] == 1
     assert report["tracks"][0]["crc_match"] is True
@@ -879,21 +876,34 @@ def test_retry_scan_errors_rejects_running_scan(client, library):
 
 
 
-def test_auto_resume_waits_when_music_root_is_empty(tmp_path):
+def test_auto_resume_waits_when_music_mount_loses_audio_and_preserves_checkpoints(tmp_path):
     root = tmp_path / "music"
-    track = root / "artist" / "track.mp3"
-    touch(track)
+    first_track = touch(root / "artist" / "first.mp3")
+    second_track = touch(root / "artist" / "second.mp3")
     db_path = tmp_path / "state" / "library.db"
+    manager_box = {}
 
-    first = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    def pause_after_first(path):
+        manager_box["manager"].pause()
+        return fake_result(path)
+
+    first = build_library(root, db_path, pause_after_first, lambda p: b"", version="v1")
+    manager_box["manager"] = first.manager
     assert first.manager.start() is None
     first.manager.join(10)
+    assert first.manager.status()["state"] == "paused"
     scan_id = first.manager._scan_id
-    first.db._run("UPDATE scans SET state='running' WHERE id=?", (scan_id,))
+    assert first.db.progress_count(scan_id) == 1
 
-    track.unlink()
+    # Simulate an unclean shutdown after one durable file checkpoint, followed
+    # by the NAS mount becoming empty before the container starts again.
+    first.db._run("UPDATE scans SET state='running' WHERE id=?", (scan_id,))
+    first_track.unlink()
+    second_track.unlink()
+
     restarted = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
     assert restarted.manager.status()["state"] == "interrupted"
     assert restarted.manager.auto_resume_interrupted() is False
     assert restarted.manager.status()["state"] == "interrupted"
     assert restarted.db.resumable_scan()["state"] == "interrupted"
+    assert restarted.db.progress_count(scan_id) == 1
