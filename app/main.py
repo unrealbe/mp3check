@@ -373,7 +373,7 @@ def _resume_interrupted_scan():
     except Exception:
         # Keep the application available if the library bind mount is temporarily
         # unavailable or the saved scan target no longer exists.
-        logging.getLogger(__name__).exception("Could not automatically resume interrupted library scan")
+        logging.getLogger("uvicorn.error").exception("Could not automatically resume interrupted library scan")
 
 
 app.include_router(make_library_router(get_library))
