@@ -1,4 +1,5 @@
 import base64
+from contextlib import asynccontextmanager
 import io
 import json
 import logging
@@ -19,7 +20,6 @@ from app.analysis import analyze_segments, assess_file
 from app.library import build_library
 from app.library.api import make_router as make_library_router
 
-app = FastAPI(title="MP3Check")
 
 MAX_SECONDS = 120
 LOSSLESS = {"flac", "alac", "ape", "wavpack", "tta", "tak"}
@@ -365,7 +365,13 @@ def _resume_interrupted_scan():
         logging.getLogger(__name__).exception("Could not automatically resume interrupted library scan")
 
 
-app.add_event_handler("startup", _resume_interrupted_scan)
+@asynccontextmanager
+async def lifespan(app):
+    _resume_interrupted_scan()
+    yield
+
+
+app = FastAPI(title="MP3Check", lifespan=lifespan)
 
 app.include_router(make_library_router(get_library))
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))
