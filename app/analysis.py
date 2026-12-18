@@ -158,6 +158,22 @@ def assess_file(info: dict, measurements: dict) -> dict:
     stable = bool(measurements.get("cutoff_stable"))
     claimed = info.get("claimed_kbps")
     findings = []
+    sampled_windows = measurements.get("sampled_windows") or []
+    if sampled_windows:
+        positions = ", ".join(
+            f"{window['start_seconds']:.1f}–{window['end_seconds']:.1f}s"
+            for window in sampled_windows
+        )
+        findings.append({
+            "key": "sampling_coverage",
+            "label": "Distributed samples across the full track",
+            "level": "supporting",
+            "detail": (
+                f"To keep processing bounded, MP3Check analysed "
+                f"{len(sampled_windows)} windows distributed across the track: {positions}. "
+                "The spectrogram timeline concatenates these windows; it is not continuous track time."
+            ),
+        })
 
     if cutoff is None:
         if info.get("lossless"):
