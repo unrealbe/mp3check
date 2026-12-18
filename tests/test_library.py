@@ -486,3 +486,22 @@ def test_review_decision_can_be_changed(library, client):
     assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "not_a_transcode"
     assert client.post(url, json={"decision": "indeed_transcode"}).status_code == 200
     assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "indeed_transcode"
+
+
+def test_scan_error_endpoint_exposes_path_and_message(library, client):
+    path = str(library.root / "A" / "broken.mp3")
+    library.db.save_error(path, 123, 456, "test-version", "Decoder failed: invalid frame")
+    response = client.get("/api/library/scan/errors")
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["path"] == "A/broken.mp3"
+    assert response.json()["items"][0]["error"] == "Decoder failed: invalid frame"
+
+
+def test_scan_status_includes_percentage_and_eta_fields(library, client):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    status = client.get("/api/library/scan").json()
+    assert status["percent"] == 100.0
+    assert status["eta_seconds"] == 0
+    assert "files_per_second" in status
