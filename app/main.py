@@ -25,12 +25,98 @@ LOSSLESS = {"flac", "alac", "ape", "wavpack", "tta", "tak"}
 N_FFT, HOP = 4096, 2048
 
 
-def mp3_is_vbr(path):
-    """Return True for Xing/VBR, False for Info/CBR, or None when unknown.
+def _mp3_frame_header(header):
+    """Parse a four-byte MPEG audio header and return frame parameters."""
+    if len(header) != 4 or header[0] != 0xFF or (header[1] & 0xE0) != 0xE0:
+        return None
+    version_bits = (header[1] >> 3) & 0x03
+    layer_bits = (header[1] >> 1) & 0x03
+    bitrate_index = (header[2] >> 4) & 0x0F
+    sample_index = (header[2] >> 2) & 0x03
+    if version_bits == 0x01 or layer_bits != 0x01 or bitrate_index in (0, 15) or sample_index == 3:
+        return None
 
-    The marker is checked at its MPEG Layer III frame position rather than
-    searching arbitrary frame bytes. VBRI and unrecognized layouts remain
-    unknown and therefore cannot receive a CBR-calibrated verdict.
+    version = {0x03: 1, 0x02: 2, 0x00: 2.5}[version_bits]
+    sample_rate = (44_100, 48_000, 32_000)[sample_index]
+    if version == 2:
+        sample_rate //= 2
+    elif version == 2.5:
+        sample_rate //= 4
+
+    mpeg1_layer3 = (
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0
+    )
+    mpeg2_layer3 = (
+        0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0
+    )
+    bitrate = (mpeg1_layer3 if version == 1 else mpeg2_layer3)[bitrate_index]
+    padding = (header[2] >> 1) & 1
+    frame_length = int((144 if version == 1 else 72) * bitrate * 1000 / sample_rate) + padding
+    return {
+        "version": version,
+        "sample_rate": sample_rate,
+        "bitrate_index": bitrate_index,
+        "frame_length": frame_length,
+    }
+
+
+def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
+    """Read a consecutive run of valid Layer III frame headers.
+
+    A second correctly positioned frame is required before trusting sync.
+    The bounded sample avoids decoding audio or scanning the whole file.
+    """
+    try:
+        with open(path, "rb") as f:
+            f.seek(start_offset)
+            data = f.read(65_536)
+            first = None
+            first_pos = None
+            for offset in range(max(0, len(data) - 4)):
+                candidate = _mp3_frame_header(data[offset:offset + 4])
+                if candidate is None:
+                    continue
+                second_pos = offset + candidate["frame_length"]
+                if second_pos + 4 > len(data):
+                    continue
+                second = _mp3_frame_header(data[second_pos:second_pos + 4])
+                if second and (
+                    second["version"] == candidate["version"]
+                    and second["sample_rate"] == candidate["sample_rate"]
+                ):
+                    first, first_pos = candidate, start_offset + offset
+                    break
+            if first is None:
+                return []
+
+            bitrates = []
+            position = first_pos
+            expected_version = first["version"]
+            expected_rate = first["sample_rate"]
+            file_size = os.fstat(f.fileno()).st_size
+            for _ in range(max_frames):
+                f.seek(position)
+                header = _mp3_frame_header(f.read(4))
+                if (
+                    header is None
+                    or header["version"] != expected_version
+                    or header["sample_rate"] != expected_rate
+                    or position + header["frame_length"] > file_size
+                ):
+                    break
+                bitrates.append(header["bitrate_index"])
+                position += header["frame_length"]
+            return bitrates
+    except OSError:
+        return []
+
+
+def mp3_is_vbr(path):
+    """Return True for VBR, False for CBR, or None when frame evidence is insufficient.
+
+    Xing/Info markers are authoritative when present. Without them, inspect a
+    bounded run of consecutive MPEG Layer III frame headers. This also handles
+    valid CBR files whose encoder omitted the optional Info/Xing marker.
     """
     try:
         with open(path, "rb") as f:
@@ -50,29 +136,32 @@ def mp3_is_vbr(path):
     except OSError:
         return None
 
+    marker = None
     for i in range(max(0, len(data) - 3)):
         header = data[i:i + 4]
-        if header[0] != 0xFF or (header[1] & 0xE0) != 0xE0:
+        parsed = _mp3_frame_header(header)
+        if parsed is None:
             continue
-        version = (header[1] >> 3) & 0x03
-        layer = (header[1] >> 1) & 0x03
         protection_absent = header[1] & 0x01
-        bitrate_index = (header[2] >> 4) & 0x0F
-        sample_index = (header[2] >> 2) & 0x03
         channel_mode = (header[3] >> 6) & 0x03
-        if version == 0x01 or layer != 0x01 or bitrate_index in (0, 15) or sample_index == 3:
-            continue
-
         mono = channel_mode == 0x03
-        side_info = (17 if mono else 32) if version == 0x03 else (9 if mono else 17)
+        side_info = (17 if mono else 32) if parsed["version"] == 1 else (9 if mono else 17)
         marker_offset = i + 4 + (0 if protection_absent else 2) + side_info
-        marker = data[marker_offset:marker_offset + 4]
-        if marker == b"Xing":
-            return True
-        if marker == b"Info":
-            return False
+        candidate = data[marker_offset:marker_offset + 4]
+        if candidate in (b"Xing", b"Info"):
+            marker = candidate
+        break
+
+    if marker == b"Xing":
+        return True
+    if marker == b"Info":
+        return False
+
+    bitrates = _mp3_frame_bitrates(path, skip)
+    # A short or malformed stream is not enough evidence to infer its mode.
+    if len(bitrates) < 32:
         return None
-    return None
+    return len(set(bitrates)) > 1
 
 
 

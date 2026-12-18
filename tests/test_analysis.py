@@ -205,6 +205,36 @@ def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
 
 
 
+def test_320_kbps_near_320_cutoff_passes_when_segments_are_exceptionally_stable():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(20_000),
+    )
+    assert result["status"] == "consistent"
+    assert result["estimated_kbps"] == 320
+    assert any(f["key"] == "high_bitrate_spectral_compatibility" for f in result["findings"])
+
+
+def test_320_kbps_near_320_cutoff_stays_inconclusive_without_strong_segment_agreement():
+    measurements = _mp3_measurements(20_000)
+    measurements["valid_segment_ratio"] = 0.83
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+
+
+def test_320_kbps_near_320_cutoff_stays_inconclusive_with_wide_spread():
+    measurements = _mp3_measurements(20_000)
+    measurements["cutoff_spread_hz"] = 200
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+
+
 def test_320_kbps_cutoff_near_256_320_boundary_is_not_flagged():
     for cutoff, expected_tier in ((19_700, 256), (19_800, 320)):
         result = assess_file(
@@ -214,7 +244,7 @@ def test_320_kbps_cutoff_near_256_320_boundary_is_not_flagged():
         assert result["status"] == "inconclusive"
         assert result["estimated_kbps"] == expected_tier
         assert any(f["key"] == "high_bitrate_boundary" for f in result["findings"])
-        assert "does not support either a clean pass or a transcode verdict" in result["explanation"]
+        assert "does not meet the stricter stability criteria" in result["explanation"]
 
 
 def test_320_kbps_cutoff_clearly_below_boundary_remains_suspect():
