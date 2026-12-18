@@ -330,3 +330,16 @@ def test_decode_timeout_is_reported_as_gateway_timeout(monkeypatch):
         main.decode("stalled.mp3", 44_100)
     assert error.value.status_code == 504
     assert "FFmpeg decode timed out" in error.value.detail
+
+
+def test_media_tool_timeout_environment_values_are_validated(monkeypatch):
+    from app import main
+
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "12.5")
+    assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 12.5
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "invalid")
+    assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "0")
+    assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "-5")
+    assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
