@@ -115,6 +115,8 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 <main>
 <header><h1>MP3<span>Check</span></h1><p class="sub">Audio authenticity, made understandable.</p></header>
 
+<div id="lib-scan-status" aria-live="polite">
+</div>
 <section id="library" aria-labelledby="lib-title">
  <div class="lib-head"><h2 id="lib-title">Music library</h2><span class="muted" id="lib-root">Connecting…</span><span class="spacer"></span><button id="lib-refresh" type="button">Refresh</button></div>
  <div class="lib-controls">
@@ -268,6 +270,8 @@ async function libLoadEacLogs(){
 }
 async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  libIncludeReviewQueue=includeReviewQueue;
+ // A selected folder always exposes its file list, including during live refreshes.
+ $('lib-results').open=Boolean(libFolderPath);
  try{await libLoadEacLogs()}catch(err){libShowError(err)}
  const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
   if(!includeReviewQueue)q.set('exclude_review_queue','true');
