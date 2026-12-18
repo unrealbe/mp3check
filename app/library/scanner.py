@@ -216,9 +216,11 @@ class ScanManager:
                     prev = self.db.stamp(key)
                     if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
                         unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
-                                     and prev["analyzer_version"] == version and prev["status"] == "not_analyzed")
+                                     and prev["analyzer_version"] == version and prev["error"] is None
+                                     and prev["status"] != "not_analyzed")
                         if not unchanged:
                             self.db.save_pending_lossless(key, st.st_size, st.st_mtime_ns, version)
+                        if not already:
                             self._inc("skipped")
                     else:
                         unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
