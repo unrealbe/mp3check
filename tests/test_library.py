@@ -308,7 +308,7 @@ def test_folder_browser_aggregates_status_and_lists_direct_files(client, library
     assert by_name["A"]["assessment"] == "red"
     assert by_name["B"]["total"] == 1
     assert by_name["B"]["unknown"] == 1
-    assert by_name["B"]["assessment"] == "green"
+    assert by_name["B"]["assessment"] == "orange"
 
     nested = client.get("/api/library/folders", params={"path": "A"}).json()
     assert nested["items"] == []
