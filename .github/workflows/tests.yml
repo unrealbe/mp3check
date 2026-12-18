@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, phase1/robustness-and-mp3-mode-sampling]
 
 jobs:
   pytest:
