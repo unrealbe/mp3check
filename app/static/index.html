@@ -129,6 +129,15 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
   <button id="lib-resume" type="button" disabled>Resume scan</button>
   <button id="lib-cancel" type="button" disabled>Stop scan</button>
  </div>
+ <div class="lib-controls" id="lib-reanalysis-controls">
+  <span id="lib-outdated-count" class="muted">Checking outdated analyses…</span>
+  <button id="lib-reanalyse-all" type="button" disabled>Reanalyse all outdated</button>
+  <button id="lib-reanalyse-folder" type="button" disabled>Reanalyse outdated in this folder</button>
+  <button id="lib-reanalysis-pause" type="button" disabled>Pause reanalysis</button>
+  <button id="lib-reanalysis-resume" type="button" disabled>Resume reanalysis</button>
+  <button id="lib-reanalysis-stop" type="button" disabled>Stop reanalysis</button>
+ </div>
+ <p id="lib-reanalysis-progress" class="muted" aria-live="polite"></p>
  <div class="lib-stats">
   <div class="lib-stat"><small>Total indexed</small><b id="lib-total">0</b></div>
   <div class="lib-stat"><small>Suspected transcodes</small><b id="lib-suspect">0</b></div>
@@ -185,7 +194,7 @@ const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s
 
 
 const LIB_PAGE_SIZE=50;
-let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null,libIncludeReviewQueue=false;
+let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null,libIncludeReviewQueue=false,libReanalysisTimer=null,libReanalysisState="idle",libReanalysisBusy=false,libReanalysisRequest=0;
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
 const libSourceEstimate=d=>d.estimated_source_bitrate_kbps!=null?libKbps(d.estimated_source_bitrate_kbps):(d.codec==='mp3'&&d.vbr===true&&d.reported_bitrate_kbps!=null?libKbps(d.reported_bitrate_kbps)+' avg (VBR)':d.codec==='mp3'&&d.vbr===true?'VBR · average unavailable':'—');
@@ -203,13 +212,45 @@ async function libLoadOverview(){
  $('lib-total').textContent=total;$('lib-suspect').textContent=c.likely_transcoded||0;
  $('lib-confirmed').textContent=c.confirmed_transcode||0;
  $('lib-uncertain').textContent=c.inconclusive||0;$('lib-ok').textContent=c.consistent||0;$('lib-errors').textContent=c.error||0;
- libTotal=total;libRenderScan(d.scan||{});await libLoadScanErrors();
+ libTotal=total;libRenderScan(d.scan||{});await libLoadScanErrors();await libLoadReanalysis();
  if(!d.root_exists){$('lib-message').textContent='The configured music folder is not available inside the container.';$('lib-start').disabled=true}
  else if(!libBusy&&!['paused','interrupted'].includes((d.scan||{}).state)){$('lib-message').textContent=d.last_scan?'Last scan: '+(d.last_scan.state||'unknown')+' · '+(d.last_scan.finished_at||d.last_scan.started_at||''):'Ready to scan. Music files will not be modified.';$('lib-start').disabled=false}
 }
 function libFormatEta(seconds){
  seconds=Math.max(0,Number(seconds)||0);const h=Math.floor(seconds/3600),m=Math.floor((seconds%3600)/60),s=Math.floor(seconds%60);
  return h?h+'h '+m+'m':m?m+'m '+s+'s':s+'s';
+}
+async function libLoadReanalysis(){
+ const previousState=libReanalysisState;
+ const requestId=++libReanalysisRequest;
+ const requestedFolder=libFolderPath;
+ const query=requestedFolder?'?path='+encodeURIComponent(requestedFolder):'';
+ const d=await libRequest('/api/library/reanalysis'+query),q=d.queue||{};
+ const scanState=(await libRequest('/api/library/scan')).state||'idle';
+ if(requestId!==libReanalysisRequest||requestedFolder!==libFolderPath)return;
+ const scanBusy=['running','paused','interrupted'].includes(scanState);
+ const queueBusy=['running','paused','interrupted'].includes(q.state);
+ libReanalysisState=q.state||'idle';
+ libReanalysisBusy=scanBusy||queueBusy;
+ $('lib-outdated-count').textContent=(d.outdated||0)+' outdated or unknown analyzer entries';
+ $('lib-reanalyse-all').disabled=!(d.outdated||0)||libReanalysisBusy;
+ $('lib-reanalyse-folder').disabled=!libFolderPath||!(d.folder_outdated||0)||libReanalysisBusy;
+ $('lib-reanalysis-pause').disabled=libReanalysisState!=='running';
+ $('lib-reanalysis-resume').disabled=!['paused','interrupted'].includes(libReanalysisState)||scanBusy;
+ $('lib-reanalysis-stop').disabled=!['running','paused','interrupted'].includes(libReanalysisState);
+ $('lib-start').disabled=$('lib-start').disabled||libReanalysisBusy;
+ $('lib-lossless').disabled=$('lib-lossless').disabled||libReanalysisBusy;
+ $('lib-reanalysis-progress').textContent=q.id?'Reanalysis '+q.state+': '+q.done+' / '+q.total+' files ('+(q.total?Math.round(q.done/q.total*100):0)+'%) · '+q.analyzed+' updated · '+(q.skipped||0)+' skipped · '+q.errors+' errors'+(q.target?' · '+q.target:''):'No manual reanalysis queue active.';
+ document.querySelectorAll('[data-lib-reanalyse-file]').forEach(button=>button.disabled=libReanalysisBusy);
+ if(libReanalysisState==='running'&&!libReanalysisTimer)libReanalysisTimer=setInterval(()=>libLoadReanalysis().catch(libShowError),2500);
+ if(libReanalysisState!=='running'&&libReanalysisTimer){clearInterval(libReanalysisTimer);libReanalysisTimer=null}
+ if(libReanalysisState==='done'&&previousState!=='done'){await libLoadOverview();await libLoadFiles()}
+}
+async function libStartReanalysis(path=null,fileId=null){
+ const url=fileId?'/api/library/reanalysis/files/'+fileId:'/api/library/reanalysis';
+ const result=await libRequest(url,{method:'POST',...(fileId?{}:{headers:{'content-type':'application/json'},body:JSON.stringify({path})})});
+ await libLoadReanalysis();
+ if(libReanalysisState==='running'&&!libReanalysisTimer)libReanalysisTimer=setInterval(()=>libLoadReanalysis().catch(libShowError),2500);
 }
 async function libLoadScanErrors(){
  const d=await libRequest('/api/library/scan/errors?limit=100&offset=0');
@@ -247,7 +288,7 @@ async function libRetryAllErrors(){
  finally{button.textContent='Retry all errors';button.disabled=libBusy||Number(($('lib-scan-error-count').textContent.split(' ')[0]||0))===0}
 }
 function libRenderScan(scan){
- const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-retry-all-errors').disabled=running||Number(($('lib-scan-error-count').textContent.split(' ')[0]||0))===0;$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable;$('lib-lossless').disabled=running||resumable;
+ const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-retry-all-errors').disabled=running||Number(($('lib-scan-error-count').textContent.split(' ')[0]||0))===0;$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable||libReanalysisBusy;$('lib-lossless').disabled=running||resumable||libReanalysisBusy;
  const p=$('lib-progress');p.classList.toggle('show',running||resumable);
  const total=Number(scan.total||0),done=Number(scan.done||0),pct=total?Math.min(100,done/total*100):0;
  $('lib-progress-fill').style.width=(scan.percent??pct)+'%';
@@ -287,7 +328,7 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
   detail,id:detail.previousElementSibling?.querySelector('[data-lib-detail]')?.dataset.libDetail
  })).filter(x=>x.id);
  if(!d.items.length){rows.innerHTML='<tr><td class="lib-empty" colspan="6">No matching files. Start a scan or change the filters.</td></tr>'}
- else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill '+(x.review_decision==='indeed_transcode'?'s-likely_transcoded':x.review_decision==='not_a_transcode'?'s-consistent':'s-wait')+'">'+(x.review_decision==='indeed_transcode'?'Confirmed transcode':x.review_decision==='not_a_transcode'?'False positive':'Reviewed')+'</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libSourceEstimate(x))+'</td><td>'+esc(libEncoding(x))+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+((x.status==='likely_transcoded'||x.status==='inconclusive')&&!['flac','alac','ape','wavpack','wv','tta','wav'].includes(String(x.codec||'').toLowerCase())?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-review-file="'+Number(x.id)+'" data-decision="indeed_transcode">Indeed transcode</button><button type="button" class="lib-reject" data-lib-review-file="'+Number(x.id)+'" data-decision="not_a_transcode">Not a transcode</button></div>'):'')+'</td></tr>').join('');
+ else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill '+(x.review_decision==='indeed_transcode'?'s-likely_transcoded':x.review_decision==='not_a_transcode'?'s-consistent':'s-wait')+'">'+(x.review_decision==='indeed_transcode'?'Confirmed transcode':x.review_decision==='not_a_transcode'?'False positive':'Reviewed')+'</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libSourceEstimate(x))+'</td><td>'+esc(libEncoding(x))+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+(x.outdated?'<button type="button" data-lib-reanalyse-file="'+Number(x.id)+'"'+(libReanalysisBusy?' disabled':'')+'>Reanalyse</button>':'')+((x.status==='likely_transcoded'||x.status==='inconclusive')&&!['flac','alac','ape','wavpack','wv','tta','wav'].includes(String(x.codec||'').toLowerCase())?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-review-file="'+Number(x.id)+'" data-decision="indeed_transcode">Indeed transcode</button><button type="button" class="lib-reject" data-lib-review-file="'+Number(x.id)+'" data-decision="not_a_transcode">Not a transcode</button></div>'):'')+'</td></tr>').join('');
  for(const expanded of expandedDetails){
   const refreshedTrigger=Array.from(rows.querySelectorAll('[data-lib-detail]')).find(button=>button.dataset.libDetail===expanded.id);
   if(refreshedTrigger)refreshedTrigger.closest('tr').after(expanded.detail);
@@ -307,7 +348,7 @@ async function libLoadAlbums(){
 }
 async function libOpenReviewFolder(path){
  libIncludeReviewQueue=true;libFolderPath=path;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
- await libLoadFolders();await libLoadFiles(true);$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'});
+ await libLoadFolders();await libLoadFiles(true);await libLoadReanalysis();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'});
 }
 async function libAdvanceReviewQueue(forceNext=false,fromPath=libFolderPath){
  const d=await libRequest('/api/library/albums'),queue=d.items||[];libReviewQueue=queue;
@@ -391,9 +432,14 @@ function libWatchScan(){
  },1800);
 }
 $('lib-scan-error-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-retry-error]');if(b)libRetryOneError(Number(b.dataset.libRetryError),b).catch(libShowError)});
+$('lib-reanalyse-all').onclick=()=>libStartReanalysis(null).catch(libShowError);
+$('lib-reanalyse-folder').onclick=()=>libStartReanalysis(libFolderPath).catch(libShowError);
+$('lib-reanalysis-pause').onclick=async()=>{try{await libRequest('/api/library/reanalysis/pause',{method:'POST'});await libLoadReanalysis()}catch(e){libShowError(e)}};
+$('lib-reanalysis-resume').onclick=async()=>{try{await libRequest('/api/library/reanalysis/resume',{method:'POST'});await libLoadReanalysis()}catch(e){libShowError(e)}};
+$('lib-reanalysis-stop').onclick=async()=>{try{await libRequest('/api/library/reanalysis/stop',{method:'POST'});await libLoadReanalysis()}catch(e){libShowError(e)}};
 $('lib-retry-all-errors').onclick=libRetryAllErrors;
 $('lib-start').onclick=libStartScan;$('lib-lossless').onclick=libStartLosslessScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
-$('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
+$('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-next-review-folder-nav').onclick=()=>libAdvanceReviewQueue(true).catch(libShowError);
 $('lib-auto-advance').checked=localStorage.getItem('mp3check-auto-advance')!=='false';
 $('lib-auto-advance').addEventListener('change',e=>localStorage.setItem('mp3check-auto-advance',String(e.target.checked)));
@@ -412,7 +458,7 @@ $('lib-folder-actions').addEventListener('click',async e=>{
  }catch(err){libShowError(err)}
  finally{controls.forEach(b=>b.disabled=!libFolderPath)}
 });
-$('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
+$('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
  const review=e.target.closest('[data-lib-album-review]');
  if(review){const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);try{const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});$('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.';await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path)}catch(err){buttons.forEach(b=>b.disabled=false);libShowError(err)}return}
@@ -433,6 +479,7 @@ $('lib-status').onchange=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
 $('lib-sort').onchange=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
 $('lib-rows').addEventListener('click',async e=>{
  const a=e.target.closest('[data-lib-review-file]'),u=e.target.closest('[data-lib-reset-review]');if(a||u){const id=Number((a||u).dataset[a?'libReviewFile':'libResetReview']),controls=(a||u).closest('td').querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{await libRequest('/api/library/files/'+id+(a?'/accept':'/review'),{method:a?'POST':'DELETE',...(a?{headers:{'content-type':'application/json'},body:JSON.stringify({decision:a.dataset.decision})}:{})});await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath)}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}return}
+ const reanalyse=e.target.closest('[data-lib-reanalyse-file]');if(reanalyse){reanalyse.disabled=true;reanalyse.textContent='Queued…';libStartReanalysis(null,Number(reanalyse.dataset.libReanalyseFile)).catch(err=>{reanalyse.disabled=false;reanalyse.textContent='Reanalyse';libShowError(err)});return}
  const b=e.target.closest('[data-lib-detail]');if(!b)return;
  const id=Number(b.dataset.libDetail),tr=b.closest('tr');
  const existing=tr.nextElementSibling;if(existing&&existing.classList.contains('lib-detail')){existing.remove();return}
