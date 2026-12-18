@@ -32,6 +32,7 @@ class FolderTranscodesRequest(BaseModel):
 class FolderReviewRequest(BaseModel):
     path: str
     decision: Literal["indeed_transcode", "not_a_transcode"]
+    direct_only: bool = False
 
 
 class ReviewDecisionRequest(BaseModel):
@@ -355,7 +356,7 @@ def make_router(get_library):
             raise HTTPException(400, str(exc))
         if target == lib.root.resolve() or not target.is_dir():
             raise HTTPException(400, "Choose a subfolder inside the music library; bulk review of the entire library is disabled")
-        return {"accepted": lib.db.review_folder_unreviewed(str(target), body.decision), "decision": body.decision}
+        return {"accepted": lib.db.review_folder_unreviewed(str(target), body.decision, direct_only=body.direct_only), "decision": body.decision}
 
     @router.post("/albums/accept")
     def accept_album(body: AlbumAcceptRequest):
@@ -383,7 +384,7 @@ def make_router(get_library):
 
     @router.get("/files")
     def files(status: str | None = None, q: str | None = None, path: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
-              limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
+              limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), exclude_review_queue: bool = False):
         lib = get_library()
         prefix = None
         # An empty path represents the library root, not a literal folder prefix.
@@ -399,7 +400,7 @@ def make_router(get_library):
             # "." and absolute-root forms) means no file prefix filter.
             if target != lib.root.resolve():
                 prefix = str(target).rstrip("/") + "/"
-        rows, total = lib.db.list_files(status, q, sort, order, limit, offset, prefix=prefix)
+        rows, total = lib.db.list_files(status, q, sort, order, limit, offset, prefix=prefix, exclude_review_queue=exclude_review_queue)
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, r) for r in rows]}
 
     @router.get("/files/{file_id}")
