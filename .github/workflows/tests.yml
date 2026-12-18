@@ -21,6 +21,19 @@ jobs:
       - name: Run tests
         run: pytest -q
 
+  javascript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check inline dashboard JavaScript
+        run: python scripts/check_inline_js.py app/static/index.html
+
   publish-image:
     needs: pytest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
