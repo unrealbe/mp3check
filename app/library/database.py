@@ -157,7 +157,7 @@ class Database:
         return len(rows)
 
     def accept_folder_transcodes(self, folder):
-        """Mark only unreviewed likely-transcoded files in this folder tree as confirmed transcodes."""
+        """Mark all unreviewed possible-transcode files in this folder tree as confirmed transcodes."""
         prefix = folder.rstrip("/") + "/"
         # Keep selection and writes in one immediate transaction. This prevents a
         # concurrent manual decision from being overwritten by the bulk action.
