@@ -182,6 +182,57 @@ def make_router(get_library):
         rows, total = lib.db.list_files(status="error", sort="path", order="asc", limit=limit, offset=offset)
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, row) for row in rows]}
 
+
+    def retry_one(file_id):
+        lib = get_library()
+        row = lib.db.get(file_id)
+        if not row or row["status"] != "error":
+            raise HTTPException(404, "No scan error found for this file")
+        candidate = Path(row["path"])
+        root = lib.root.resolve()
+        try:
+            resolved = candidate.resolve(strict=True)
+            stat = resolved.stat()
+        except (OSError, RuntimeError):
+            raise HTTPException(404, "File no longer exists or cannot be accessed")
+        if candidate.is_symlink() or root not in resolved.parents or not resolved.is_file():
+            raise HTTPException(400, "File is outside the library or is not a regular file")
+        try:
+            result = lib.analyze_fn(str(resolved))
+            after = resolved.stat()
+            if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
+                raise RuntimeError("File changed during retry; no result was saved")
+            lib.db.save_result(str(resolved), stat.st_size, stat.st_mtime_ns,
+                               lib.manager.version or __import__("app.library.scanner", fromlist=["analyzer_version"]).analyzer_version(),
+                               result)
+            return {"id": file_id, "path": str(resolved.relative_to(root)), "success": True, "error": None}
+        except Exception as exc:
+            message = str(getattr(exc, "detail", None) or exc) or type(exc).__name__
+            lib.db.save_error(str(resolved), stat.st_size, stat.st_mtime_ns,
+                              lib.manager.version or __import__("app.library.scanner", fromlist=["analyzer_version"]).analyzer_version(),
+                              message)
+            return {"id": file_id, "path": str(resolved.relative_to(root)), "success": False, "error": message}
+
+    @router.post("/files/{file_id}/retry")
+    def retry_file(file_id: int):
+        lib = get_library()
+        if lib.manager.status()["state"] == "running":
+            raise HTTPException(409, "Wait until the current scan has finished before retrying errors")
+        if file_id < 1 or file_id > 9223372036854775807:
+            raise HTTPException(404, "Unknown file id")
+        return retry_one(file_id)
+
+    @router.post("/scan/retry-errors")
+    def retry_all_errors(limit: int = Query(500, ge=1, le=500)):
+        lib = get_library()
+        if lib.manager.status()["state"] == "running":
+            raise HTTPException(409, "Wait until the current scan has finished before retrying errors")
+        rows, total = lib.db.list_files(status="error", sort="path", order="asc", limit=limit, offset=0)
+        results = [retry_one(row["id"]) for row in rows]
+        return {"attempted": len(results), "succeeded": sum(x["success"] for x in results),
+                "failed": sum(not x["success"] for x in results), "total_errors": total,
+                "limit": limit, "results": results}
+
     @router.post("/scan/cancel")
     def cancel_scan():
         get_library().manager.cancel()
