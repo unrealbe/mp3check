@@ -771,6 +771,19 @@ def test_lossless_files_are_excluded_from_manual_transcode_review(library, clien
     assert library.db.accept_folder_transcodes(str(library.root / "Lossless" / "Bulk")) == 1
 
 
+def test_folder_review_prefix_includes_unicode_max_codepoint_paths(library):
+    folder = library.root / "Unicode"
+    track = folder / ("track" + chr(0x10ffff) + ".mp3")
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (str(track), 100, 1, "v1", "inconclusive", "mp3", 192),
+    )
+    assert library.db.accept_folder(str(folder), "not_a_transcode") == 1
+    row = library.db._all("SELECT decision FROM reviews WHERE path=?", (str(track),))
+    assert row[0]["decision"] == "not_a_transcode"
+
+
 def test_parse_eac_log_ignores_malformed_track_quality():
     report = parse_eac_log("Track 1\n Track quality ... %\n Copy OK")
     assert report["track_count"] == 1
