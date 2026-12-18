@@ -908,3 +908,20 @@ def test_auto_resume_waits_when_music_mount_loses_audio_and_preserves_checkpoint
     assert restarted.manager.status()["state"] == "interrupted"
     assert restarted.db.resumable_scan()["state"] == "interrupted"
     assert restarted.db.progress_count(scan_id) == 1
+
+def test_overview_review_counts_ignore_stale_file_metadata(library):
+    scan(library)
+    fake = next(row for row in library.db.list_files()[0] if row["path"].endswith("fake.mp3"))
+    assert library.db.accept_file(fake["id"], "not_a_transcode") is True
+    assert library.db.counts()["reviewed_false_positive"] == 1
+
+    # Simulate the same path being replaced or modified after manual review.
+    library.db._run(
+        "UPDATE files SET size=size+1, mtime_ns=mtime_ns+1 WHERE id=?",
+        (fake["id"],),
+    )
+    counts = library.db.counts()
+    assert counts.get("reviewed_false_positive", 0) == 0
+    assert counts["likely_transcoded"] == 1
+    refreshed = library.db.get(fake["id"])
+    assert refreshed["review_decision"] is None
