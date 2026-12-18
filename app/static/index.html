@@ -99,6 +99,10 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 .lib-dot.green{background:var(--ok)}.lib-dot.red{background:var(--bad)}.lib-dot.orange{background:var(--warn)}.lib-dot.grey{background:var(--mut)}
 #lib-folder-note{font-size:11px;color:var(--mut);margin-top:13px;line-height:1.8}
 .lib-table-wrap{overflow:auto;margin-top:16px;border:1px solid var(--line);border-radius:13px}
+#lib-eac-logs{margin:12px 0;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);overflow:hidden}
+#lib-eac-logs>summary{padding:12px 14px;cursor:pointer;font-weight:700}
+.lib-eac-log{padding:12px 14px;border-top:1px solid var(--line);font-size:12px}
+.lib-eac-log p{margin:7px 0;line-height:1.5}
 #lib-table{width:100%;border-collapse:collapse;font-size:13px}#lib-table th,#lib-table td{text-align:left;padding:11px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
 #lib-table th{color:var(--mut);font-weight:650;font-size:11px;text-transform:uppercase;letter-spacing:.055em;background:var(--surface-2)}
 #lib-table tbody tr:last-child td{border-bottom:0}#lib-table td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:220px}
@@ -141,6 +145,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  </div></details>
  <div id="lib-progress"><div id="lib-progress-text" class="muted"></div><div id="lib-progress-track"><div id="lib-progress-fill"></div></div></div>
  <details id="lib-scan-errors"><summary><span>Scan errors</span> <span class="muted" id="lib-scan-error-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-scan-error-list" class="lib-verified-list"><div class="lib-empty">File-level scan errors will appear here.</div></div></div></details>
+ <details id="lib-eac-logs" hidden><summary><span>Exact Audio Copy logs</span> <span class="muted" id="lib-eac-count"></span></summary><div class="lib-album-content" id="lib-eac-content"></div></details>
  <div id="lib-message" role="status">Your music is mounted read-only. Start a scan to build the index.</div>
  <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Estimated source</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
  <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
@@ -171,7 +176,7 @@ const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s
 
 
 const LIB_PAGE_SIZE=50;
-let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[];
+let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null;
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
 const libEncoding=d=>d.codec==='mp3'?(d.vbr===true?'MP3 · VBR':d.vbr===false?'MP3 · CBR':'MP3 · mode unknown'):(d.codec||'—');
@@ -217,7 +222,17 @@ function libRenderScan(scan){
  else if(resumable){$('lib-message').textContent='Scan '+scan.state+'. Progress is saved; resume continues from the saved checkpoints.'}
  else if(scan.state&&scan.state!=='idle'){$('lib-message').textContent='Scan '+scan.state+' · '+(scan.analyzed||0)+' analysed · '+(scan.skipped||0)+' skipped · '+(scan.errors||0)+' errors · '+(scan.removed||0)+' missing records removed.'}
 }
+async function libLoadEacLogs(){
+ if(libEacPath===libFolderPath)return;
+ libEacPath=libFolderPath;
+ const box=$('lib-eac-logs');box.hidden=true;
+ const d=await libRequest('/api/library/folders/eac-logs?path='+encodeURIComponent(libFolderPath));
+ if(!d.total){box.hidden=true;return}
+ box.hidden=false;$('lib-eac-count').textContent=d.total+' log(s)';
+ $('lib-eac-content').innerHTML=d.logs.map(log=>'<section class="lib-eac-log"><strong>'+esc(log.filename)+'</strong><p>'+log.accurately_ripped+' accurately ripped · '+log.not_fully_looked_up+' not fully looked up · '+log.copy_ok+'/'+log.track_count+' Copy OK · '+log.track_quality_100+'/'+log.track_count+' tracks at 100% quality</p><p class="muted">'+esc(log.interpretation)+'</p><details><summary>Track-by-track results</summary><ul>'+log.tracks.map(t=>'<li>Track '+t.track+': '+(t.accurate_rip?'AccurateRip match (confidence '+t.accuraterip_confidence+')':t.accuraterip_lookup==='not_fully_looked_up'?'Not verified by AccurateRip':'No AccurateRip match reported')+' · '+(t.copy_ok?'Copy OK':'Copy status not reported')+' · quality '+(t.track_quality===null?'—':t.track_quality+'%')+'</li>').join('')+'</ul></details></section>').join('');
+}
 async function libLoadFiles(){
+ await libLoadEacLogs();
  const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc',path:libFolderPath});
  if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
  if($('lib-status').value)q.set('status',$('lib-status').value);
