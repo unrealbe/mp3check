@@ -268,18 +268,29 @@ class ScanManager:
                             os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0),
                         )
                     except OSError as exc:
-                        if exc.errno != errno.ELOOP:
-                            raise
-                        st = path.lstat()
-                        self.db.save_error(
-                            key, st.st_size, st.st_mtime_ns, version,
-                            "Skipped symbolic link; only regular files inside the library can be analyzed.",
-                        )
-                        self._inc("errors")
-                        if not already:
-                            self._inc("done")
-                        self.db.checkpoint_scan(scan_id, key, self.status())
-                        continue
+                        try:
+                            entry_stat = path.lstat()
+                        except FileNotFoundError:
+                            self.db.remove_missing_file(key)
+                            if not already:
+                                self._inc("skipped")
+                                self._inc("done")
+                            continue
+                        if exc.errno == errno.ELOOP or not stat.S_ISREG(entry_stat.st_mode):
+                            reason = (
+                                "Skipped symbolic link; only regular files inside the library can be analyzed."
+                                if exc.errno == errno.ELOOP
+                                else "Skipped non-regular file; only regular audio files can be analyzed."
+                            )
+                            self.db.save_error(
+                                key, entry_stat.st_size, entry_stat.st_mtime_ns, version, reason,
+                            )
+                            self._inc("errors")
+                            if not already:
+                                self._inc("done")
+                            self.db.checkpoint_scan(scan_id, key, self.status())
+                            continue
+                        raise
 
                     st = os.fstat(fd)
                     if not stat.S_ISREG(st.st_mode):
@@ -331,21 +342,41 @@ class ScanManager:
                             else:
                                 self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result)
                                 self._inc("analyzed")
-                        except FileNotFoundError:
-                            # The file disappeared during analysis. Do not store an
-                            # error or checkpoint it: a completed scan should prune
-                            # its stale database row.
-                            self._inc("skipped")
-                            self._inc("done")
-                            continue
+                        except FileNotFoundError as exc:
+                            # A missing analyzer executable also raises FileNotFoundError.
+                            # Only prune the indexed track when the input path is actually gone.
+                            try:
+                                current_stat = path.lstat()
+                            except FileNotFoundError:
+                                self.db.remove_missing_file(key)
+                                if not already:
+                                    self._inc("skipped")
+                                    self._inc("done")
+                                continue
+                            self.db.save_error(
+                                key, current_stat.st_size, current_stat.st_mtime_ns,
+                                version, _message(exc),
+                            )
+                            self._inc("errors")
                         except Exception as exc:
                             self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc))
                             self._inc("errors")
-                except FileNotFoundError:
-                    # Disappeared after directory enumeration but before stat.
-                    self._inc("skipped")
-                    self._inc("done")
-                    continue
+                except FileNotFoundError as exc:
+                    # Distinguish a vanished input from a missing tool or other
+                    # FileNotFoundError raised while the input still exists.
+                    try:
+                        current_stat = path.lstat()
+                    except FileNotFoundError:
+                        self.db.remove_missing_file(key)
+                        if not already:
+                            self._inc("skipped")
+                            self._inc("done")
+                        continue
+                    self.db.save_error(
+                        key, current_stat.st_size, current_stat.st_mtime_ns,
+                        version, _message(exc),
+                    )
+                    self._inc("errors")
                 except OSError as exc:
                     final = "error"
                     self._set(error=f"Could not safely open {key}: {_message(exc)}")

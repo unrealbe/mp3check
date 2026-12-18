@@ -927,6 +927,38 @@ def test_overview_review_counts_ignore_stale_file_metadata(library):
     assert refreshed["review_decision"] is None
 
 
+def test_scanner_keeps_existing_result_and_review_when_analyzer_tool_is_missing(tmp_path):
+    root = tmp_path / "music"
+    track = touch(root / "fake.mp3", b"audio")
+    broken = {"enabled": False}
+
+    def analyze(path):
+        if broken["enabled"]:
+            raise FileNotFoundError("ffprobe executable not found")
+        return fake_result(path)
+
+    lib = build_library(root, ":memory:", analyze, lambda path: b"", version="v1")
+    assert scan(lib)["state"] == "done"
+    row = lib.db.list_files()[0][0]
+    assert lib.db.accept_file(row["id"], "not_a_transcode") is True
+    before = lib.db.get(row["id"])
+    assert before["review_decision"] == "not_a_transcode"
+
+    # Force reanalysis without changing the source file's identity or metadata.
+    lib.manager.version = "v2"
+    broken["enabled"] = True
+    state = scan(lib)
+
+    assert state["state"] == "done"
+    assert state["errors"] == 1
+    after = lib.db.get(row["id"])
+    assert after is not None
+    assert after["status"] == "error"
+    assert "ffprobe executable not found" in after["error"]
+    assert after["review_decision"] == "not_a_transcode"
+    assert track.exists()
+
+
 def test_scanner_rejects_fifo_without_calling_analyzer(tmp_path):
     import os
 
@@ -949,6 +981,35 @@ def test_scanner_rejects_fifo_without_calling_analyzer(tmp_path):
     row = lib.db.list_files()[0][0]
     assert row["status"] == "error"
     assert "non-regular file" in row["error"]
+
+
+def test_scanner_records_unopenable_socket_and_continues(tmp_path):
+    import socket
+
+    root = tmp_path / "music"
+    root.mkdir()
+    socket_path = root / "not-a-track.mp3"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(socket_path))
+    listener.close()
+    touch(root / "valid.mp3", b"audio")
+    calls = []
+
+    lib = build_library(
+        root, ":memory:",
+        lambda path: calls.append(path) or fake_result(path),
+        lambda path: b"", version="v1",
+    )
+    state = scan(lib)
+
+    assert state["state"] == "done"
+    assert state["analyzed"] == 1
+    assert state["errors"] == 1
+    assert len(calls) == 1
+    rows, _ = lib.db.list_files()
+    socket_row = next(row for row in rows if row["path"].endswith("not-a-track.mp3"))
+    assert socket_row["status"] == "error"
+    assert "non-regular file" in socket_row["error"]
 
 
 def test_scanner_uses_stable_open_descriptor_for_production_analyzer(tmp_path):
@@ -991,3 +1052,52 @@ def test_scanner_does_not_save_result_when_path_is_replaced_by_symlink(tmp_path)
     assert row["status"] == "error"
     assert "File changed during analysis" in row["error"]
     assert outside.read_bytes() == b"outside audio"
+
+
+@pytest.mark.parametrize("vanish_stage", ["before_open_stat", "during_analysis"])
+def test_resuming_scan_does_not_recount_checkpointed_file_that_disappears(tmp_path, monkeypatch, vanish_stage):
+    root = tmp_path / "music"
+    track = touch(root / "track.mp3", b"initial")
+    manager_box = {}
+    calls = {"count": 0}
+
+    def analyze(path):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            manager_box["manager"].pause()
+            return fake_result(path)
+        if vanish_stage == "during_analysis":
+            track.unlink()
+            raise FileNotFoundError("file disappeared during analysis")
+        return fake_result(path)
+
+    lib = build_library(root, ":memory:", analyze, lambda path: b"", version="v1")
+    manager_box["manager"] = lib.manager
+    lib.manager.start()
+    lib.manager.join(10)
+
+    before = lib.manager.status()
+    assert before["state"] == "paused"
+    assert before["done"] == 1
+    assert before["skipped"] == 0
+
+    # Make the checkpointed row stale so resume attempts to open/analyse it.
+    track.write_bytes(b"changed content")
+
+    if vanish_stage == "before_open_stat":
+        def disappear_on_open(path, flags, *args, **kwargs):
+            if Path(path) == track:
+                track.unlink()
+                raise FileNotFoundError("file disappeared before lstat")
+            return os.open(path, flags, *args, **kwargs)
+
+        monkeypatch.setattr("app.library.scanner.os.open", disappear_on_open)
+
+    lib.manager.resume()
+    lib.manager.join(10)
+
+    after = lib.manager.status()
+    assert after["state"] == "done"
+    assert after["done"] == before["done"]
+    assert after["skipped"] == before["skipped"]
+    assert lib.db.stamp(str(track)) is None

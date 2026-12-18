@@ -373,11 +373,16 @@ def test_markerless_long_uniform_sample_is_unknown_not_cbr(tmp_path):
 
 def test_timeout_environment_variables_are_wired_to_production_constants(monkeypatch):
     import importlib
-    import os
     from app import main
 
-    monkeypatch.setenv("MP3CHECK_FFPROBE_TIMEOUT_SECONDS", "12.5")
-    monkeypatch.setenv("MP3CHECK_FFMPEG_TIMEOUT_SECONDS", "45")
-    reloaded = importlib.reload(main)
-    assert reloaded.FFPROBE_TIMEOUT_SECONDS == 12.5
-    assert reloaded.FFMPEG_TIMEOUT_SECONDS == 45
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setenv("MP3CHECK_FFPROBE_TIMEOUT_SECONDS", "12.5")
+            scoped.setenv("MP3CHECK_FFMPEG_TIMEOUT_SECONDS", "45")
+            reloaded = importlib.reload(main)
+            assert reloaded.FFPROBE_TIMEOUT_SECONDS == 12.5
+            assert reloaded.FFMPEG_TIMEOUT_SECONDS == 45
+    finally:
+        # Restore module-level constants as well as the environment. Other tests
+        # may call probe()/decode() and must see the real process configuration.
+        importlib.reload(main)
