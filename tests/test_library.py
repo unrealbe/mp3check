@@ -435,6 +435,20 @@ def test_bulk_folder_transcode_review_only_accepts_unreviewed_likely_transcodes(
     assert client.post("/api/library/folders/accept-transcodes", json={"path":"../.."}).status_code == 400
 
 
+def test_overview_separates_suspected_confirmed_and_false_positive_reviews(library, client):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path":"A"}).json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    inconclusive = next(row for row in rows if row["status"] == "inconclusive")
+    assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).status_code == 200
+    assert client.post(f"/api/library/files/{inconclusive['id']}/accept", json={"decision":"not_a_transcode"}).status_code == 200
+    counts = client.get("/api/library").json()["counts"]
+    assert counts["confirmed_transcode"] == 1
+    assert counts.get("likely_transcoded", 0) == 0
+    assert counts["reviewed_false_positive"] == 1
+
+
 def test_verified_transcodes_endpoint_lists_only_current_indeed_transcode_reviews(library, client):
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
