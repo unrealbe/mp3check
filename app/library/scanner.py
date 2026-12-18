@@ -16,7 +16,7 @@ SKIP_PREFIXES = (".", "@", "#")
 LOSSLESS_EXT = {".flac", ".alac", ".ape", ".wv", ".tta", ".wav"}
 _CONSTANTS = ("MP3_TIERS", "CLIFF_DB", "CLIFF_WINDOW_HZ", "SEARCH_START_HZ", "SUSTAIN_CHECK_HZ",
               "MIN_SUSTAIN_HZ", "MAX_CLIFF_HZ", "MIN_CALIBRATED_CUTOFF_HZ", "CALIBRATED_SAMPLE_RATES",
-              "HIGH_BITRATE_BOUNDARY_HZ", "HIGH_BITRATE_BOUNDARY_MARGIN_HZ", "UNKNOWN_MODE_320_MIN_CUTOFF_HZ", "MIN_VALID_SEGMENTS", "DEFAULT_SEGMENT_SECONDS", "SAMPLE_WINDOW_SECONDS", "SAMPLE_WINDOW_COUNT")
+              "HIGH_BITRATE_BOUNDARY_HZ", "HIGH_BITRATE_BOUNDARY_MARGIN_HZ", "UNKNOWN_MODE_320_MIN_CUTOFF_HZ", "MIN_VALID_SEGMENTS", "DEFAULT_SEGMENT_SECONDS")
 
 
 class ScanError(ValueError):
@@ -29,8 +29,10 @@ class ScanBusy(RuntimeError):
 
 def analyzer_version():
     from app import analysis, main
-    payload = repr([ANALYZER_REVISION, main.N_FFT, main.HOP, main.MAX_SECONDS]
-                   + [getattr(analysis, n, None) for n in _CONSTANTS])
+    payload = repr([
+        ANALYZER_REVISION, main.N_FFT, main.HOP, main.MAX_SECONDS,
+        main.SAMPLE_WINDOW_SECONDS, main.SAMPLE_WINDOW_COUNT,
+    ] + [getattr(analysis, n, None) for n in _CONSTANTS])
     return hashlib.sha1(payload.encode()).hexdigest()[:10]
 
 
