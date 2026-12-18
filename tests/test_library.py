@@ -307,7 +307,6 @@ def test_api_exposes_pause_and_resume_endpoints(tmp_path):
 def test_auto_resume_waits_for_nonempty_library_root(tmp_path):
     root = tmp_path / "music"
     root.mkdir()
-    touch(root / "placeholder.txt")
     db_path = tmp_path / "state" / "library.db"
 
     lib = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
