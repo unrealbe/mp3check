@@ -929,7 +929,7 @@ def test_overview_review_counts_ignore_stale_file_metadata(library):
 
 def test_scanner_keeps_existing_result_and_review_when_analyzer_tool_is_missing(tmp_path):
     root = tmp_path / "music"
-    track = touch(root / "track.mp3", b"audio")
+    track = touch(root / "fake.mp3", b"audio")
     broken = {"enabled": False}
 
     def analyze(path):
@@ -1067,6 +1067,7 @@ def test_resuming_scan_does_not_recount_checkpointed_file_that_disappears(tmp_pa
             manager_box["manager"].pause()
             return fake_result(path)
         if vanish_stage == "during_analysis":
+            track.unlink()
             raise FileNotFoundError("file disappeared during analysis")
         return fake_result(path)
 
