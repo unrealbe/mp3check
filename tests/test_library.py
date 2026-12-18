@@ -1177,3 +1177,13 @@ def test_resuming_scan_does_not_recount_checkpointed_file_that_disappears(tmp_pa
     assert after["done"] == before["done"]
     assert after["skipped"] == before["skipped"]
     assert lib.db.stamp(str(track)) is None
+
+
+
+def test_analyzer_version_tracks_distributed_sampling_configuration(monkeypatch):
+    from app import main
+    from app.library.scanner import analyzer_version
+
+    baseline = analyzer_version()
+    monkeypatch.setattr(main, "SAMPLE_WINDOW_SECONDS", main.SAMPLE_WINDOW_SECONDS + 1)
+    assert analyzer_version() != baseline
