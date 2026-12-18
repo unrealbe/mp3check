@@ -53,8 +53,16 @@ def main_cli(dirs):
     failures = 0
     for p in paths:
         info = main.probe(str(p))
-        spectrum = main.stft_db(main.decode(str(p), info["sample_rate"]))
+        windows = main.sample_windows(info.get("duration"))
+        spectrum = main.stft_db(
+            main.decode(str(p), info["sample_rate"], info.get("duration"))
+        )
         measurements = analyze_segments(spectrum, info["sample_rate"], main.HOP, main.N_FFT)
+        if windows:
+            measurements["sampled_windows"] = [
+                {"start_seconds": round(start, 3), "end_seconds": round(end, 3)}
+                for start, end in windows
+            ]
         assessment = assess_file(info, measurements)
         expected = expectation(p.name)
         problems = []
