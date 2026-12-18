@@ -99,7 +99,7 @@ class Database:
             return cur
 
     def stamp(self, path):
-        rows = self._all("SELECT size, mtime_ns, analyzer_version, error FROM files WHERE path=?", (path,))
+        rows = self._all("SELECT size, mtime_ns, analyzer_version, error, status FROM files WHERE path=?", (path,))
         return rows[0] if rows else None
 
     def _upsert(self, path, size, mtime_ns, version, **cols):
