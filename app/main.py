@@ -22,8 +22,18 @@ from app.library.api import make_router as make_library_router
 
 
 MAX_SECONDS = 120
-FFPROBE_TIMEOUT_SECONDS = float(os.getenv("MP3CHECK_FFPROBE_TIMEOUT_SECONDS", "30"))
-FFMPEG_TIMEOUT_SECONDS = float(os.getenv("MP3CHECK_FFMPEG_TIMEOUT_SECONDS", "180"))
+
+
+def _positive_timeout(name, default):
+    try:
+        value = float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return float(default)
+    return value if value > 0 else float(default)
+
+
+FFPROBE_TIMEOUT_SECONDS = _positive_timeout("MP3CHECK_FFPROBE_TIMEOUT_SECONDS", 30)
+FFMPEG_TIMEOUT_SECONDS = _positive_timeout("MP3CHECK_FFMPEG_TIMEOUT_SECONDS", 180)
 LOSSLESS = {"flac", "alac", "ape", "wavpack", "tta", "tak"}
 N_FFT, HOP = 4096, 2048
 
