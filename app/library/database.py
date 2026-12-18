@@ -291,12 +291,12 @@ class Database:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 rows = self._conn.execute(
-                    "SELECT path,size,mtime_ns FROM files WHERE path >= ? AND path < ? "
+                    "SELECT path,size,mtime_ns FROM files WHERE substr(path,1,?) = ? "
                     "AND status IN ('likely_transcoded','inconclusive') "
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1)",
-                    (prefix,prefix + chr(0x10ffff)),
+                    (len(prefix),prefix),
                 ).fetchall()
                 accepted_at = now()
                 self._conn.executemany(
