@@ -168,7 +168,7 @@ class ScanManager:
             try:
                 # An empty mount can be a temporarily unavailable NAS share.
                 # Do not let a zero-file scan complete and discard durable checkpoints.
-                if not any(self.root.iterdir()):
+                if next(iter_audio_files(self.root), None) is None:
                     return False
             except OSError:
                 return False
