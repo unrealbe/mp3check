@@ -575,6 +575,15 @@ def test_bulk_folder_false_positive_marks_unreviewed_suspect_and_inconclusive_on
         f"/api/library/files/{suspect['id']}/accept",
         json={"decision": "indeed_transcode"},
     ).status_code == 200
+    # Bulk review must never be allowed against the library root.
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": "", "decision": "not_a_transcode"},
+    ).status_code == 400
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": ".", "decision": "not_a_transcode"},
+    ).status_code == 400
     result = client.post(
         "/api/library/folders/review",
         json={"path": "A", "decision": "not_a_transcode"},
@@ -748,3 +757,76 @@ Track  1
     sibling = client.get("/api/library/folders/eac-logs", params={"path": "B"}).json()
     assert sibling["total"] == 1 and sibling["logs"][0]["filename"] == "sibling.log"
     assert client.get("/api/library/folders/eac-logs", params={"path": "../.."}).status_code == 400
+
+
+def test_retry_scan_error_endpoint_updates_result_and_preserves_new_error_details(library, client):
+    target = library.root / "A" / "fake.mp3"
+    stat = target.stat()
+    library.db.save_error(str(target), stat.st_size, stat.st_mtime_ns, "v1",
+                          "FFmpeg decode failed (exit code 1): old diagnostic")
+    file_id = library.db.list_files(status="error")[0][0]["id"]
+    response = client.post(f"/api/library/files/{file_id}/retry")
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    row = client.get(f"/api/library/files/{file_id}").json()
+    assert row["status"] == "likely_transcoded"
+    assert row["error"] is None
+
+    stat = target.stat()
+    library.db.save_error(str(target), stat.st_size, stat.st_mtime_ns, "v1",
+                          "FFmpeg decode failed (exit code 1): retry diagnostic")
+    def fail(_path):
+        raise RuntimeError("FFmpeg decode failed (exit code 1): detailed retry failure")
+    library.manager.analyze_fn = fail
+    response = client.post("/api/library/scan/retry-errors")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["attempted"] == 1
+    assert data["succeeded"] == 0
+    assert data["failed"] == 1
+    assert "detailed retry failure" in data["results"][0]["error"]
+    errors = client.get("/api/library/scan/errors").json()
+    assert errors["total"] == 1
+    assert "detailed retry failure" in errors["items"][0]["error"]
+
+    second = touch(library.root / "A" / "second.mp3")
+    second_stat = second.stat()
+    library.db.save_error(str(second), second_stat.st_size, second_stat.st_mtime_ns, "v1", "old error")
+    library.manager.analyze_fn = fake_result
+    response = client.post("/api/library/scan/retry-errors")
+    assert response.status_code == 200
+    assert response.json()["attempted"] == 2
+    assert response.json()["succeeded"] == 2
+    assert response.json()["failed"] == 0
+
+
+def test_retry_does_not_save_success_if_file_changes_during_analysis(library, client):
+    target = library.root / "A" / "fake.mp3"
+    stat = target.stat()
+    library.db.save_error(str(target), stat.st_size, stat.st_mtime_ns, "v1", "old error")
+    file_id = library.db.list_files(status="error")[0][0]["id"]
+
+    def mutate(path):
+        Path(path).write_bytes(b"changed while retrying")
+        return fake_result(path)
+
+    library.manager.analyze_fn = mutate
+    response = client.post(f"/api/library/files/{file_id}/retry")
+    assert response.status_code == 200
+    assert response.json()["success"] is False
+    assert "File changed during retry" in response.json()["error"]
+    row = client.get(f"/api/library/files/{file_id}").json()
+    assert row["status"] == "error"
+    assert "File changed during retry" in row["error"]
+
+
+def test_retry_scan_errors_rejects_running_scan(client, library):
+    target = library.root / "A" / "fake.mp3"
+    stat = target.stat()
+    library.db.save_error(str(target), stat.st_size, stat.st_mtime_ns, "v1", "old error")
+    file_id = library.db.list_files(status="error")[0][0]["id"]
+    library.manager._set(state="running")
+    response = client.post("/api/library/scan/retry-errors")
+    assert response.status_code == 409
+    single = client.post(f"/api/library/files/{file_id}/retry")
+    assert single.status_code == 409

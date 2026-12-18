@@ -182,6 +182,73 @@ def make_router(get_library):
         rows, total = lib.db.list_files(status="error", sort="path", order="asc", limit=limit, offset=offset)
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, row) for row in rows]}
 
+
+    def retry_one(file_id):
+        lib = get_library()
+        row = lib.db.get(file_id)
+        if not row or row["status"] != "error":
+            raise HTTPException(404, "No scan error found for this file")
+        candidate = Path(row["path"])
+        root = lib.root.resolve()
+        try:
+            resolved = candidate.resolve(strict=True)
+            stat = resolved.stat()
+        except (OSError, RuntimeError):
+            raise HTTPException(404, "File no longer exists or cannot be accessed")
+        if candidate.is_symlink() or root not in resolved.parents or not resolved.is_file():
+            raise HTTPException(400, "File is outside the library or is not a regular file")
+        try:
+            result = lib.manager.analyze_fn(str(resolved))
+            after = resolved.stat()
+            if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
+                raise RuntimeError("File changed during retry; no result was saved")
+            lib.db.save_result(str(resolved), stat.st_size, stat.st_mtime_ns,
+                               lib.manager.version or __import__("app.library.scanner", fromlist=["analyzer_version"]).analyzer_version(),
+                               result)
+            return {"id": file_id, "path": str(resolved.relative_to(root)), "success": True, "error": None}
+        except Exception as exc:
+            detail = getattr(exc, "detail", None)
+            if isinstance(detail, str):
+                message = detail[:2000]
+            else:
+                raw = str(exc)
+                message = raw[:2000] if raw.startswith(("FFmpeg", "FFprobe", "Could not", "File changed during retry")) else f"Retry failed ({type(exc).__name__})"
+            lib.db.save_error(str(resolved), stat.st_size, stat.st_mtime_ns,
+                              lib.manager.version or __import__("app.library.scanner", fromlist=["analyzer_version"]).analyzer_version(),
+                              message)
+            return {"id": file_id, "path": str(resolved.relative_to(root)), "success": False, "error": message}
+
+    @router.post("/files/{file_id}/retry")
+    def retry_file(file_id: int):
+        lib = get_library()
+        if file_id < 1 or file_id > 9223372036854775807:
+            raise HTTPException(404, "Unknown file id")
+        try:
+            with lib.manager.retry_operation():
+                return retry_one(file_id)
+        except ScanBusy as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @router.post("/scan/retry-errors")
+    def retry_all_errors(limit: int = Query(500, ge=1, le=500), after_id: int = Query(0, ge=0)):
+        lib = get_library()
+        try:
+            with lib.manager.retry_operation():
+                rows, remaining = lib.db.list_error_batch(after_id=after_id, limit=limit)
+                results = []
+                for row in rows:
+                    try:
+                        results.append(retry_one(row["id"]))
+                    except HTTPException as exc:
+                        results.append({"id": row["id"], "path": _item(lib, row)["path"],
+                                        "success": False, "error": str(exc.detail)})
+                next_after_id = rows[-1]["id"] if len(rows) == limit else None
+                return {"attempted": len(results), "succeeded": sum(x["success"] for x in results),
+                        "failed": sum(not x["success"] for x in results), "remaining": remaining,
+                        "next_after_id": next_after_id, "limit": limit, "results": results}
+        except ScanBusy as exc:
+            raise HTTPException(409, str(exc)) from None
+
     @router.post("/scan/cancel")
     def cancel_scan():
         get_library().manager.cancel()
@@ -286,8 +353,8 @@ def make_router(get_library):
             target = lib.manager._resolve(body.path)
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc))
-        if not target.is_dir():
-            raise HTTPException(400, "Choose a folder inside the music library")
+        if target == lib.root.resolve() or not target.is_dir():
+            raise HTTPException(400, "Choose a subfolder inside the music library; bulk review of the entire library is disabled")
         return {"accepted": lib.db.review_folder_unreviewed(str(target), body.decision), "decision": body.decision}
 
     @router.post("/albums/accept")
