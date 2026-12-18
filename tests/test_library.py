@@ -433,7 +433,7 @@ def test_bulk_folder_transcode_review_only_accepts_unreviewed_likely_transcodes(
     result = client.post("/api/library/folders/accept-transcodes", json={"path":"A"})
     assert result.json() == {"accepted": 1}
     assert client.post("/api/library/folders/accept-transcodes", json={"path":"A"}).json() == {"accepted": 0}
-    rows = {row["path"]: row for row in client.get("/api/library/files", params={"path":"A"}).json()["items"]}
+    rows = {row["path"]: row for row in client.get("/api/library/files").json()["items"]}
     assert rows["A/Nested/nested_fake.mp3"]["review_decision"] == "indeed_transcode"
     assert rows["A/🎵/emoji_fake.mp3"]["review_decision"] == "indeed_transcode"
     assert rows["A/uncertain.mp3"]["review_accepted"] is False
