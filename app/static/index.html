@@ -76,7 +76,12 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 .lib-album-main{flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:2px;font-weight:700;overflow-wrap:anywhere}
 .lib-album-meta{display:block;color:var(--mut);font-size:11px;font-weight:400}
 .lib-accept{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 35%,var(--line));color:var(--ok);font-weight:700}.lib-reject{background:var(--bad-bg);border-color:color-mix(in srgb,var(--bad) 35%,var(--line));color:var(--bad);font-weight:700}.lib-review-actions{display:flex;gap:6px;flex-wrap:wrap}
-#lib-folders{margin-top:18px;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--surface-2)}
+.lib-detail .lib-spectrogram{display:block;margin:10px 0;max-width:min(100%,1000px);border:1px solid var(--line);border-radius:10px;background:#111}
+.lib-detail .lib-spec-toggle{margin:8px 0}
+#lib-folder-browser{margin-top:18px;border:1px solid var(--line);border-radius:16px;background:var(--surface-2);overflow:hidden}
+#lib-folder-browser>summary{padding:13px 15px;font-weight:700;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+#lib-folder-browser[open]>summary{border-bottom:1px solid var(--line)}
+#lib-folders{margin-top:0;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--surface-2)}
 #lib-breadcrumb{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
 #lib-breadcrumb button{border:0;background:transparent;padding:3px 5px;color:var(--acc);font-weight:650}
 #lib-breadcrumb .lib-next-review{margin-right:auto;background:var(--surface);border:1px solid color-mix(in srgb,var(--acc) 35%,var(--line));color:var(--acc);font-weight:700}
@@ -128,11 +133,11 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
   <div class="lib-stat"><small>Consistent</small><b id="lib-ok">0</b></div>
   <div class="lib-stat"><small>Errors</small><b id="lib-errors">0</b></div>
  </div>
- <div id="lib-folders">
+ <details id="lib-folder-browser"><summary>Music library folders</summary><div id="lib-folders">
   <div id="lib-breadcrumb"><button type="button" data-lib-path="">Music library</button></div>
   <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
   <div id="lib-folder-note"><span class="lib-dot green" style="display:inline-block;vertical-align:middle"></span> Green: no suspect files after a complete scan · <span class="lib-dot red" style="display:inline-block;vertical-align:middle"></span> Red: at least one likely transcode · <span class="lib-dot orange" style="display:inline-block;vertical-align:middle"></span> Orange: scan incomplete or uncertain results. Counts show indexed files only.</div>
- </div>
+ </div></details>
  <div id="lib-progress"><div id="lib-progress-text" class="muted"></div><div id="lib-progress-track"><div id="lib-progress-fill"></div></div></div>
  <details id="lib-scan-errors"><summary><span>Scan errors</span> <span class="muted" id="lib-scan-error-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-scan-error-list" class="lib-verified-list"><div class="lib-empty">File-level scan errors will appear here.</div></div></div></details>
  <div id="lib-message" role="status">Your music is mounted read-only. Start a scan to build the index.</div>
@@ -218,7 +223,7 @@ async function libLoadFiles(){
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
  const rows=$('lib-rows');
  if(!d.items.length){rows.innerHTML='<tr><td class="lib-empty" colspan="6">No matching files. Start a scan or change the filters.</td></tr>'}
- else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill s-consistent">'+(x.review_decision==='indeed_transcode'?'Confirmed transcode':x.review_decision==='not_a_transcode'?'False positive':'Reviewed')+'</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(libEncoding(x))+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+(x.status==='likely_transcoded'||x.status==='inconclusive'?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-review-file="'+Number(x.id)+'" data-decision="indeed_transcode">Indeed transcode</button><button type="button" class="lib-reject" data-lib-review-file="'+Number(x.id)+'" data-decision="not_a_transcode">Not a transcode</button></div>'):'')+'</td></tr>').join('');
+ else rows.innerHTML=d.items.map(x=>'<tr><td>'+esc(x.path)+'</td><td><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill s-consistent">'+(x.review_decision==='indeed_transcode'?'Confirmed transcode':x.review_decision==='not_a_transcode'?'False positive':'Reviewed')+'</span>':'')+'</td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libKbps(x.estimated_source_bitrate_kbps))+'</td><td>'+esc(libEncoding(x))+'</td><td><button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+((x.status==='likely_transcoded'||x.status==='inconclusive')&&!['flac','alac','ape','wavpack','wv','tta','wav'].includes(String(x.codec||'').toLowerCase())?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-review-file="'+Number(x.id)+'" data-decision="indeed_transcode">Indeed transcode</button><button type="button" class="lib-reject" data-lib-review-file="'+Number(x.id)+'" data-decision="not_a_transcode">Not a transcode</button></div>'):'')+'</td></tr>').join('');
  $('lib-page-label').textContent=libTotal?((libOffset+1)+'–'+Math.min(libOffset+d.items.length,libTotal)+' of '+libTotal):'0 files';
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
 }
@@ -307,7 +312,7 @@ function libWatchScan(){
  },1800);
 }
 $('lib-start').onclick=libStartScan;$('lib-lossless').onclick=libStartLosslessScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
-$('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
+$('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
 $('lib-breadcrumb').addEventListener('click',async e=>{
  const nextReview=e.target.closest('#lib-next-review-folder-nav');
  if(nextReview){libAdvanceReviewQueue(true).catch(libShowError);return}
@@ -322,7 +327,7 @@ $('lib-breadcrumb').addEventListener('click',async e=>{
   await libLoadOverview();await libLoadFolders();await libLoadFiles();await libLoadAlbums();if($('lib-verified').open)await libLoadVerifiedTranscodes();await libAdvanceReviewQueue(false,libFolderPath);
  }catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}
 });
-$('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
+$('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
  const b=e.target.closest('[data-lib-album-path]');if(!b)return;
  libFolderPath=b.dataset.libAlbumPath||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;
@@ -350,6 +355,9 @@ $('lib-rows').addEventListener('click',async e=>{
   const detail=document.createElement('tr');detail.className='lib-detail';
   const td=document.createElement('td');td.colSpan=6;
   td.innerHTML='<b>Analysis details</b>'+(d.review_accepted?'<p><span class="pill s-consistent">'+(d.review_decision==='indeed_transcode'?'Confirmed transcode':d.review_decision==='not_a_transcode'?'False positive':'Manually reviewed')+'</span></p>':'')+'<p>'+esc(r.explanation||d.error||'No detailed explanation available.')+'</p>'+(r.estimate_confidence==='low'?'<p><b>Source bitrate estimate: low confidence</b></p>':'')+'<p>Measured cutoff: '+esc(kHz(d.cutoff_hz))+' · Sample rate: '+esc(d.sample_rate||'—')+' Hz · Duration: '+esc(d.duration_s||'—')+' s</p><ul>'+findings+'</ul>';
+  const specButton=document.createElement('button');specButton.type='button';specButton.className='lib-spec-toggle';specButton.textContent='Show spectrogram';td.appendChild(specButton);
+  const specImage=document.createElement('img');specImage.className='lib-spectrogram';specImage.alt='Audio spectrogram';specImage.hidden=true;td.appendChild(specImage);
+  specButton.addEventListener('click',()=>{const show=specImage.hidden;specImage.hidden=!show;specButton.textContent=show?'Hide spectrogram':'Show spectrogram';if(show&&!specImage.src)specImage.src='/api/library/files/'+id+'/spectrogram.png'});
   if(d.status==='likely_transcoded'||d.status==='inconclusive'){if(d.review_accepted){const undo=document.createElement('button');undo.type='button';undo.textContent='Undo review';undo.onclick=async()=>{try{await libRequest('/api/library/files/'+id+'/review',{method:'DELETE'});await libRefresh();detail.remove()}catch(err){libShowError(err)}};td.appendChild(undo)}else{for(const [decision,label,cls] of [['indeed_transcode','Indeed transcode','lib-accept'],['not_a_transcode','Not a transcode','lib-reject']]){const action=document.createElement('button');action.type='button';action.className=cls;action.textContent=label;action.onclick=async()=>{const controls=td.querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{await libRequest('/api/library/files/'+id+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({decision})});await libRefresh();detail.remove()}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}};td.appendChild(action)}}}detail.appendChild(td);tr.after(detail);
  }catch(err){libShowError(err)}
 });
