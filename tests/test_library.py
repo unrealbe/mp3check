@@ -575,6 +575,15 @@ def test_bulk_folder_false_positive_marks_unreviewed_suspect_and_inconclusive_on
         f"/api/library/files/{suspect['id']}/accept",
         json={"decision": "indeed_transcode"},
     ).status_code == 200
+    # Bulk review must never be allowed against the library root.
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": "", "decision": "not_a_transcode"},
+    ).status_code == 400
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": ".", "decision": "not_a_transcode"},
+    ).status_code == 400
     result = client.post(
         "/api/library/folders/review",
         json={"path": "A", "decision": "not_a_transcode"},
