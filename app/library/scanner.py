@@ -271,6 +271,7 @@ class ScanManager:
                         try:
                             entry_stat = path.lstat()
                         except FileNotFoundError:
+                            self.db.remove_missing_file(key)
                             if not already:
                                 self._inc("skipped")
                                 self._inc("done")
@@ -342,10 +343,10 @@ class ScanManager:
                                 self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result)
                                 self._inc("analyzed")
                         except FileNotFoundError:
-                            # The file disappeared during analysis. Do not store an
-                            # error or checkpoint it: a completed scan should prune
-                            # its stale database row. A checkpointed file is already
-                            # included in the persisted counters.
+                            # The file disappeared during analysis. Remove its
+                            # stale indexed result and review, but retain scan progress
+                            # so resumed counters are not incremented twice.
+                            self.db.remove_missing_file(key)
                             if not already:
                                 self._inc("skipped")
                                 self._inc("done")
@@ -355,7 +356,8 @@ class ScanManager:
                             self._inc("errors")
                 except FileNotFoundError:
                     # Disappeared after directory enumeration but before stat.
-                    # Do not count a file again when resuming an existing checkpoint.
+                    # Remove stale index/review data; keep checkpoint counters stable.
+                    self.db.remove_missing_file(key)
                     if not already:
                         self._inc("skipped")
                         self._inc("done")
