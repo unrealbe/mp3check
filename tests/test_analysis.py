@@ -208,9 +208,11 @@ def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
 def test_320_kbps_near_320_cutoff_passes_when_segments_are_exceptionally_stable():
     # Real NAS observation: Behexen, "The Wand Of Shadows", with a stable
     # cutoff around 20.1 kHz across six segments (8 Hz spread).
+    measurements = _mp3_measurements(20_100)
+    measurements["cutoff_spread_hz"] = 8
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
-        _mp3_measurements(20_000),
+        measurements,
     )
     assert result["status"] == "consistent"
     assert result["estimated_kbps"] == 320
