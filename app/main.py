@@ -93,10 +93,16 @@ def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
             position = first_pos
             expected_version = first["version"]
             expected_rate = first["sample_rate"]
+            file_size = os.fstat(f.fileno()).st_size
             for _ in range(max_frames):
                 f.seek(position)
                 header = _mp3_frame_header(f.read(4))
-                if header is None or header["version"] != expected_version or header["sample_rate"] != expected_rate:
+                if (
+                    header is None
+                    or header["version"] != expected_version
+                    or header["sample_rate"] != expected_rate
+                    or position + header["frame_length"] > file_size
+                ):
                     break
                 bitrates.append(header["bitrate_index"])
                 position += header["frame_length"]
