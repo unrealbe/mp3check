@@ -94,7 +94,7 @@ The current bitrate indication is based on measured cutoffs from **LAME constant
 - A full-band spectrum does not prove that a file is lossless.
 - Analysis is limited to the first 120 seconds of each file. A stable cutoff requires at least four confirming 20-second segments, or all available segments when fewer than four exist. For example, a five-segment sample can pass with four confirming segments. This improves confidence in temporal consistency but does not replace validation against a broad labelled corpus.
 
-The project includes controlled test tooling, but its calibration has not yet been validated against a sufficiently broad real-world corpus. Treat results as useful leads for review—not as definitive proof. False accusations of transcoding are worse than an inconclusive result, so the tool is intentionally conservative.
+The project includes controlled test tooling, but its calibration has not yet been validated against a sufficiently broad real-world corpus. Treat results as useful leads for review—not as definitive proof. False accusations of transcoding are worse than an inconclusive result, so the tool is intentionally conservative. Regression tests also encode selected measurements from the original NAS library (including Hellhammer, Behexen, Ulver and a VBR compilation); those tests validate the recorded measurements, not fresh analysis of the original audio files.
 
 ## Run with Docker Compose
 
