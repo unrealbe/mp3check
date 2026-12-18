@@ -949,3 +949,45 @@ def test_scanner_rejects_fifo_without_calling_analyzer(tmp_path):
     row = lib.db.list_files()[0][0]
     assert row["status"] == "error"
     assert "non-regular file" in row["error"]
+
+
+def test_scanner_uses_stable_open_descriptor_for_production_analyzer(tmp_path):
+    root = tmp_path / "music"
+    track = touch(root / "track.mp3", b"original audio")
+    seen = []
+
+    def analyze(descriptor_path):
+        assert descriptor_path.startswith(f"/proc/{os.getpid()}/fd/")
+        seen.append(Path(descriptor_path).read_bytes())
+        return fake_result("track.mp3")
+
+    analyze.supports_open_fd = True
+    lib = build_library(root, ":memory:", analyze, lambda path: b"", version="v1")
+    state = scan(lib)
+
+    assert state["state"] == "done"
+    assert seen == [b"original audio"]
+    assert track.read_bytes() == b"original audio"
+
+
+def test_scanner_does_not_save_result_when_path_is_replaced_by_symlink(tmp_path):
+    root = tmp_path / "music"
+    track = touch(root / "track.mp3", b"original audio")
+    outside = touch(tmp_path / "outside.mp3", b"outside audio")
+
+    def analyze(descriptor_path):
+        assert descriptor_path.startswith(f"/proc/{os.getpid()}/fd/")
+        assert Path(descriptor_path).read_bytes() == b"original audio"
+        track.unlink()
+        track.symlink_to(outside)
+        return fake_result("track.mp3")
+
+    analyze.supports_open_fd = True
+    lib = build_library(root, ":memory:", analyze, lambda path: b"", version="v1")
+    state = scan(lib)
+
+    assert state["state"] == "done"
+    row = lib.db.list_files()[0][0]
+    assert row["status"] == "error"
+    assert "File changed during analysis" in row["error"]
+    assert outside.read_bytes() == b"outside audio"
