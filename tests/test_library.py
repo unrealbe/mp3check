@@ -213,9 +213,17 @@ def test_unsupported_vbr_is_not_sent_to_manual_review_queue(tmp_path):
 
     # Unsupported VBR is visible in the ordinary results, not the review queue.
     ordinary = client.get("/api/library/files", params={"exclude_review_queue": "true"}).json()
-    assert [item["path"] for item in ordinary["items"]] == ["Album/vbr.mp3"]
+    assert [(item["path"], item["reported_bitrate_kbps"], item["vbr"]) for item in ordinary["items"]] == [
+        ("Album/vbr.mp3", 220, True)
+    ]
 
     vbr = next(item for item in client.get("/api/library/files").json()["items"] if item["path"] == "Album/vbr.mp3")
+    # Simulate a legacy/manual decision created before this VBR exclusion existed.
+    stat = (root / "Album" / "vbr.mp3").stat()
+    lib.db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
+        ("Album/vbr.mp3", stat.st_size, stat.st_mtime_ns, "2026-12-18T00:00:00+00:00", "indeed_transcode"),
+    )
     assert client.post(
         f"/api/library/files/{vbr['id']}/accept",
         json={"decision": "not_a_transcode"},
@@ -229,7 +237,8 @@ def test_unsupported_vbr_is_not_sent_to_manual_review_queue(tmp_path):
     assert reviewed.status_code == 200
     assert reviewed.json()["accepted"] == 1
     detail = client.get(f"/api/library/files/{vbr['id']}").json()
-    assert detail["review_accepted"] is False
+    assert detail["review_accepted"] is True
+    assert detail["review_decision"] == "indeed_transcode"
     assert client.get("/api/library/albums").json()["total"] == 0
 
 
