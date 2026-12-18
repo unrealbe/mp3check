@@ -378,7 +378,7 @@ def test_real_nas_ulver_preface_with_unstable_cutoff_remains_inconclusive():
     )
     assert result["status"] == "inconclusive"
     assert result["estimate_confidence"] == "low"
-    assert "not enough coherent evidence" in result["explanation"]
+    assert "do not provide enough coherent evidence" in result["explanation"]
 
 
 def test_real_nas_vbr_compilation_has_no_cbr_source_estimate():
