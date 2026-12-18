@@ -2,6 +2,7 @@ import base64
 from contextlib import asynccontextmanager
 import io
 import json
+import math
 import logging
 import os
 import shutil
@@ -29,7 +30,7 @@ def _positive_timeout(name, default):
         value = float(os.getenv(name, str(default)))
     except (TypeError, ValueError):
         return float(default)
-    return value if value > 0 else float(default)
+    return value if math.isfinite(value) and value > 0 else float(default)
 
 
 FFPROBE_TIMEOUT_SECONDS = _positive_timeout("MP3CHECK_FFPROBE_TIMEOUT_SECONDS", 30)
@@ -203,10 +204,22 @@ def mp3_is_vbr(path):
         return False
 
     bitrates = _mp3_frame_bitrates(path, skip)
-    # A short or malformed stream is not enough evidence to infer its mode.
+    # Variation in any verified frame sample is positive VBR evidence. A
+    # uniform sparse sample cannot prove CBR: unsampled regions may change.
     if len(bitrates) < 32:
         return None
-    return len(set(bitrates)) > 1
+    if len(set(bitrates)) > 1:
+        return True
+    try:
+        payload_size = os.path.getsize(path) - skip
+    except OSError:
+        return None
+    # 1,441 bytes is the maximum MPEG-1 Layer III frame size. Only claim CBR
+    # when the entire payload could contain no more than max_frames frames;
+    # longer markerless files remain unknown unless VBR was positively found.
+    if payload_size > 1_441 * 256:
+        return None
+    return False
 
 
 
