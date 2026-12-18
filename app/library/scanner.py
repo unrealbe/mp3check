@@ -1,4 +1,5 @@
 """Read-only library scanner with incremental, pause/resume checkpoints."""
+import errno
 import hashlib
 from contextlib import contextmanager
 import os
@@ -259,8 +260,28 @@ class ScanManager:
                 self._set(current=str(path.relative_to(self.root.resolve()))
                            if self.root.resolve() in path.parents else path.name)
                 already = self.db.is_processed(scan_id, key)
+                fd = None
                 try:
-                    st = path.lstat()
+                    try:
+                        fd = os.open(
+                            path,
+                            os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0),
+                        )
+                    except OSError as exc:
+                        if exc.errno != errno.ELOOP:
+                            raise
+                        st = path.lstat()
+                        self.db.save_error(
+                            key, st.st_size, st.st_mtime_ns, version,
+                            "Skipped symbolic link; only regular files inside the library can be analyzed.",
+                        )
+                        self._inc("errors")
+                        if not already:
+                            self._inc("done")
+                        self.db.checkpoint_scan(scan_id, key, self.status())
+                        continue
+
+                    st = os.fstat(fd)
                     if not stat.S_ISREG(st.st_mode):
                         self.db.save_error(
                             key, st.st_size, st.st_mtime_ns, version,
@@ -290,9 +311,20 @@ class ScanManager:
                         self._inc("skipped") if not already else None
                     else:
                         try:
-                            result = self.analyze_fn(key)
-                            after = path.stat()
-                            if (after.st_size, after.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
+                            analysis_path = (
+                                f"/proc/{os.getpid()}/fd/{fd}"
+                                if getattr(self.analyze_fn, "supports_open_fd", False)
+                                else key
+                            )
+                            result = self.analyze_fn(analysis_path)
+                            after_fd = os.fstat(fd)
+                            after_path = path.lstat()
+                            same_file = (after_path.st_dev, after_path.st_ino) == (st.st_dev, st.st_ino)
+                            unchanged_fd = (
+                                after_fd.st_size == st.st_size
+                                and after_fd.st_mtime_ns == st.st_mtime_ns
+                            )
+                            if not same_file or not unchanged_fd:
                                 self.db.save_error(key, st.st_size, st.st_mtime_ns, version,
                                                    "File changed during analysis; retry on next scan.")
                                 self._inc("errors")
@@ -316,9 +348,12 @@ class ScanManager:
                     continue
                 except OSError as exc:
                     final = "error"
-                    self._set(error=f"Could not stat {key}: {_message(exc)}")
+                    self._set(error=f"Could not safely open {key}: {_message(exc)}")
                     self._inc("errors")
                     break
+                finally:
+                    if fd is not None:
+                        os.close(fd)
                 if not already:
                     self._inc("done")
                 self.db.checkpoint_scan(scan_id, key, self.status())
