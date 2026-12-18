@@ -150,7 +150,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
     <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option><option value="not_analyzed">Lossless · pending analysis</option></select>
     <select id="lib-sort" aria-label="Sort library"><option value="path">Path</option><option value="suspicion">Most suspicious</option><option value="reported_kbps">Reported bitrate</option><option value="estimated_kbps">Estimated source bitrate</option></select>
    </div>
-   <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Source estimate</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
+   <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Source estimate / VBR average</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
    <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
   </div>
  </details>
@@ -184,7 +184,7 @@ const LIB_PAGE_SIZE=50;
 let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null,libIncludeReviewQueue=false;
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
-const libSourceEstimate=d=>d.estimated_source_bitrate_kbps!=null?libKbps(d.estimated_source_bitrate_kbps):(d.codec==='mp3'&&d.vbr===true?'No reliable estimate (VBR)':'—');
+const libSourceEstimate=d=>d.estimated_source_bitrate_kbps!=null?libKbps(d.estimated_source_bitrate_kbps):(d.codec==='mp3'&&d.vbr===true&&d.reported_bitrate_kbps!=null?libKbps(d.reported_bitrate_kbps)+' avg (VBR)':d.codec==='mp3'&&d.vbr===true?'VBR · average unavailable':'—');
 const libEncoding=d=>d.codec==='mp3'?(d.vbr===true?'MP3 · VBR':d.vbr===false?'MP3 · CBR':'MP3 · mode unknown'):(d.codec||'—');
 async function libRequest(url,options={}){
  const r=await fetch(url,options);const data=await r.json().catch(()=>({}));
