@@ -304,6 +304,22 @@ def test_api_exposes_pause_and_resume_endpoints(tmp_path):
     assert lib.manager.status()["state"] == "done"
 
 
+def test_auto_resume_waits_for_nonempty_library_root(tmp_path):
+    root = tmp_path / "music"
+    root.mkdir()
+    touch(root / "placeholder.txt")
+    db_path = tmp_path / "state" / "library.db"
+
+    lib = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    lib.db.start_scan(str(root), 1, "standard")
+    scan_id = lib.db.resumable_scan()["id"]
+    lib.db._run("UPDATE scans SET state='interrupted' WHERE id=?", (scan_id,))
+
+    assert lib.manager.auto_resume_interrupted() is False
+    assert lib.manager.status()["state"] == "interrupted"
+    assert lib.db.resumable_scan()["state"] == "interrupted"
+
+
 def test_empty_root_does_not_prune_existing_library_records(library):
     assert scan(library)["state"] == "done"
     for path in library.root.rglob("*"):
