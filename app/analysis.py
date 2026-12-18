@@ -42,6 +42,10 @@ MIN_SUSTAIN_HZ = 300
 CALIBRATED_SAMPLE_RATES = (44_100,)
 # Cliffs at or above this are anti-alias filters / Nyquist, not MP3 low-passes.
 MAX_CLIFF_HZ = 21_000
+# Require at least four confirming segments, or all segments when fewer than four are available.
+# The 60% minimum ratio still applies.
+MIN_VALID_SEGMENTS = 4
+DEFAULT_SEGMENT_SECONDS = 20.0
 
 
 def _smooth(values: np.ndarray, width: int = 9) -> np.ndarray:
@@ -89,7 +93,7 @@ def analyze_segments(
     sample_rate: int,
     hop_length: int,
     n_fft: int,
-    segment_seconds: float = 10.0,
+    segment_seconds: float = DEFAULT_SEGMENT_SECONDS,
 ) -> dict:
     """Measure spectral-drop locations in time segments and summarize stability."""
     if spectrum_db.ndim != 2 or spectrum_db.shape[0] == 0:
@@ -105,10 +109,16 @@ def analyze_segments(
         cutoffs.append(None if cutoff is None else round(cutoff))
 
     valid = [float(value) for value in cutoffs if value is not None]
+    valid_count = len(valid)
+    total_count = len(cutoffs)
+    valid_ratio = valid_count / total_count
+    required_valid = min(MIN_VALID_SEGMENTS, total_count)
     if not valid:
         return {
             "segment_cutoffs_hz": cutoffs,
             "cutoff_hz": None,
+            "valid_segment_count": 0,
+            "total_segment_count": total_count,
             "valid_segment_ratio": 0.0,
             "cutoff_spread_hz": None,
             "cutoff_stable": False,
@@ -116,13 +126,18 @@ def analyze_segments(
 
     median = float(np.median(valid))
     spread = float(np.percentile(valid, 75) - np.percentile(valid, 25))
-    valid_ratio = len(valid) / len(cutoffs)
     return {
         "segment_cutoffs_hz": cutoffs,
         "cutoff_hz": round(median),
+        "valid_segment_count": valid_count,
+        "total_segment_count": total_count,
         "valid_segment_ratio": round(valid_ratio, 3),
         "cutoff_spread_hz": round(spread),
-        "cutoff_stable": valid_ratio >= 0.6 and spread <= 1_200,
+        "cutoff_stable": (
+            valid_count >= required_valid
+            and valid_ratio >= 0.6
+            and spread <= 1_200
+        ),
     }
 
 
@@ -166,9 +181,19 @@ def assess_file(info: dict, measurements: dict) -> dict:
     })
     findings.append({
         "key": "cutoff_stability",
-        "label": "Cliff is stable across sampled segments" if stable else "Cliff is not sufficiently stable across sampled segments",
+        "label": (
+            f"Cliff confirmed in {measurements.get('valid_segment_count', 0)}/"
+            f"{measurements.get('total_segment_count', 0)} sampled segments"
+        ),
         "level": "supporting" if stable else "uncertain",
-        "detail": f"{measurements.get('valid_segment_ratio', 0) * 100:.0f}% of segments had a detectable cliff; interquartile spread: {measurements.get('cutoff_spread_hz') if measurements.get('cutoff_spread_hz') is not None else 'n/a'} Hz.",
+        "detail": (
+            f"{measurements.get('valid_segment_count', 0)} of "
+            f"{measurements.get('total_segment_count', 0)} segments had a detectable cliff "
+            f"({measurements.get('valid_segment_ratio', 0) * 100:.0f}%); "
+            f"interquartile spread: {measurements.get('cutoff_spread_hz') if measurements.get('cutoff_spread_hz') is not None else 'n/a'} Hz. "
+            f"At least {min(MIN_VALID_SEGMENTS, measurements.get('total_segment_count', 0))} "
+            "segments must confirm the cliff."
+        ),
     })
 
     if info.get("lossless"):

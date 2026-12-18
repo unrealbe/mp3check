@@ -8,7 +8,7 @@ N_FFT = 4096
 HOP = 2048
 
 
-def spectrum_with_cutoff(cutoff_hz, frames=430):
+def spectrum_with_cutoff(cutoff_hz, frames=2_586):
     freqs = np.fft.rfftfreq(N_FFT, 1 / SAMPLE_RATE)
     profile = np.where(freqs <= cutoff_hz, -10.0, -70.0)
     return np.tile(profile, (frames, 1)).astype(np.float32)
@@ -31,10 +31,31 @@ def test_segment_analysis_reports_no_cutoff_for_full_band_signal():
 
 
 def test_segment_analysis_marks_inconsistent_cutoffs_unstable():
-    first = spectrum_with_cutoff(15_000, frames=215)
-    second = spectrum_with_cutoff(19_000, frames=215)
+    first = spectrum_with_cutoff(15_000, frames=1_293)
+    second = spectrum_with_cutoff(19_000, frames=1_293)
     result = analyze_segments(np.vstack((first, second)), SAMPLE_RATE, HOP, N_FFT)
     assert result["cutoff_spread_hz"] > 1_200
+    assert result["cutoff_stable"] is False
+    assert result["valid_segment_count"] == 6
+    assert result["total_segment_count"] == 6
+
+
+def test_segment_analysis_requires_four_confirming_segments_out_of_six():
+    good = spectrum_with_cutoff(16_000, frames=4 * 431)
+    no_cliff = np.full((2 * 431, N_FFT // 2 + 1), -10.0, dtype=np.float32)
+    result = analyze_segments(np.vstack((good, no_cliff)), SAMPLE_RATE, HOP, N_FFT)
+    assert result["valid_segment_count"] == 4
+    assert result["total_segment_count"] == 6
+    assert result["cutoff_stable"] is True
+
+
+def test_segment_analysis_rejects_one_valid_segment_out_of_six():
+    good = spectrum_with_cutoff(16_000, frames=431)
+    no_cliff = np.full((5 * 431, N_FFT // 2 + 1), -10.0, dtype=np.float32)
+    result = analyze_segments(np.vstack((good, no_cliff)), SAMPLE_RATE, HOP, N_FFT)
+    assert result["valid_segment_count"] == 1
+    assert result["total_segment_count"] == 6
+    assert result["valid_segment_ratio"] == round(1 / 6, 3)
     assert result["cutoff_stable"] is False
 
 
@@ -53,6 +74,8 @@ def _mp3_measurements(cutoff=16_700):
     return {
         "cutoff_hz": cutoff,
         "cutoff_stable": True,
+        "valid_segment_count": 6,
+        "total_segment_count": 6,
         "valid_segment_ratio": 1.0,
         "cutoff_spread_hz": 0,
     }
