@@ -472,6 +472,7 @@ def test_verified_transcodes_endpoint_lists_only_current_indeed_transcode_review
     assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision":"indeed_transcode"}).status_code == 200
     assert client.post(f"/api/library/files/{inconclusive['id']}/accept", json={"decision":"not_a_transcode"}).status_code == 200
     result = client.get("/api/library/reviews/transcodes").json()
+    assert result["limit"] == 50
     assert result["total"] == 1
     assert result["items"][0]["id"] == suspect["id"]
     assert result["items"][0]["review_decision"] == "indeed_transcode"
@@ -492,11 +493,15 @@ def test_review_decision_can_be_changed(library, client):
 def test_scan_error_endpoint_exposes_path_and_message(library, client):
     path = str(library.root / "A" / "broken.mp3")
     library.db.save_error(path, 123, 456, "test-version", "Decoder failed: invalid frame")
+    long_path = str(library.root / "A" / "long-broken.mp3")
+    long_message = "FFmpeg decode failed (exit code 1): " + "x" * 1500
+    library.db.save_error(long_path, 123, 456, "test-version", long_message)
     response = client.get("/api/library/scan/errors")
     assert response.status_code == 200
-    assert response.json()["total"] == 1
-    assert response.json()["items"][0]["path"] == "A/broken.mp3"
-    assert response.json()["items"][0]["error"] == "Decoder failed: invalid frame"
+    assert response.json()["total"] == 2
+    items = {item["path"]: item for item in response.json()["items"]}
+    assert items["A/broken.mp3"]["error"] == "Decoder failed: invalid frame"
+    assert items["A/long-broken.mp3"]["error"] == long_message
 
 
 def test_scan_status_includes_percentage_and_eta_fields(library, client):
