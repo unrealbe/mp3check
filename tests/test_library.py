@@ -179,6 +179,60 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     assert len(client.get("/api/library/export.json").json()) == 4
 
 
+
+def test_unsupported_vbr_is_not_sent_to_manual_review_queue(tmp_path):
+    root = tmp_path / "music"
+    touch(root / "Album" / "vbr.mp3")
+    touch(root / "Album" / "cbr.mp3")
+
+    def analyze(path):
+        is_vbr = Path(path).name == "vbr.mp3"
+        return {
+            "status": "inconclusive",
+            "claimed_kbps": 220,
+            "estimated_kbps": None,
+            "cutoff_hz": 18_700,
+            "codec": "mp3",
+            "vbr": is_vbr,
+            "sample_rate": 44_100,
+            "duration": 30.0,
+            "explanation": "No calibrated VBR profile.",
+            "findings": [],
+        }
+
+    lib = build_library(root, ":memory:", analyze, lambda p: b"", version="v1")
+    app = FastAPI()
+    app.include_router(make_router(lambda: lib))
+    client = TestClient(app)
+    assert scan(lib)["state"] == "done"
+
+    albums = client.get("/api/library/albums").json()
+    assert albums["total"] == 1
+    assert albums["items"][0]["tracks"] == 1
+    assert albums["items"][0]["inconclusive"] == 1
+
+    # Unsupported VBR is visible in the ordinary results, not the review queue.
+    ordinary = client.get("/api/library/files", params={"exclude_review_queue": "true"}).json()
+    assert [item["path"] for item in ordinary["items"]] == ["Album/vbr.mp3"]
+
+    vbr = next(item for item in client.get("/api/library/files").json()["items"] if item["path"] == "Album/vbr.mp3")
+    assert client.post(
+        f"/api/library/files/{vbr['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 409
+
+    # Bulk review must also leave the unsupported VBR file untouched.
+    reviewed = client.post(
+        "/api/library/folders/review",
+        json={"path": "Album", "decision": "not_a_transcode", "direct_only": True},
+    )
+    assert reviewed.status_code == 200
+    assert reviewed.json()["accepted"] == 1
+    detail = client.get(f"/api/library/files/{vbr['id']}").json()
+    assert detail["review_accepted"] is False
+    assert client.get("/api/library/albums").json()["total"] == 0
+
+
 def test_files_path_preserves_leading_and_trailing_folder_whitespace(client, library, monkeypatch):
     folder = library.root / "Artist "
     folder.mkdir()
