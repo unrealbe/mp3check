@@ -364,6 +364,46 @@ def assess_file(info: dict, measurements: dict) -> dict:
     # The 256/320 calibration boundary is a heuristic midpoint, not a
     # reliably separable encoder cutoff. For a claimed 320 kbps, a cliff
     # within this uncertainty band is not sufficient evidence of a transcode.
+    # The midpoint band is intentionally cautious, but its upper edge can
+    # still contain measurements that are much closer to the 320 kbps
+    # calibration sample than to 256 kbps. Accept only exceptionally stable,
+    # near-320 cliffs; this is compatibility, not proof of encoding history.
+    high_320_compatibility = (
+        claimed == 320
+        and cutoff >= 20_000
+        and measurements.get("valid_segment_ratio", 0) >= 0.9
+        and measurements.get("cutoff_spread_hz", float("inf")) <= 150
+    )
+    if high_320_compatibility:
+        findings.append({
+            "key": "high_bitrate_spectral_compatibility",
+            "label": "Stable spectral cliff is compatible with 320 kbps",
+            "level": "supporting",
+            "detail": (
+                "The cutoff is close to the calibrated 320 kbps profile and "
+                "is highly consistent across sampled segments. This supports "
+                "compatibility with 320 kbps, but does not prove the file's "
+                "encoding history."
+            ),
+        })
+        findings.append({
+            "key": "bitrate_comparison",
+            "label": "Reported 320 kbps is spectrally compatible",
+            "level": "supporting",
+            "detail": "The stable high-frequency cliff is substantially closer to the calibrated 320 kbps profile than to the 256 kbps profile.",
+        })
+        return {
+            "status": "consistent",
+            "estimated_kbps": 320,
+            "findings": findings,
+            "explanation": (
+                "The file reports 320 kbps and has a highly stable spectral "
+                "cliff close to MP3Check's calibrated 320 kbps profile. The "
+                "measurements are compatible with 320 kbps; this is not proof "
+                "that the file is an original encode."
+            ),
+        }
+
     if (
         claimed == 320
         and abs(cutoff - HIGH_BITRATE_BOUNDARY_HZ) <= HIGH_BITRATE_BOUNDARY_MARGIN_HZ
@@ -382,17 +422,16 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "key": "bitrate_comparison",
             "label": "No reliable evidence of a lower-bitrate source",
             "level": "supporting",
-            "detail": "The reported 320 kbps is accepted as compatible because the spectral measurement falls inside the calibration uncertainty band.",
+            "detail": "The reported 320 kbps is not contradicted by the spectral measurement, but the available evidence is not strong enough for a consistent verdict.",
         })
         return {
             "status": "inconclusive",
             "estimated_kbps": estimated,
             "findings": findings,
             "explanation": (
-                "The file reports 320 kbps, and its stable spectral cliff falls "
-                "inside the ambiguous transition zone between the calibrated "
-                "256 and 320 kbps profiles. The measurement is inconclusive "
-                "and does not support either a clean pass or a transcode verdict."
+                "The file reports 320 kbps, but its spectral cliff remains "
+                "inside the ambiguous 256–320 kbps transition zone and does "
+                "not meet the stricter stability criteria for a compatibility pass."
             ),
         }
 
