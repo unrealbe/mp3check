@@ -458,7 +458,10 @@ def analyze(file: UploadFile = File(...)):
             **measurements,
             **assessment,
             "message": assessment["explanation"],
-            "spectrogram_png": render(S, info["sample_rate"], measurements["cutoff_hz"]),
+            "spectrogram_png": render(
+                S, info["sample_rate"], measurements["cutoff_hz"],
+                measurements.get("sampled_windows"),
+            ),
         }
     finally:
         os.unlink(path)
