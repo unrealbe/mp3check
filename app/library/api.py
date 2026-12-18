@@ -68,18 +68,17 @@ def parse_eac_log(content: str):
             current["accurate_rip"] = True
             current["accuraterip_confidence"] = int(accurate.group(1))
             current["accuraterip_lookup"] = "matched"
-        else:
-            unverified = re.search(r"Cannot be verified as accurate\\s*\\(confidence\\s+(\\d+)\\)", line, re.IGNORECASE)
-            if unverified:
-                current["accurate_rip"] = False
-                current["accuraterip_confidence"] = int(unverified.group(1))
-                current["accuraterip_lookup"] = "not_verified"
-            elif "not fully ripped for AccurateRip lookup" in line:
-                current["accuraterip_lookup"] = "not_fully_looked_up"
-            elif re.search(r"(?:not found|not present) in AccurateRip database", line, re.IGNORECASE):
-                current["accurate_rip"] = False
-                current["accuraterip_lookup"] = "not_found"
-        elif re.search(r"\bCopy OK\b", line, re.IGNORECASE):
+        unverified = re.search(r"Cannot be verified as accurate\s*\(confidence\s+(\d+)\)", line, re.IGNORECASE)
+        if unverified:
+            current["accurate_rip"] = False
+            current["accuraterip_confidence"] = int(unverified.group(1))
+            current["accuraterip_lookup"] = "not_verified"
+        elif "not fully ripped for AccurateRip lookup" in line:
+            current["accuraterip_lookup"] = "not_fully_looked_up"
+        elif re.search(r"(?:not found|not present) in AccurateRip database", line, re.IGNORECASE):
+            current["accurate_rip"] = False
+            current["accuraterip_lookup"] = "not_found"
+        if re.search(r"\bCopy OK\b", line, re.IGNORECASE):
             current["copy_ok"] = True
         quality = re.search(r"Track quality\s+(100(?:\.0)?|[0-9]{1,2}(?:\.[0-9]{1,2})?)\s*%", line, re.IGNORECASE)
         if quality:
