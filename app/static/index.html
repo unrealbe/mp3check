@@ -214,25 +214,6 @@ async function libLoadVerifiedTranscodes(){
  $('lib-verified-page').textContent=libVerifiedTotal?((libVerifiedOffset+1)+'–'+Math.min(libVerifiedOffset+d.items.length,libVerifiedTotal)+' of '+libVerifiedTotal):'0 tracks';
  $('lib-verified-prev').disabled=libVerifiedOffset===0;$('lib-verified-next').disabled=libVerifiedOffset+50>=libVerifiedTotal;
 }
-async function libLoadAlbumTracks(card){
- const path=card.dataset.albumPath,panel=card.querySelector('.lib-album-files');
- panel.innerHTML='<div class="lib-album-loading">Loading tracks…</div>';
- try{
-  let offset=0,total=0;const items=[];
-  do{const q=new URLSearchParams({path,limit:'1000',offset:String(offset),sort:'path',order:'asc'});const d=await libRequest('/api/library/files?'+q);total=d.total||0;items.push(...(d.items||[]).filter(x=>(x.status==='likely_transcoded'||x.status==='inconclusive')&&!x.review_accepted));offset+=(d.items||[]).length;if(!(d.items||[]).length)break}while(offset<total);
-  if(!items.length){panel.innerHTML='<div class="lib-album-loading">No tracks still need a manual decision in this folder.</div>';return}
-  panel.innerHTML='<div class="lib-album-loading">'+items.length+' tracks to review</div><div class="lib-track-list">'+items.map(x=>'<div class="lib-track" data-track-id="'+Number(x.id)+'"><div class="lib-track-name">'+esc(x.path.split('/').pop())+'<span class="lib-track-meta">'+esc(libStatusLabel(x.status))+' · Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Estimated '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div><div class="lib-track-actions"><button type="button" data-album-track-detail="'+Number(x.id)+'">Details</button><button type="button" class="lib-accept" data-album-track-decision="indeed_transcode" data-id="'+Number(x.id)+'">Indeed transcode</button><button type="button" class="lib-reject" data-album-track-decision="not_a_transcode" data-id="'+Number(x.id)+'">Not a transcode</button></div></div>').join('')+'</div>';
- }catch(e){panel.innerHTML='<div class="lib-album-loading">Could not load tracks: '+esc(e.message)+'</div>'}
-}
-async function libOpenNextAlbum(preferredIndex=0){
- const list=$('lib-album-list'),cards=[...list.querySelectorAll('.lib-album')];
- if(!cards.length)return;
- const card=cards[Math.min(Math.max(0,preferredIndex),cards.length-1)];
- list.querySelectorAll('.lib-album.is-open').forEach(x=>{x.classList.remove('is-open');x.querySelector('[data-lib-album-path]').setAttribute('aria-expanded','false')});
- card.classList.add('is-open');card.querySelector('[data-lib-album-path]').setAttribute('aria-expanded','true');
- await libLoadAlbumTracks(card);
- card.scrollIntoView({behavior:'smooth',block:'center'});
-}
 async function libLoadFolders(){
  const q=new URLSearchParams({path:libFolderPath});
  const d=await libRequest('/api/library/folders?'+q);
