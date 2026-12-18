@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
 
 def test_fastapi_application_imports():
@@ -236,3 +237,35 @@ def test_startup_lifespan_survives_library_initialization_failure(monkeypatch):
     monkeypatch.setattr(main, "get_library", unavailable)
     with TestClient(main.app):
         assert main.app.title == "MP3Check"
+
+
+
+def test_startup_automatically_resumes_interrupted_scan(monkeypatch, caplog):
+    import logging
+    from app import main
+
+    class Manager:
+        def auto_resume_interrupted(self):
+            return True
+
+    monkeypatch.setattr(main, "get_library", lambda: SimpleNamespace(manager=Manager()))
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        with TestClient(main.app):
+            pass
+
+    assert "Automatically resumed interrupted library scan" in caplog.text
+
+
+def test_startup_survives_unavailable_library(monkeypatch, caplog):
+    import logging
+    from app import main
+
+    def unavailable_library():
+        raise FileNotFoundError("music mount is not available")
+
+    monkeypatch.setattr(main, "get_library", unavailable_library)
+    with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
+        with TestClient(main.app):
+            pass
+
+    assert "Could not automatically resume interrupted library scan" in caplog.text
