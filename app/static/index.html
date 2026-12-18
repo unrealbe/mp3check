@@ -109,11 +109,12 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  <div class="lib-head"><h2 id="lib-title">Music library</h2><span class="muted" id="lib-root">Connecting…</span><span class="spacer"></span><button id="lib-refresh" type="button">Refresh</button></div>
  <div class="lib-controls">
   <button id="lib-start" type="button" disabled>▶ Scan library</button>
+  <button id="lib-lossless" type="button" disabled>Analyze lossless files</button>
   <button id="lib-pause" type="button" disabled>Pause</button>
   <button id="lib-resume" type="button" disabled>Resume scan</button>
   <button id="lib-cancel" type="button" disabled>Stop scan</button>
   <input id="lib-search" type="search" placeholder="Search file path…" aria-label="Search library paths">
-  <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option></select>
+  <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option><option value="not_analyzed">Lossless · pending analysis</option></select>
   <select id="lib-sort" aria-label="Sort library"><option value="path">Path</option><option value="suspicion">Most suspicious</option><option value="reported_kbps">Reported bitrate</option><option value="estimated_kbps">Estimated source bitrate</option></select>
  </div>
  <div class="lib-stats">
@@ -162,13 +163,13 @@ const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s
 
 const LIB_PAGE_SIZE=50;
 let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="";
-const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error'})[s]||'Not analysed';
+const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
 async function libRequest(url,options={}){
  const r=await fetch(url,options);const data=await r.json().catch(()=>({}));
  if(!r.ok)throw new Error(data.detail||('HTTP '+r.status));return data;
 }
-function libSetBusy(b){libBusy=b;$('lib-start').disabled=b;$('lib-pause').disabled=!b;$('lib-resume').disabled=true;$('lib-cancel').disabled=!b}
+function libSetBusy(b){libBusy=b;$('lib-start').disabled=b;$('lib-lossless').disabled=b;$('lib-pause').disabled=!b;$('lib-resume').disabled=true;$('lib-cancel').disabled=!b}
 function libShowError(e){$('lib-message').textContent='Library error: '+e.message}
 async function libLoadOverview(){
  const d=await libRequest('/api/library');
@@ -194,12 +195,12 @@ async function libLoadScanErrors(){
  if(d.total>100)list.insertAdjacentHTML('beforeend','<div class="muted">Showing first 100 of '+d.total+' errors. Export the library CSV for the complete list.</div>');
 }
 function libRenderScan(scan){
- const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable;
+ const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable;$('lib-lossless').disabled=running||resumable;
  const p=$('lib-progress');p.classList.toggle('show',running||resumable);
  const total=Number(scan.total||0),done=Number(scan.done||0),pct=total?Math.min(100,done/total*100):0;
  $('lib-progress-fill').style.width=(scan.percent??pct)+'%';
  const eta=scan.eta_seconds==null?'ETA calculating…':scan.eta_seconds===0?'Almost complete':'ETA '+libFormatEta(scan.eta_seconds);
- $('lib-progress-text').textContent=running?(scan.current?'Scanning '+scan.current+' · '+(scan.percent??pct)+'% · '+done+' / '+total+' · '+(scan.files_per_second||'—')+' files/s · '+eta+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):'Preparing scan · discovered '+total+' audio files…'):resumable?'Paused at '+(scan.percent??pct)+'% · '+done+' / '+total+' · '+(scan.analyzed||0)+' analysed · Resume to continue.':'';
+ $('lib-progress-text').textContent=running?(scan.current?'(scan.mode==='lossless'?'Analyzing lossless ':'Scanning ')+scan.current+' · '+(scan.percent??pct)+'% · '+done+' / '+total+' · '+(scan.files_per_second||'—')+' files/s · '+eta+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):'(scan.mode==='lossless'?'Preparing lossless analysis':'Preparing scan')+' · discovered '+total+' files…'):resumable?'Paused at '+(scan.percent??pct)+'% · '+done+' / '+total+' · '+(scan.analyzed||0)+' analysed · Resume to continue.':'';
  if(running){$('lib-message').textContent='Scan in progress. You can leave this page open; progress is saved in the database.'}
  else if(resumable){$('lib-message').textContent='Scan '+scan.state+'. Progress is saved; resume continues from the saved checkpoints.'}
  else if(scan.state&&scan.state!=='idle'){$('lib-message').textContent='Scan '+scan.state+' · '+(scan.analyzed||0)+' analysed · '+(scan.skipped||0)+' skipped · '+(scan.errors||0)+' errors · '+(scan.removed||0)+' missing records removed.'}
@@ -245,7 +246,10 @@ async function libRefresh(){
  try{await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles();if($('lib-verified').open)await libLoadVerifiedTranscodes()}catch(e){libShowError(e)}
 }
 async function libStartScan(){
- try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
+ try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:libFolderPath||null})});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
+}
+async function libStartLosslessScan(){
+ try{await libRequest('/api/library/scan/lossless',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:libFolderPath||null})});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
 }
 async function libPauseScan(){
  try{await libRequest('/api/library/scan/pause',{method:'POST'});const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan();else{libStopWatch();await libRefresh()}}catch(e){libShowError(e)}
@@ -265,7 +269,7 @@ function libWatchScan(){
   }catch(e){libStopWatch();libShowError(e)}
  },1800);
 }
-$('lib-start').onclick=libStartScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
+$('lib-start').onclick=libStartScan;$('lib-lossless').onclick=libStartLosslessScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
 $('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
 $('lib-breadcrumb').addEventListener('click',async e=>{
  const bulk=e.target.closest('#lib-bulk-transcodes');
