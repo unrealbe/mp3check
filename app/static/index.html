@@ -144,7 +144,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
   <div id="lib-folder-note"><span class="lib-dot green" style="display:inline-block;vertical-align:middle"></span> Green: no suspect files after a complete scan · <span class="lib-dot red" style="display:inline-block;vertical-align:middle"></span> Red: at least one likely transcode · <span class="lib-dot orange" style="display:inline-block;vertical-align:middle"></span> Orange: scan incomplete or uncertain results. Counts show indexed files only.</div>
  </div></details>
  <div id="lib-progress"><div id="lib-progress-text" class="muted"></div><div id="lib-progress-track"><div id="lib-progress-fill"></div></div></div>
- <details id="lib-scan-errors"><summary><span>Scan errors</span> <span class="muted" id="lib-scan-error-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-scan-error-list" class="lib-verified-list"><div class="lib-empty">File-level scan errors will appear here.</div></div></div></details>
+ <details id="lib-scan-errors"><summary><span>Scan errors</span> <span class="muted" id="lib-scan-error-count">Loading…</span></summary><div class="lib-album-content"><div class="actions"><button id="lib-retry-all-errors" type="button">Retry all errors</button><span class="muted" id="lib-retry-error-status"></span></div><div id="lib-scan-error-list" class="lib-verified-list"><div class="lib-empty">File-level scan errors will appear here.</div></div></div></details>
  <details id="lib-eac-logs" hidden><summary><span>Exact Audio Copy logs</span> <span class="muted" id="lib-eac-count"></span></summary><div class="lib-album-content" id="lib-eac-content"></div></details>
  <div id="lib-message" role="status">Your music is mounted read-only. Start a scan to build the index.</div>
  <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Estimated source</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
@@ -204,10 +204,29 @@ function libFormatEta(seconds){
 async function libLoadScanErrors(){
  const d=await libRequest('/api/library/scan/errors?limit=100&offset=0');
  $('lib-scan-error-count').textContent=(d.total||0)+' files';
+ $('lib-retry-all-errors').disabled=!(d.total||0);
  const list=$('lib-scan-error-list');
  if(!d.items.length){list.innerHTML='<div class="lib-empty">No file-level scan errors.</div>';return}
- list.innerHTML=d.items.map(x=>'<div class="lib-verified-row"><strong>'+esc(x.path)+'</strong><div class="muted">'+esc(x.error||'Unknown error')+'</div></div>').join('');
- if(d.total>100)list.insertAdjacentHTML('beforeend','<div class="muted">Showing first 100 of '+d.total+' errors. Export the library CSV for the complete list.</div>');
+ list.innerHTML=d.items.map(x=>'<div class="lib-verified-row"><div style="min-width:0"><strong>'+esc(x.path)+'</strong><div class="muted">'+esc(x.error||'Unknown error')+'</div></div><button type="button" data-lib-retry-error="'+x.id+'">Retry</button></div>').join('');
+ if(d.total>100)list.insertAdjacentHTML('beforeend','<div class="muted">Showing first 100 of '+d.total+' errors. Retry all processes up to 500 errors per request.</div>');
+}
+async function libRetryOneError(id,button){
+ button.disabled=true;button.textContent='Retrying…';
+ try{
+  const result=await libRequest('/api/library/files/'+id+'/retry',{method:'POST'});
+  $('lib-retry-error-status').textContent=result.success?'Retry succeeded.':'Retry failed: '+(result.error||'Unknown error');
+  await libLoadOverview();await libLoadScanErrors();await libLoadFolders();await libLoadFiles();
+ }catch(e){button.disabled=false;button.textContent='Retry';libShowError(e)}
+}
+async function libRetryAllErrors(){
+ const button=$('lib-retry-all-errors');button.disabled=true;button.textContent='Retrying…';
+ $('lib-retry-error-status').textContent='Retrying up to 500 files…';
+ try{
+  const result=await libRequest('/api/library/scan/retry-errors?limit=500',{method:'POST'});
+  $('lib-retry-error-status').textContent='Retried '+result.attempted+': '+result.succeeded+' succeeded, '+result.failed+' still failing.';
+  await libLoadOverview();await libLoadScanErrors();await libLoadFolders();await libLoadFiles();
+ }catch(e){libShowError(e)}
+ finally{button.disabled=false;button.textContent='Retry all errors'}
 }
 function libRenderScan(scan){
  const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable;$('lib-lossless').disabled=running||resumable;
@@ -335,6 +354,8 @@ function libWatchScan(){
   }catch(e){libStopWatch();libShowError(e)}
  },1800);
 }
+$('lib-scan-error-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-retry-error]');if(b)libRetryOneError(Number(b.dataset.libRetryError),b).catch(libShowError)});
+$('lib-retry-all-errors').onclick=libRetryAllErrors;
 $('lib-start').onclick=libStartScan;$('lib-lossless').onclick=libStartLosslessScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
 $('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
 $('lib-breadcrumb').addEventListener('click',async e=>{
