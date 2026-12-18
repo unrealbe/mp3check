@@ -465,5 +465,5 @@ def test_distributed_sampling_coverage_is_explained_in_assessment():
 
     coverage = next(item for item in result["findings"] if item["key"] == "sampling_coverage")
     assert coverage["label"] == "Distributed samples across the full track"
-    assert "six windows" in coverage["detail"]
+    assert "analysed 6 windows" in coverage["detail"]
     assert "382.3–402.3s" in coverage["detail"]
