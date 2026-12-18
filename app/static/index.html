@@ -118,7 +118,8 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  </div>
  <div class="lib-stats">
   <div class="lib-stat"><small>Total indexed</small><b id="lib-total">0</b></div>
-  <div class="lib-stat"><small>Likely transcoded</small><b id="lib-suspect">0</b></div>
+  <div class="lib-stat"><small>Suspected transcodes</small><b id="lib-suspect">0</b></div>
+  <div class="lib-stat"><small>Confirmed transcodes</small><b id="lib-confirmed">0</b></div>
   <div class="lib-stat"><small>Inconclusive</small><b id="lib-uncertain">0</b></div>
   <div class="lib-stat"><small>Consistent</small><b id="lib-ok">0</b></div>
   <div class="lib-stat"><small>Errors</small><b id="lib-errors">0</b></div>
@@ -173,6 +174,7 @@ async function libLoadOverview(){
  $('lib-root').textContent=d.root_exists?'Folder: '+d.root:'Folder not found: '+d.root;
  const c=d.counts||{},total=Object.values(c).reduce((a,b)=>a+Number(b||0),0);
  $('lib-total').textContent=total;$('lib-suspect').textContent=c.likely_transcoded||0;
+ $('lib-confirmed').textContent=c.confirmed_transcode||0;
  $('lib-uncertain').textContent=c.inconclusive||0;$('lib-ok').textContent=c.consistent||0;$('lib-errors').textContent=c.error||0;
  libTotal=total;libRenderScan(d.scan||{});
  if(!d.root_exists){$('lib-message').textContent='The configured music folder is not available inside the container.';$('lib-start').disabled=true}
