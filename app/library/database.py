@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS scans(
   id INTEGER PRIMARY KEY,
   target TEXT, state TEXT, started_at TEXT, finished_at TEXT,
   total INTEGER, analyzed INTEGER, skipped INTEGER, errors INTEGER, removed INTEGER,
-  done INTEGER NOT NULL DEFAULT 0
+  done INTEGER NOT NULL DEFAULT 0, mode TEXT NOT NULL DEFAULT 'standard'
 );
 CREATE TABLE IF NOT EXISTS scan_progress(
   scan_id INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
@@ -79,6 +79,8 @@ class Database:
             columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
             if 'done' not in columns:
                 self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
+            if 'mode' not in columns:
+                self._conn.execute("ALTER TABLE scans ADD COLUMN mode TEXT NOT NULL DEFAULT 'standard'")
             # A process restart can leave a scan marked as running forever.
             self._conn.execute(
                 "UPDATE scans SET state='interrupted', finished_at=? WHERE state='running'",
@@ -126,6 +128,10 @@ class Database:
 
     def save_error(self, path, size, mtime_ns, version, message):
         self._upsert(path, size, mtime_ns, version, status="error", error=str(message)[:500])
+
+    def save_pending_lossless(self, path, size, mtime_ns, version):
+        self._upsert(path, size, mtime_ns, version, status="not_analyzed",
+                     codec=Path(path).suffix.lower().lstrip("."), error=None)
 
     def accept_file(self, file_id, decision):
         if decision not in ("indeed_transcode", "not_a_transcode"): return False
@@ -283,9 +289,9 @@ class Database:
             self._conn.commit()
             return cur.rowcount
 
-    def start_scan(self, target, total):
-        return self._run("INSERT INTO scans(target, state, started_at, total) VALUES(?, 'running', ?, ?)",
-                         (target, now(), total)).lastrowid
+    def start_scan(self, target, total, mode="standard"):
+        return self._run("INSERT INTO scans(target, state, started_at, total, mode) VALUES(?, 'running', ?, ?, ?)",
+                         (target, now(), total, mode)).lastrowid
 
     def update_scan_total(self, scan_id, total):
         self._run("UPDATE scans SET total=? WHERE id=?", (total, scan_id))
