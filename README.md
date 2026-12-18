@@ -16,7 +16,7 @@ MP3Check helps answer a more useful question:
 
 **Does the audio spectrum look consistent with the quality the file claims to have?**
 
-Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks for a steep, sustained high-frequency cutoff that may indicate an earlier lossy encode. It analyses multiple time segments so that a single unusual section does not automatically determine the result.
+Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks for a steep, sustained high-frequency cutoff that may indicate an earlier lossy encode. It analyses multiple time segments so that a single unusual section does not automatically determine the result. For MP3s without an Xing/Info marker, encoding-mode detection also samples frame headers at bounded positions across the file.
 
 ## Features
 
