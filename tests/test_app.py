@@ -104,6 +104,16 @@ def test_mp3_mode_fallback_skips_id3v2_and_keeps_short_stream_unknown(tmp_path):
     assert mp3_is_vbr(str(short)) is None
 
 
+def test_mp3_mode_fallback_does_not_count_a_truncated_final_frame(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "truncated.mp3"
+    complete_frames = b"".join(_mpeg1_layer3_frame(9) for _ in range(31))
+    truncated_frame = _mpeg1_layer3_frame(9)[:4]
+    path.write_bytes(complete_frames + truncated_frame)
+    assert mp3_is_vbr(str(path)) is None
+
+
 def test_mp3_mode_fallback_rejects_malformed_or_unmatched_frame_sync(tmp_path):
     from app.main import mp3_is_vbr
 
