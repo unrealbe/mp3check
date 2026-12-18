@@ -95,6 +95,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 .lib-dot.green{background:var(--ok)}.lib-dot.red{background:var(--bad)}.lib-dot.orange{background:var(--warn)}.lib-dot.grey{background:var(--mut)}
 #lib-folder-note{font-size:11px;color:var(--mut);margin-top:13px;line-height:1.8}
 .lib-table-wrap{overflow:auto;margin-top:16px;border:1px solid var(--line);border-radius:13px}
+#lib-results{margin-top:18px;border:1px solid var(--line);border-radius:16px;background:var(--surface-2);overflow:hidden}#lib-results>summary{padding:14px 16px;font-weight:700;cursor:pointer}#lib-results[open]>summary{border-bottom:1px solid var(--line)}.lib-results-content{padding:0 14px 14px}.lib-results-controls{margin-top:12px}.lib-results-controls #lib-search{min-width:220px;flex:1}
 #lib-eac-logs{margin:12px 0;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);overflow:hidden}
 #lib-eac-logs>summary{padding:12px 14px;cursor:pointer;font-weight:700}
 .lib-eac-log{padding:12px 14px;border-top:1px solid var(--line);font-size:12px}
@@ -122,9 +123,6 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
   <button id="lib-pause" type="button" disabled>Pause</button>
   <button id="lib-resume" type="button" disabled>Resume scan</button>
   <button id="lib-cancel" type="button" disabled>Stop scan</button>
-  <input id="lib-search" type="search" placeholder="Search file path…" aria-label="Search library paths">
-  <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option><option value="not_analyzed">Lossless · pending analysis</option></select>
-  <select id="lib-sort" aria-label="Sort library"><option value="path">Path</option><option value="suspicion">Most suspicious</option><option value="reported_kbps">Reported bitrate</option><option value="estimated_kbps">Estimated source bitrate</option></select>
  </div>
  <div class="lib-stats">
   <div class="lib-stat"><small>Total indexed</small><b id="lib-total">0</b></div>
@@ -144,8 +142,18 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  <details id="lib-scan-errors"><summary><span>Scan errors</span> <span class="muted" id="lib-scan-error-count">Loading…</span></summary><div class="lib-album-content"><div class="actions"><button id="lib-retry-all-errors" type="button">Retry all errors</button><span class="muted" id="lib-retry-error-status"></span></div><div id="lib-scan-error-list" class="lib-verified-list"><div class="lib-empty">File-level scan errors will appear here.</div></div></div></details>
  <details id="lib-eac-logs" hidden><summary><span>Exact Audio Copy logs</span> <span class="muted" id="lib-eac-count"></span></summary><div class="lib-album-content" id="lib-eac-content"></div></details>
  <div id="lib-message" role="status">Your music is mounted read-only. Start a scan to build the index.</div>
- <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Estimated source</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
- <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
+ <details id="lib-results">
+  <summary>Individual file results</summary>
+  <div class="lib-results-content">
+   <div class="lib-controls lib-results-controls">
+    <input id="lib-search" type="search" placeholder="Search file path…" aria-label="Search library paths">
+    <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option><option value="not_analyzed">Lossless · pending analysis</option></select>
+    <select id="lib-sort" aria-label="Sort library"><option value="path">Path</option><option value="suspicion">Most suspicious</option><option value="reported_kbps">Reported bitrate</option><option value="estimated_kbps">Estimated source bitrate</option></select>
+   </div>
+   <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Estimated source</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
+   <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
+  </div>
+ </details>
  <details id="lib-albums"><summary><span>Review queue</span> <span class="muted" id="lib-album-count">Loading…</span></summary><div class="lib-album-content"><div class="lib-review-queue-controls"><label><input id="lib-auto-advance" type="checkbox" checked> Automatically open the next folder after review</label><button id="lib-next-review-folder-nav" type="button" hidden>Next review folder</button></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Problem albums will appear here after scanning.</div></div></div></details>
  <details id="lib-verified"><summary><span>Verified transcodes</span> <span class="muted" id="lib-verified-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-verified-list" class="lib-verified-list"><div class="lib-empty">Manually confirmed transcodes will appear here.</div></div></div></details>
 </section>
