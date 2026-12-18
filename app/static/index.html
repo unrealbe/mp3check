@@ -67,6 +67,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 .lib-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:18px}
 .lib-stat{background:var(--surface-2);border:1px solid var(--line);border-radius:13px;padding:12px 14px;min-width:0}
 .lib-stat small{display:block;color:var(--mut);font-size:12px;white-space:nowrap}.lib-stat b{display:block;font-size:23px;line-height:1.25;margin-top:3px;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+#lib-scan-status{margin:0 0 18px;padding:0 2px}#lib-scan-status #lib-progress{margin-top:0}
 #lib-progress{display:none;margin-top:16px}#lib-progress.show{display:block}#lib-progress-track{height:7px;border-radius:10px;background:var(--line);overflow:hidden;margin-top:7px}#lib-progress-fill{height:100%;width:0;background:linear-gradient(90deg,var(--acc),#8d9bff);transition:width .25s}
 #lib-message{font-size:13px;color:var(--mut);margin-top:10px}
 #lib-albums,#lib-verified{margin-top:18px;border:1px solid var(--line);border-radius:16px;padding:0;background:var(--surface-2);overflow:hidden}#lib-albums>summary,#lib-verified>summary{padding:14px 16px;font-weight:700;cursor:pointer}#lib-albums[open]>summary,#lib-verified[open]>summary{border-bottom:1px solid var(--line)}#lib-albums .lib-album-content,#lib-verified .lib-album-content{padding:14px}
@@ -115,6 +116,10 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 <main>
 <header><h1>MP3<span>Check</span></h1><p class="sub">Audio authenticity, made understandable.</p></header>
 
+<div id="lib-scan-status" aria-live="polite">
+ <div id="lib-progress"><div id="lib-progress-text" class="muted"></div><div id="lib-progress-track"><div id="lib-progress-fill"></div></div></div>
+ <div id="lib-message" role="status">Your music is mounted read-only. Start a scan to build the index.</div>
+</div>
 <section id="library" aria-labelledby="lib-title">
  <div class="lib-head"><h2 id="lib-title">Music library</h2><span class="muted" id="lib-root">Connecting…</span><span class="spacer"></span><button id="lib-refresh" type="button">Refresh</button></div>
  <div class="lib-controls">
@@ -138,10 +143,9 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
   <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
   <div id="lib-folder-note"><span class="lib-dot green" style="display:inline-block;vertical-align:middle"></span> Green: no suspect files after a complete scan · <span class="lib-dot red" style="display:inline-block;vertical-align:middle"></span> Red: at least one likely transcode · <span class="lib-dot orange" style="display:inline-block;vertical-align:middle"></span> Orange: scan incomplete or uncertain results. Counts show indexed files only.</div>
  </div></details>
- <div id="lib-progress"><div id="lib-progress-text" class="muted"></div><div id="lib-progress-track"><div id="lib-progress-fill"></div></div></div>
  <details id="lib-scan-errors"><summary><span>Scan errors</span> <span class="muted" id="lib-scan-error-count">Loading…</span></summary><div class="lib-album-content"><div class="actions"><button id="lib-retry-all-errors" type="button">Retry all errors</button><span class="muted" id="lib-retry-error-status"></span></div><div id="lib-scan-error-list" class="lib-verified-list"><div class="lib-empty">File-level scan errors will appear here.</div></div></div></details>
  <details id="lib-eac-logs" hidden><summary><span>Exact Audio Copy logs</span> <span class="muted" id="lib-eac-count"></span></summary><div class="lib-album-content" id="lib-eac-content"></div></details>
- <div id="lib-message" role="status">Your music is mounted read-only. Start a scan to build the index.</div>
+ 
  <details id="lib-results">
   <summary>Individual file results</summary>
   <div class="lib-results-content">
@@ -268,6 +272,8 @@ async function libLoadEacLogs(){
 }
 async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  libIncludeReviewQueue=includeReviewQueue;
+ // A selected folder always exposes its file list, including during live refreshes.
+ if(libFolderPath)$('lib-results').open=true;
  try{await libLoadEacLogs()}catch(err){libShowError(err)}
  const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
   if(!includeReviewQueue)q.set('exclude_review_queue','true');
