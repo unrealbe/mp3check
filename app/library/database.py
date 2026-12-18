@@ -247,7 +247,7 @@ class Database:
     def accept_file(self, file_id, decision):
         if decision not in ("indeed_transcode", "not_a_transcode"): return False
         rows = self._all("SELECT path, size, mtime_ns, status, codec FROM files WHERE id=?", (file_id,))
-        if not rows or rows[0]["status"] not in ("likely_transcoded", "inconclusive") or (str(rows[0]["codec"] or "").lower() in ("flac","alac","ape","wavpack","wv","tta","wav") or str(rows[0]["codec"] or "").lower().startswith("pcm_")): return False
+        if not rows or rows[0]["status"] not in ("likely_transcoded", "inconclusive") or (str(rows[0]["codec"] or "").lower() in ("flac","alac","ape","wavpack","wv","tta","wav") or str(rows[0]["codec"] or "").lower().startswith("pcm_") or (str(rows[0]["codec"] or "").lower() == "mp3" and rows[0]["vbr"] is not None and bool(rows[0]["vbr"]))): return False
         row = rows[0]
         self._run("INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at,decision=excluded.decision", (row["path"],row["size"],row["mtime_ns"],now(),decision))
         return True
@@ -261,7 +261,7 @@ class Database:
     def accept_folder(self, folder, decision):
         if decision not in ("indeed_transcode", "not_a_transcode"): return 0
         prefix = folder.rstrip("/") + "/"
-        rows = self._all("SELECT path,size,mtime_ns FROM files WHERE path >= ? AND path < ? AND status IN ('likely_transcoded','inconclusive') AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%'", (prefix,prefix + "\uffff"))
+        rows = self._all("SELECT path,size,mtime_ns FROM files WHERE path >= ? AND path < ? AND status IN ('likely_transcoded','inconclusive') AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1)", (prefix,prefix + "\uffff"))
         with self._lock:
             self._conn.executemany("INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at,decision=excluded.decision", [(x["path"],x["size"],x["mtime_ns"],now(),decision) for x in rows])
             self._conn.commit()
@@ -280,7 +280,7 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     "WHERE substr(files.path, 1, ?) = ? "
-                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND reviews.path IS NULL",
+                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND reviews.path IS NULL",
                     (len(prefix), prefix),
                 ).fetchall()
                 accepted_at = now()
@@ -315,6 +315,7 @@ class Database:
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     f"WHERE substr(files.path, 1, ?) = ? AND files.status IN ({placeholders}) "
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') ""AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
+                    "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
                 ).fetchall()
@@ -334,7 +335,7 @@ class Database:
 
     def albums_needing_review(self, root):
         prefix = root.rstrip("/") + "/"
-        rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
+        rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
         albums = {}
         for row in rows:
             parent = str(Path(row["path"]).parent)
@@ -377,6 +378,7 @@ class Database:
             where.append("""NOT (status IN ('likely_transcoded', 'inconclusive')
                 AND lower(coalesce(codec, '')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav')
                 AND lower(coalesce(codec, '')) NOT LIKE 'pcm_%'
+                AND NOT (lower(coalesce(codec, '')) = 'mp3' AND coalesce(vbr, 0) = 1)
                 AND NOT EXISTS (SELECT 1 FROM reviews WHERE reviews.path=files.path
                     AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns))""")
         if status:
