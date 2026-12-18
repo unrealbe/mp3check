@@ -317,7 +317,13 @@ def _analyze_core(path):
 def analyze_path(path):
     """Analyse one file on disk without generating a spectrogram."""
     info, _, measurements, assessment = _analyze_core(path)
-    return {**info, "filename": os.path.basename(path), **measurements, **assessment,
+    filename = os.path.basename(path)
+    if path.startswith("/proc/") and "/fd/" in path:
+        try:
+            filename = os.path.basename(os.readlink(path))
+        except OSError:
+            pass
+    return {**info, "filename": filename, **measurements, **assessment,
             "message": assessment["explanation"]}
 
 
@@ -370,10 +376,12 @@ def _resume_interrupted_scan():
         library = get_library()
         if library.manager.auto_resume_interrupted():
             logging.getLogger("uvicorn.error").info("Automatically resumed interrupted library scan")
+        elif library.reanalysis.auto_resume():
+            logging.getLogger("uvicorn.error").info("Automatically resumed interrupted manual reanalysis queue")
     except Exception:
         # Keep the application available if the library bind mount is temporarily
         # unavailable or the saved scan target no longer exists.
-        logging.getLogger("uvicorn.error").exception("Could not automatically resume interrupted library scan")
+        logging.getLogger("uvicorn.error").exception("Could not automatically recover interrupted library work")
 
 
 app.include_router(make_library_router(get_library))
