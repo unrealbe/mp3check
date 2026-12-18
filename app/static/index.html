@@ -71,7 +71,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 #lib-message{font-size:13px;color:var(--mut);margin-top:10px}
 #lib-albums{margin-top:18px;border:1px solid var(--line);border-radius:16px;padding:0;background:var(--surface-2);overflow:hidden}#lib-albums>summary{padding:14px 16px;font-weight:700}#lib-albums[open]>summary{border-bottom:1px solid var(--line)}#lib-albums .lib-album-content{padding:14px}
 .lib-album-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:10px}
-.lib-verified-list{display:grid;gap:7px}.lib-verified-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}.lib-verified-path{min-width:0;overflow-wrap:anywhere;font-size:12px}.lib-verified-meta{display:block;color:var(--mut);font-size:11px;margin-top:3px}.lib-verified-open{white-space:nowrap}
+.lib-verified-list{display:grid;gap:9px}.lib-verified-folder{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}.lib-verified-folder>summary{padding:11px 12px;cursor:pointer;font-size:13px;font-weight:700;overflow-wrap:anywhere}.lib-verified-folder[open]>summary{border-bottom:1px solid var(--line)}.lib-verified-folder-content{display:grid;gap:7px;padding:9px}.lib-verified-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}.lib-verified-path{min-width:0;overflow-wrap:anywhere;font-size:12px}.lib-verified-meta{display:block;color:var(--mut);font-size:11px;margin-top:3px}.lib-verified-open{white-space:nowrap}
 .lib-album{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:12px}
 .lib-album-main{flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:2px;font-weight:700;overflow-wrap:anywhere}
 .lib-album-meta{display:block;color:var(--mut);font-size:11px;font-weight:400}
@@ -136,7 +136,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Assessment</th><th>Reported</th><th>Estimated source</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="6">No indexed files yet.</td></tr></tbody></table></div>
  <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
  <details id="lib-albums"><summary><span>Albums needing review</span> <span class="muted" id="lib-album-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Problem albums will appear here after scanning.</div></div></div></details>
- <details id="lib-verified"><summary><span>Verified transcodes</span> <span class="muted" id="lib-verified-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-verified-list" class="lib-verified-list"><div class="lib-empty">Manually confirmed transcodes will appear here.</div></div><div class="lib-pager"><span id="lib-verified-page">0 tracks</span><button id="lib-verified-prev" type="button" disabled>Previous</button><button id="lib-verified-next" type="button" disabled>Next</button></div></div></details>
+ <details id="lib-verified"><summary><span>Verified transcodes</span> <span class="muted" id="lib-verified-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-verified-list" class="lib-verified-list"><div class="lib-empty">Manually confirmed transcodes will appear here.</div></div></div></details>
 </section>
 <div id="drop" role="button" tabindex="0"><strong>Drop audio files here</strong> or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
 <div id="progress"><span id="ptext"></span><i><b id="pbar"></b></i></div>
@@ -224,18 +224,27 @@ async function libLoadAlbums(){
  if(!d.items.length){list.innerHTML='<div class="lib-empty">No unreviewed likely-transcoded or inconclusive tracks.</div>';return}
  list.innerHTML=d.items.map(x=>'<button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-meta">'+Number(x.tracks)+' tracks · '+Number(x.likely_transcoded)+' likely transcoded · '+Number(x.inconclusive)+' inconclusive</span></button>').join('');
 }
-let libVerifiedOffset=0,libVerifiedTotal=0;
 async function libLoadVerifiedTranscodes(){
- const q=new URLSearchParams({limit:'50',offset:String(libVerifiedOffset)});
- const d=await libRequest('/api/library/reviews/transcodes?'+q),list=$('lib-verified-list');libVerifiedTotal=d.total||0;
- if(libVerifiedOffset>=libVerifiedTotal&&libVerifiedTotal){libVerifiedOffset=Math.floor((libVerifiedTotal-1)/50)*50;return libLoadVerifiedTranscodes()}
- if(!libVerifiedTotal)libVerifiedOffset=0;
- $('lib-verified-count').textContent=libVerifiedTotal+' tracks';
- if(!d.items.length)list.innerHTML='<div class="lib-empty">No manually confirmed transcodes yet.</div>';
- else list.innerHTML=d.items.map(x=>'<div class="lib-verified-row"><div class="lib-verified-path">'+esc(x.path)+'<span class="lib-verified-meta">Confirmed transcode · Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Estimated '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div><button type="button" class="lib-verified-open" data-lib-open-file="'+esc(x.path)+'">Open folder</button></div>').join('');
- $('lib-verified-page').textContent=libVerifiedTotal?((libVerifiedOffset+1)+'–'+Math.min(libVerifiedOffset+d.items.length,libVerifiedTotal)+' of '+libVerifiedTotal):'0 tracks';
- $('lib-verified-prev').disabled=libVerifiedOffset===0;$('lib-verified-next').disabled=libVerifiedOffset+50>=libVerifiedTotal;
-}
+  const d=await libRequest('/api/library/reviews/transcodes?limit=10000&offset=0'),list=$('lib-verified-list');
+  const total=Number(d.total||0);
+  $('lib-verified-count').textContent=total+' tracks';
+  if(!d.items.length){list.innerHTML='<div class="lib-empty">No manually confirmed transcodes yet.</div>';return}
+  const groups=new Map();
+  for(const x of d.items){
+   const path=String(x.path||''),slash=path.lastIndexOf('/'),folder=slash>=0?path.slice(0,slash):'Music library';
+   if(!groups.has(folder))groups.set(folder,[]);
+   groups.get(folder).push(x);
+  }
+  const sorted=[...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0],undefined,{sensitivity:'base'}));
+  list.innerHTML=sorted.map(([folder,tracks])=>{
+   const rows=tracks.map(x=>{
+    const name=String(x.path||'').split('/').pop();
+    return '<div class="lib-verified-row"><div class="lib-verified-path">'+esc(name)+'<span class="lib-verified-meta">Reported '+esc(libKbps(x.reported_bitrate_kbps))+' · Estimated '+esc(libKbps(x.estimated_source_bitrate_kbps))+'</span></div></div>';
+   }).join('');
+   return '<details class="lib-verified-folder"><summary>'+esc(folder)+' · '+tracks.length+' tracks</summary><div class="lib-verified-folder-content">'+rows+'<button type="button" class="lib-verified-open" data-lib-open-folder="'+esc(folder==='Music library'?'':folder)+'">Open folder</button></div></details>';
+  }).join('');
+  if(total>d.items.length)list.insertAdjacentHTML('beforeend','<div class="muted">Showing '+d.items.length+' of '+total+' confirmed tracks.</div>');
+ }
 async function libLoadFolders(){
  const q=new URLSearchParams({path:libFolderPath});
  const d=await libRequest('/api/library/folders?'+q);
@@ -294,14 +303,10 @@ $('lib-album-list').addEventListener('click',async e=>{
 });
 $('lib-verified').addEventListener('toggle',()=>{if($('lib-verified').open)libLoadVerifiedTranscodes().catch(libShowError)});
 $('lib-verified-list').addEventListener('click',async e=>{
- const b=e.target.closest('[data-lib-open-file]');if(!b)return;
- const path=b.dataset.libOpenFile||'',folder=path.includes('/')?path.slice(0,path.lastIndexOf('/')):'';
- libFolderPath=folder;libOffset=0;$('lib-search').value='';$('lib-status').value='';
+ const b=e.target.closest('[data-lib-open-folder]');if(!b)return;
+ libFolderPath=b.dataset.libOpenFolder||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';
  try{await libLoadFolders();await libLoadFiles();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}
 });
-$('lib-verified-prev').addEventListener('click',()=>{libVerifiedOffset=Math.max(0,libVerifiedOffset-50);libLoadVerifiedTranscodes().catch(libShowError)});
-$('lib-verified-next').addEventListener('click',()=>{libVerifiedOffset+=50;libLoadVerifiedTranscodes().catch(libShowError)});
-
 $('lib-prev').onclick=()=>{libOffset=Math.max(0,libOffset-LIB_PAGE_SIZE);libLoadFiles().catch(libShowError)};
 $('lib-next').onclick=()=>{libOffset+=LIB_PAGE_SIZE;libLoadFiles().catch(libShowError)};
 $('lib-search').oninput=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
