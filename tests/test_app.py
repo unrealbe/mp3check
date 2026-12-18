@@ -336,7 +336,7 @@ def test_decode_timeout_is_reported_as_gateway_timeout(monkeypatch):
 
     monkeypatch.setattr(main.subprocess, "run", timeout)
     with pytest.raises(HTTPException) as error:
-        main.decode("stalled.mp3", 44_100)
+        main.decode("stalled.mp3", 44_100, 60)
     assert error.value.status_code == 504
     assert "FFmpeg decode timed out" in error.value.detail
 
@@ -421,8 +421,28 @@ def test_long_track_decode_uses_six_seeked_windows(monkeypatch):
     command = calls[0]
     assert command.count("-i") == 6
     assert command.count("-ss") == 6
+    seek_values = [
+        float(command[index + 1])
+        for index, token in enumerate(command)
+        if token == "-ss"
+    ]
+    assert seek_values == pytest.approx(
+        [0.0, 76.466, 152.933, 229.399, 305.866, 382.332]
+    )
     assert "-filter_complex" in command
     graph = command[command.index("-filter_complex") + 1]
     assert graph.count("atrim=duration=20.000") == 6
     assert "concat=n=6" in graph
     assert "-t" not in command
+
+
+
+def test_decode_rejects_missing_or_invalid_duration():
+    from app import main
+    from fastapi import HTTPException
+
+    for duration in (None, 0, float("nan"), float("inf")):
+        with pytest.raises(HTTPException) as error:
+            main.decode("unknown-duration.mp3", 44_100, duration)
+        assert error.value.status_code == 422
+        assert "valid track duration" in error.value.detail
