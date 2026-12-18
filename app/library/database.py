@@ -258,8 +258,14 @@ class Database:
         )
         return {row["bucket"]: row["n"] for row in rows}
 
-    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None):
+    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None, exclude_review_queue=False):
         where, args = [], []
+        if exclude_review_queue:
+            where.append("""NOT (status IN ('likely_transcoded', 'inconclusive')
+                AND lower(coalesce(codec, '')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav')
+                AND lower(coalesce(codec, '')) NOT LIKE 'pcm_%'
+                AND NOT EXISTS (SELECT 1 FROM reviews WHERE reviews.path=files.path
+                    AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns))""")
         if status:
             where.append("status = ?")
             args.append(status)
