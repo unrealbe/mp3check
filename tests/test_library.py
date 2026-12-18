@@ -581,3 +581,25 @@ def test_scan_eta_uses_full_scan_average_when_resumed_file_has_not_finished(libr
     status = library.manager.status()
     assert status["files_per_second"] == 0.5
     assert status["eta_seconds"] == 300
+
+
+def test_lossless_files_are_excluded_from_manual_transcode_review(library, client):
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (str(library.root / "Lossless" / "Album" / "track.flac"), 100, 1, 7, "inconclusive", "flac", 900),
+    )
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (str(library.root / "Lossless" / "Album" / "track.mp3"), 100, 1, 7, "inconclusive", "mp3", 320),
+    )
+    rows = library.db._all("SELECT id,path FROM files WHERE path LIKE '%Lossless/Album/%' ORDER BY path")
+    flac_id = next(x["id"] for x in rows if x["path"].endswith(".flac"))
+    mp3_id = next(x["id"] for x in rows if x["path"].endswith(".mp3"))
+    assert library.db.accept_file(flac_id, "not_a_transcode") is False
+    assert library.db.accept_file(mp3_id, "not_a_transcode") is True
+    albums = library.db.albums_needing_review(str(library.root.resolve()))
+    album = next(x for x in albums if x["path"].endswith("Lossless/Album"))
+    assert album["tracks"] == 1
+    assert album["inconclusive"] == 1
