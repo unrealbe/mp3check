@@ -150,6 +150,28 @@ class Database:
             self._conn.commit()
         return len(rows)
 
+    def accept_folder_transcodes(self, folder):
+        """Mark only unreviewed likely-transcoded files in this folder tree as confirmed transcodes."""
+        prefix = folder.rstrip("/") + "/"
+        rows = self._all(
+            "SELECT files.path,files.size,files.mtime_ns FROM files "
+            "LEFT JOIN reviews ON reviews.path=files.path "
+            "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
+            "WHERE files.path >= ? AND files.path < ? "
+            "AND files.status='likely_transcoded' AND reviews.path IS NULL",
+            (prefix, prefix + "\\uffff"),
+        )
+        accepted_at = now()
+        with self._lock:
+            self._conn.executemany(
+                "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) "
+                "ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,"
+                "accepted_at=excluded.accepted_at,decision=excluded.decision",
+                [(x["path"], x["size"], x["mtime_ns"], accepted_at, "indeed_transcode") for x in rows],
+            )
+            self._conn.commit()
+        return len(rows)
+
     def albums_needing_review(self, root):
         prefix = root.rstrip("/") + "/"
         rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
