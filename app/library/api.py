@@ -323,10 +323,15 @@ def make_router(get_library):
         # Treat whitespace-only values the same way so clients can safely send path="".
         if path is not None and path.strip():
             try:
-                target = lib.manager._resolve(path.strip())
+                # Preserve the original subpath: leading/trailing whitespace can
+                # be part of a valid directory name.
+                target = lib.manager._resolve(path)
             except (ValueError, OSError) as exc:
                 raise HTTPException(400, str(exc))
-            prefix = str(target).rstrip("/") + "/"
+            # Every path spelling that resolves to the library root (including
+            # "." and absolute-root forms) means no file prefix filter.
+            if target != lib.root.resolve():
+                prefix = str(target).rstrip("/") + "/"
         rows, total = lib.db.list_files(status, q, sort, order, limit, offset, prefix=prefix)
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, r) for r in rows]}
 
