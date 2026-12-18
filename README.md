@@ -25,8 +25,14 @@ Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks f
 - **Read-only by design** — music files are never modified, converted, renamed, moved or deleted.
 - **Incremental rescans** — unchanged files are skipped; changed files and new analyzer versions are re-analysed.
 - **Pause and resume** — scanning progress is checkpointed in SQLite, so large scans can be paused and resumed later, including after a container restart.
-- **Folder-based overview** — browse artists and albums, with status indicators for suspicious, inconclusive and consistent results.
-- **File-level explanations** — inspect reported bitrate, estimated source-bitrate indication, codec, cutoff measurements and analysis findings.
+- **Folder-based overview** — browse your library with status indicators and review tracks in their folder context.
+- **Manual review decisions** — mark a suspected file or folder as a confirmed transcode or a false positive without changing the automatic assessment.
+- **Bulk folder review** — apply review decisions to eligible tracks in a folder and its subfolders; inconclusive and already-reviewed files are protected from accidental overwrite.
+- **Verified transcodes** — keep a separate, folder-grouped overview of manually confirmed transcodes.
+- **Lossless workflow** — run a separate analysis pass for FLAC, WAV and other supported lossless formats. This is a separate workflow, not proof of lossy-source provenance.
+- **Scan diagnostics and progress** — inspect file-level errors and decoder diagnostics, plus scan throughput and ETA.
+- **EAC log support** — inspect available Exact Audio Copy log verification information alongside folder contents.
+- **On-demand spectrograms** — inspect a file's spectral characteristics when reviewing its assessment.
 - **Search, filter, sort and export** — explore results and export CSV or JSON.
 - **Self-hosted** — run it with Docker Compose or Synology Container Manager. Your music library and analysis database stay on your own system.
 
@@ -187,20 +193,35 @@ curl 'http://localhost:8081/api/library/files?status=likely_transcoded&sort=susp
 curl -OJ 'http://localhost:8081/api/library/export.csv?status=likely_transcoded'
 ```
 
-The API also supports scan status, pause, resume and cancellation; folder summaries; file details; on-demand spectrograms; filtering, search, sorting, pagination; and CSV/JSON exports.
+The API also supports scan status, pause, resume and cancellation; a separate lossless scan; folder summaries and bulk review decisions; file-level review decisions; scan-error diagnostics; file details; on-demand spectrograms; filtering, search, sorting, pagination; and CSV/JSON exports.
 
 ## Roadmap
 
+### Completed
+
 - [x] Segmented spectral measurements and structured evidence-based assessments
-- [x] Initial automated tests and GitHub Actions CI
+- [x] Automated Python tests and GitHub Actions CI
+- [x] Automated JavaScript syntax validation for the dashboard
 - [x] Read-only library scanner with incremental scans and SQLite persistence
-- [x] Pause/resume with durable scan checkpoints
-- [x] Browser dashboard with folder navigation, scan controls, filters and file details
+- [x] Pause/resume with durable scan checkpoints and restart recovery
+- [x] Browser dashboard with folder navigation, scan controls, filtering, sorting and file details
 - [x] CSV and JSON exports
-- [ ] Validate detection against a broader labelled corpus of genuine encodes and transcodes
-- [ ] Calibrate additional encoders, VBR profiles and sample rates
-- [ ] Add richer suspicious-file reports and audio-quality diagnostics
-- [ ] Add duplicate detection
+- [x] Manual review decisions for confirmed transcodes and false positives
+- [x] Bulk folder review and a folder-grouped verified-transcodes view
+- [x] Separate lossless-file analysis workflow
+- [x] Scan progress metrics, ETA and file-level error diagnostics
+- [x] EAC log parsing and on-demand spectrogram inspection
+
+### Next priorities
+
+- [ ] Expand the labelled validation corpus with genuine encodes and known transcodes from multiple encoders, bitrates and source types
+- [ ] Measure false-positive and false-negative behaviour on a broader, independently labelled test set
+- [ ] Extend calibration only where repeatable test data supports it, including additional encoders, VBR profiles and sample rates
+- [ ] Investigate whether lossless files can be assessed for signs of lossy-source ancestry, with conservative classifications and clearly stated limitations
+- [ ] Improve album identification by combining folder structure with available audio tags
+- [ ] Improve diagnostic explanations and reporting where real-world testing identifies gaps
+
+Duplicate detection is a possible future enhancement, but is not a current priority.
 
 ## Contributing and feedback
 
