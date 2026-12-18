@@ -153,6 +153,10 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     assert client.get("/api/library/files", params={"path": "   ", "limit": 50}).json()["total"] == 3
     # Dot resolves to the same library root and must not apply a child prefix.
     assert client.get("/api/library/files", params={"path": ".", "limit": 50}).json()["total"] == 3
+    # Main results omit files awaiting manual review; the review queue owns those.
+    hidden = client.get("/api/library/files", params={"exclude_review_queue": "true"}).json()
+    assert hidden["total"] == 2
+    assert all(item["status"] != "likely_transcoded" for item in hidden["items"])
     assert items["items"][0]["reported_bitrate_kbps"] == 320
     assert items["items"][0]["estimated_source_bitrate_kbps"] == 128
     only = client.get("/api/library/files", params={"status": "not_analyzed", "q": "song"}).json()
