@@ -440,6 +440,14 @@ class Database:
             item[key] += row["n"]
         return sorted(folders.values(), key=lambda item: item["name"].casefold())
 
+    def remove_missing_file(self, path):
+        """Remove a file that disappeared during this scan, including its stale review."""
+        with self._lock:
+            self._conn.execute("DELETE FROM reviews WHERE path=?", (path,))
+            cur = self._conn.execute("DELETE FROM files WHERE path=?", (path,))
+            self._conn.commit()
+            return cur.rowcount
+
     def remove_missing_for_scan(self, scan_id, under):
         prefix = under.rstrip('/') + '/'
         with self._lock:

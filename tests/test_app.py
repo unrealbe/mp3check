@@ -279,3 +279,110 @@ def test_startup_survives_unavailable_library(monkeypatch, caplog):
             pass
 
     assert "Could not automatically recover interrupted library work" in caplog.text
+
+
+def test_mp3_mode_fallback_samples_frames_beyond_first_256(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "late-vbr.mp3"
+    # The opening frames are CBR; bitrate variation begins after the old
+    # 256-frame prefix sample. Distributed sampling must still identify VBR.
+    frames = [_mpeg1_layer3_frame(9) for _ in range(260)]
+    frames.extend(_mpeg1_layer3_frame(index) for index in [8, 10, 9, 7, 9, 10] * 8)
+    path.write_bytes(b"".join(frames))
+    assert mp3_is_vbr(str(path)) is True
+
+
+def test_mp3_mode_fallback_does_not_inflate_short_stream_with_overlapping_samples(tmp_path):
+    from app.main import _mp3_frame_bitrates, mp3_is_vbr
+
+    path = tmp_path / "short-cbr.mp3"
+    path.write_bytes(b"".join(_mpeg1_layer3_frame(9) for _ in range(8)))
+    assert len(_mp3_frame_bitrates(str(path))) == 8
+    assert mp3_is_vbr(str(path)) is None
+
+
+def test_mp3_mode_fallback_does_not_skip_vbr_between_overlapping_windows(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "short-late-vbr.mp3"
+    indexes = [9] * 33 + [8, 10, 7, 10] + [9] * 63
+    path.write_bytes(b"".join(_mpeg1_layer3_frame(index) for index in indexes))
+    assert mp3_is_vbr(str(path)) is True
+
+
+def test_probe_timeout_is_reported_as_gateway_timeout(monkeypatch):
+    from app import main
+    from fastapi import HTTPException
+
+    def timeout(*args, **kwargs):
+        assert kwargs["timeout"] == main.FFPROBE_TIMEOUT_SECONDS
+        raise main.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(main.subprocess, "run", timeout)
+    with pytest.raises(HTTPException) as error:
+        main.probe("stalled.mp3")
+    assert error.value.status_code == 504
+    assert "FFprobe timed out" in error.value.detail
+
+
+def test_decode_timeout_is_reported_as_gateway_timeout(monkeypatch):
+    from app import main
+    from fastapi import HTTPException
+
+    def timeout(*args, **kwargs):
+        assert kwargs["timeout"] == main.FFMPEG_TIMEOUT_SECONDS
+        raise main.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(main.subprocess, "run", timeout)
+    with pytest.raises(HTTPException) as error:
+        main.decode("stalled.mp3", 44_100)
+    assert error.value.status_code == 504
+    assert "FFmpeg decode timed out" in error.value.detail
+
+
+def test_media_tool_timeout_environment_values_are_validated(monkeypatch):
+    from app import main
+
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "12.5")
+    assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 12.5
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "invalid")
+    assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "0")
+    assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "-5")
+    assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+
+
+def test_positive_timeout_rejects_non_finite_values(monkeypatch):
+    from app.main import _positive_timeout
+
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "inf")
+    assert _positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "nan")
+    assert _positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+
+
+def test_markerless_long_uniform_sample_is_unknown_not_cbr(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "long-markerless.mp3"
+    path.write_bytes(b"".join(_mpeg1_layer3_frame(9) for _ in range(2_000)))
+    assert mp3_is_vbr(str(path)) is None
+
+
+def test_timeout_environment_variables_are_wired_to_production_constants(monkeypatch):
+    import importlib
+    from app import main
+
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setenv("MP3CHECK_FFPROBE_TIMEOUT_SECONDS", "12.5")
+            scoped.setenv("MP3CHECK_FFMPEG_TIMEOUT_SECONDS", "45")
+            reloaded = importlib.reload(main)
+            assert reloaded.FFPROBE_TIMEOUT_SECONDS == 12.5
+            assert reloaded.FFMPEG_TIMEOUT_SECONDS == 45
+    finally:
+        # Restore module-level constants as well as the environment. Other tests
+        # may call probe()/decode() and must see the real process configuration.
+        importlib.reload(main)

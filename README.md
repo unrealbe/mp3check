@@ -16,15 +16,15 @@ MP3Check helps answer a more useful question:
 
 **Does the audio spectrum look consistent with the quality the file claims to have?**
 
-Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks for a steep, sustained high-frequency cutoff that may indicate an earlier lossy encode. It analyses multiple time segments so that a single unusual section does not automatically determine the result.
+Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks for a steep, sustained high-frequency cutoff that may indicate an earlier lossy encode. It analyses multiple time segments so that a single unusual section does not automatically determine the result. For MP3s without an Xing/Info marker, encoding-mode detection also samples frame headers at bounded positions across the file.
 
 ## Features
 
 - **Individual file analysis** — upload an audio file in your browser and inspect its metadata, spectrum, spectrogram and assessment.
 - **Whole-library scanning** — scan a mounted music collection from the browser dashboard.
-- **Read-only by design** — music files are never modified, converted, renamed, moved or deleted.
+- **Read-only by design** — music files are never modified, converted, renamed, moved or deleted. Regular library scans and queued reanalysis use no-follow descriptors when invoking the production analyzer.
 - **Incremental rescans** — unchanged files are skipped; changed files and new analyzer versions are re-analysed.
-- **Manual outdated reanalysis** — see how many indexed entries have an outdated or unknown analyzer version, then reanalyse one file, the selected folder or all outdated files. Start it only when no regular scan is running, paused or interrupted. The separate queue can be paused or stopped; paused runs require manual resume, while interrupted runs resume automatically after a container restart when the music mount is available and non-empty.
+- **Manual outdated reanalysis** — see how many indexed entries have an outdated or unknown analyzer version, then reanalyse one file, the selected folder or all outdated files. Start it only when no regular scan is running, paused or interrupted. The separate queue can be paused or stopped; paused runs require manual resume, while interrupted runs resume automatically after a container restart when the music mount is available and non-empty. A change to MP3 encoding-mode detection increments the analyzer revision, so existing entries become outdated and can be refreshed through this queue.
 - **Pause and resume** — scanning progress is checkpointed in SQLite. Scans interrupted by a container restart resume automatically when the music mount is available and non-empty at startup; otherwise they remain interrupted until the mount returns and you resume them manually. Scans you deliberately paused stay paused until you resume them.
 - **Folder-based overview** — browse your library with status indicators and review tracks in their folder context.
 - **Manual review decisions** — mark a suspected file or folder as a confirmed transcode or a false positive without changing the automatic assessment.
@@ -94,7 +94,7 @@ The current bitrate indication is based on measured cutoffs from **LAME constant
 - A full-band spectrum does not prove that a file is lossless.
 - Analysis is limited to the first 120 seconds of each file. A stable cutoff requires at least four confirming 20-second segments, or all available segments when fewer than four exist. For example, a five-segment sample can pass with four confirming segments. This improves confidence in temporal consistency but does not replace validation against a broad labelled corpus.
 
-The project includes controlled test tooling, but its calibration has not yet been validated against a sufficiently broad real-world corpus. Treat results as useful leads for review—not as definitive proof. False accusations of transcoding are worse than an inconclusive result, so the tool is intentionally conservative.
+The project includes controlled test tooling, but its calibration has not yet been validated against a sufficiently broad real-world corpus. Treat results as useful leads for review—not as definitive proof. False accusations of transcoding are worse than an inconclusive result, so the tool is intentionally conservative. Regression tests also encode selected measurements from the original NAS library (including Hellhammer, Behexen, Ulver and a VBR compilation); those tests validate the recorded measurements, not fresh analysis of the original audio files.
 
 ## Run with Docker Compose
 
@@ -123,6 +123,13 @@ services:
       - /path/to/your/music:/music:ro
     restart: unless-stopped
 ```
+
+Optional media-tool timeouts can be configured in the `environment` section:
+
+- `MP3CHECK_FFPROBE_TIMEOUT_SECONDS` — FFprobe timeout in seconds (default: `30`).
+- `MP3CHECK_FFMPEG_TIMEOUT_SECONDS` — FFmpeg decode timeout in seconds (default: `180`).
+
+If either tool exceeds its timeout, MP3Check records a clear analysis error rather than allowing a scan worker to wait indefinitely.
 
 Replace `/path/to/your/music` with the actual path to your music folder on the host. The `:ro` suffix mounts it read-only.
 

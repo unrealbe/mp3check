@@ -1,14 +1,16 @@
 """Read-only library scanner with incremental, pause/resume checkpoints."""
+import errno
 import hashlib
 from contextlib import contextmanager
 import os
+import stat
 import threading
 import time
 from pathlib import Path
 
 from app.library.database import now
 
-ANALYZER_REVISION = 8
+ANALYZER_REVISION = 9
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wv", ".ape", ".tta"}
 SKIP_PREFIXES = (".", "@", "#")
 LOSSLESS_EXT = {".flac", ".alac", ".ape", ".wv", ".tta", ".wav"}
@@ -258,8 +260,49 @@ class ScanManager:
                 self._set(current=str(path.relative_to(self.root.resolve()))
                            if self.root.resolve() in path.parents else path.name)
                 already = self.db.is_processed(scan_id, key)
+                fd = None
                 try:
-                    st = path.stat()
+                    try:
+                        fd = os.open(
+                            path,
+                            os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0),
+                        )
+                    except OSError as exc:
+                        try:
+                            entry_stat = path.lstat()
+                        except FileNotFoundError:
+                            self.db.remove_missing_file(key)
+                            if not already:
+                                self._inc("skipped")
+                                self._inc("done")
+                            continue
+                        if exc.errno == errno.ELOOP or not stat.S_ISREG(entry_stat.st_mode):
+                            reason = (
+                                "Skipped symbolic link; only regular files inside the library can be analyzed."
+                                if exc.errno == errno.ELOOP
+                                else "Skipped non-regular file; only regular audio files can be analyzed."
+                            )
+                            self.db.save_error(
+                                key, entry_stat.st_size, entry_stat.st_mtime_ns, version, reason,
+                            )
+                            self._inc("errors")
+                            if not already:
+                                self._inc("done")
+                            self.db.checkpoint_scan(scan_id, key, self.status())
+                            continue
+                        raise
+
+                    st = os.fstat(fd)
+                    if not stat.S_ISREG(st.st_mode):
+                        self.db.save_error(
+                            key, st.st_size, st.st_mtime_ns, version,
+                            "Skipped non-regular file; only regular audio files can be analyzed.",
+                        )
+                        self._inc("errors")
+                        if not already:
+                            self._inc("done")
+                        self.db.checkpoint_scan(scan_id, key, self.status())
+                        continue
                     prev = self.db.stamp(key)
                     if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
                         unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
@@ -279,35 +322,69 @@ class ScanManager:
                         self._inc("skipped") if not already else None
                     else:
                         try:
-                            result = self.analyze_fn(key)
-                            after = path.stat()
-                            if (after.st_size, after.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
+                            analysis_path = (
+                                f"/proc/{os.getpid()}/fd/{fd}"
+                                if getattr(self.analyze_fn, "supports_open_fd", False)
+                                else key
+                            )
+                            result = self.analyze_fn(analysis_path)
+                            after_fd = os.fstat(fd)
+                            after_path = path.lstat()
+                            same_file = (after_path.st_dev, after_path.st_ino) == (st.st_dev, st.st_ino)
+                            unchanged_fd = (
+                                after_fd.st_size == st.st_size
+                                and after_fd.st_mtime_ns == st.st_mtime_ns
+                            )
+                            if not same_file or not unchanged_fd:
                                 self.db.save_error(key, st.st_size, st.st_mtime_ns, version,
                                                    "File changed during analysis; retry on next scan.")
                                 self._inc("errors")
                             else:
                                 self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result)
                                 self._inc("analyzed")
-                        except FileNotFoundError:
-                            # The file disappeared during analysis. Do not store an
-                            # error or checkpoint it: a completed scan should prune
-                            # its stale database row.
-                            self._inc("skipped")
-                            self._inc("done")
-                            continue
+                        except FileNotFoundError as exc:
+                            # A missing analyzer executable also raises FileNotFoundError.
+                            # Only prune the indexed track when the input path is actually gone.
+                            try:
+                                current_stat = path.lstat()
+                            except FileNotFoundError:
+                                self.db.remove_missing_file(key)
+                                if not already:
+                                    self._inc("skipped")
+                                    self._inc("done")
+                                continue
+                            self.db.save_error(
+                                key, current_stat.st_size, current_stat.st_mtime_ns,
+                                version, _message(exc),
+                            )
+                            self._inc("errors")
                         except Exception as exc:
                             self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc))
                             self._inc("errors")
-                except FileNotFoundError:
-                    # Disappeared after directory enumeration but before stat.
-                    self._inc("skipped")
-                    self._inc("done")
-                    continue
+                except FileNotFoundError as exc:
+                    # Distinguish a vanished input from a missing tool or other
+                    # FileNotFoundError raised while the input still exists.
+                    try:
+                        current_stat = path.lstat()
+                    except FileNotFoundError:
+                        self.db.remove_missing_file(key)
+                        if not already:
+                            self._inc("skipped")
+                            self._inc("done")
+                        continue
+                    self.db.save_error(
+                        key, current_stat.st_size, current_stat.st_mtime_ns,
+                        version, _message(exc),
+                    )
+                    self._inc("errors")
                 except OSError as exc:
                     final = "error"
-                    self._set(error=f"Could not stat {key}: {_message(exc)}")
+                    self._set(error=f"Could not safely open {key}: {_message(exc)}")
                     self._inc("errors")
                     break
+                finally:
+                    if fd is not None:
+                        os.close(fd)
                 if not already:
                     self._inc("done")
                 self.db.checkpoint_scan(scan_id, key, self.status())
