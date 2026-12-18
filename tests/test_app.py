@@ -94,7 +94,7 @@ def test_mp3_mode_detects_variable_frame_bitrates_without_xing_marker(tmp_path):
 def test_mp3_mode_fallback_skips_id3v2_and_keeps_short_stream_unknown(tmp_path):
     from app.main import mp3_is_vbr
 
-    tag = b"ID3\\x04\\x00\\x00\\x00\\x00\\x00\\x20" + b"\\x00" * 32
+    tag = b"ID3" + bytes((4, 0, 0, 0, 0, 0, 32)) + bytes(32)
     path = tmp_path / "tagged-cbr.mp3"
     path.write_bytes(tag + b"".join(_mpeg1_layer3_frame(9) for _ in range(300)))
     assert mp3_is_vbr(str(path)) is False
@@ -108,7 +108,7 @@ def test_mp3_mode_fallback_rejects_malformed_or_unmatched_frame_sync(tmp_path):
     from app.main import mp3_is_vbr
 
     path = tmp_path / "broken.mp3"
-    path.write_bytes(b"\\xff\\xfb\\xf0\\x00" + b"not an mp3 stream" * 20)
+    path.write_bytes(bytes.fromhex("fffbf000") + b"not an mp3 stream" * 20)
     assert mp3_is_vbr(str(path)) is None
 
 def test_mp3_vbr_detection_skips_id3v2_tag(tmp_path):
