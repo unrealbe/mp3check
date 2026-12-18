@@ -257,9 +257,10 @@ async function libLoadEacLogs(){
  box.hidden=false;$('lib-eac-count').textContent=d.total+' log(s)';
  $('lib-eac-content').innerHTML=d.logs.map(log=>'<section class="lib-eac-log"><strong>'+esc(log.filename)+'</strong><p>'+log.accurately_ripped+' accurately ripped · '+log.not_fully_looked_up+' not fully looked up · '+(log.not_verified||0)+' not verified · '+(log.not_found||0)+' not found · '+log.copy_ok+'/'+log.track_count+' Copy OK · '+log.matching_test_copy_crc+'/'+log.track_count+' matching CRCs · '+log.track_quality_100+'/'+log.track_count+' at 100% quality · '+(log.no_errors_reported?'no errors reported':'errors not explicitly ruled out')+'</p><p class="muted">'+esc(log.interpretation)+'</p><details><summary>Track-by-track results</summary><ul>'+log.tracks.map(t=>'<li>Track '+t.track+': '+(t.accurate_rip===true?'AccurateRip match (confidence '+t.accuraterip_confidence+')':t.accurate_rip===false&&t.accuraterip_confidence!==null?'Not verified by AccurateRip (confidence '+t.accuraterip_confidence+')':t.accuraterip_lookup==='not_fully_looked_up'?'Not fully looked up by AccurateRip':t.accuraterip_lookup==='not_found'?'Not found in AccurateRip database':'No AccurateRip result reported')+' · '+(t.copy_ok?'Copy OK':'Copy status not reported')+' · CRC '+(t.crc_match===true?'matches':t.crc_match===false?'differs':'not compared')+' · quality '+(t.track_quality===null?'—':t.track_quality+'%')+'</li>').join('')+'</ul></details></section>').join('');
 }
-async function libLoadFiles(){
+async function libLoadFiles(includeReviewQueue=false){
  try{await libLoadEacLogs()}catch(err){libShowError(err)}
- const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc',exclude_review_queue:'true'});
+ const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
+  if(!includeReviewQueue)q.set('exclude_review_queue','true');
  if(libFolderPath)q.set('path',libFolderPath);
  if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
  if($('lib-status').value)q.set('status',$('lib-status').value);
@@ -277,12 +278,12 @@ async function libLoadAlbums(){
  list.innerHTML=d.items.map(x=>{
   const suspect=Number(x.likely_transcoded)||0,uncertain=Number(x.inconclusive)||0;
   const style=suspect&&uncertain?'lib-album-mixed':suspect?'lib-album-suspect':'lib-album-inconclusive';
-  return '<div class="lib-album-card '+style+'"><div class="lib-album-heading"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-counts"><span class="lib-album-count suspect">'+suspect+' likely transcoded</span><span class="lib-album-count uncertain">'+uncertain+' inconclusive</span></span></button><div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-album-review="'+esc(x.path)+'" data-decision="indeed_transcode">All indeed transcodes</button><button type="button" class="lib-reject" data-lib-album-review="'+esc(x.path)+'" data-decision="not_a_transcode">All not a transcode</button></div></div></div>';
+  return '<div class="lib-album-card '+style+'"><div class="lib-album-heading"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-counts"><span class="lib-album-count suspect">'+suspect+' likely transcoded</span><span class="lib-album-count uncertain">'+uncertain+' inconclusive</span></span></button>'+(x.path==='.'?'':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-album-review="'+esc(x.path)+'" data-decision="indeed_transcode">All indeed transcodes</button><button type="button" class="lib-reject" data-lib-album-review="'+esc(x.path)+'" data-decision="not_a_transcode">All not a transcode</button></div>')+'</div></div>';
  }).join('');
 }
 async function libOpenReviewFolder(path){
  libFolderPath=path;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
- await libLoadFolders();await libLoadFiles();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'});
+ await libLoadFolders();await libLoadFiles(true);$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'});
 }
 async function libAdvanceReviewQueue(forceNext=false,fromPath=libFolderPath){
  const d=await libRequest('/api/library/albums'),queue=d.items||[];libReviewQueue=queue;
@@ -390,7 +391,7 @@ $('lib-folder-actions').addEventListener('click',async e=>{
 $('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(libLoadFiles).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
  const review=e.target.closest('[data-lib-album-review]');
- if(review){const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);try{const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision})});$('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks in '+path+'.';await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path)}catch(err){buttons.forEach(b=>b.disabled=false);libShowError(err)}return}
+ if(review){const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);try{const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});$('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.';await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path)}catch(err){buttons.forEach(b=>b.disabled=false);libShowError(err)}return}
  const b=e.target.closest('[data-lib-album-path]');if(!b)return;
  libFolderPath=b.dataset.libAlbumPath||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
  try{await libLoadFolders();await libLoadFiles();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}
