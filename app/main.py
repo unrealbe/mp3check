@@ -26,6 +26,17 @@ LOSSLESS = {"flac", "alac", "ape", "wavpack", "tta", "tak"}
 N_FFT, HOP = 4096, 2048
 
 
+@asynccontextmanager
+async def lifespan(app):
+    # The callback runs after module import, so get_library and the scan
+    # recovery function are defined by the time startup begins.
+    _resume_interrupted_scan()
+    yield
+
+
+app = FastAPI(title="MP3Check", lifespan=lifespan)
+
+
 def _mp3_frame_header(header):
     """Parse a four-byte MPEG audio header and return frame parameters."""
     if len(header) != 4 or header[0] != 0xFF or (header[1] & 0xE0) != 0xE0:
@@ -364,14 +375,6 @@ def _resume_interrupted_scan():
         # unavailable or the saved scan target no longer exists.
         logging.getLogger(__name__).exception("Could not automatically resume interrupted library scan")
 
-
-@asynccontextmanager
-async def lifespan(app):
-    _resume_interrupted_scan()
-    yield
-
-
-app = FastAPI(title="MP3Check", lifespan=lifespan)
 
 app.include_router(make_library_router(get_library))
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))
