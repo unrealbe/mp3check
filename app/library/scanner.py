@@ -2,6 +2,7 @@
 import hashlib
 from contextlib import contextmanager
 import os
+import stat
 import threading
 import time
 from pathlib import Path
@@ -259,7 +260,17 @@ class ScanManager:
                            if self.root.resolve() in path.parents else path.name)
                 already = self.db.is_processed(scan_id, key)
                 try:
-                    st = path.stat()
+                    st = path.lstat()
+                    if not stat.S_ISREG(st.st_mode):
+                        self.db.save_error(
+                            key, st.st_size, st.st_mtime_ns, version,
+                            "Skipped non-regular file; only regular audio files can be analyzed.",
+                        )
+                        self._inc("errors")
+                        if not already:
+                            self._inc("done")
+                        self.db.checkpoint_scan(scan_id, key, self.status())
+                        continue
                     prev = self.db.stamp(key)
                     if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
                         unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
