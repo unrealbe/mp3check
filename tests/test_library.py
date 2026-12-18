@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.library import build_library
-from app.library.api import make_router
+from app.library.api import make_router, parse_eac_log
 from app.library.database import Database
 from app.library.scanner import iter_audio_files
 
@@ -609,3 +609,44 @@ def test_lossless_files_are_excluded_from_manual_transcode_review(library, clien
     album = next(x for x in albums if x["path"].endswith("Lossless/Album"))
     assert album["tracks"] == 1
     assert album["inconclusive"] == 1
+
+
+def test_parse_eac_log_distinguishes_accuraterip_match_from_unverified_tracks():
+    report = parse_eac_log("""EAC extraction logfile
+Track  1
+     Track quality 100.0 %
+     Copy CRC 4F37ED5C
+     Track not fully ripped for AccurateRip lookup
+     Copy OK
+
+Track  2
+     Track quality 100.0 %
+     Copy CRC 9FF89C5C
+     Accurately ripped (confidence 1)  [F9D9CBF6]  (AR v1)
+     Copy OK
+""")
+    assert report["track_count"] == 2
+    assert report["accurately_ripped"] == 1
+    assert report["not_fully_looked_up"] == 1
+    assert report["copy_ok"] == 2
+    assert report["track_quality_100"] == 2
+    assert report["tracks"][0]["accurate_rip"] is None
+    assert report["tracks"][1]["accuraterip_confidence"] == 1
+
+
+def test_eac_log_endpoint_reads_only_logs_in_selected_folder(library, client):
+    log = touch(library.root / "A" / "rip.log", b"""EAC extraction logfile
+Track  1
+ Track quality 100.0 %
+ Copy CRC 4F37ED5C
+ Accurately ripped (confidence 2) [F9D9CBF6] (AR v1)
+ Copy OK
+""")
+    response = client.get("/api/library/folders/eac-logs", params={"path": "A"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 1
+    assert data["logs"][0]["filename"] == "rip.log"
+    assert data["logs"][0]["accurately_ripped"] == 1
+    assert data["logs"][0]["copy_ok"] == 1
+    assert client.get("/api/library/folders/eac-logs", params={"path": "../.."}).status_code == 400
