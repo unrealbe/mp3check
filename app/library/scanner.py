@@ -7,9 +7,10 @@ from pathlib import Path
 
 from app.library.database import now
 
-ANALYZER_REVISION = 6
+ANALYZER_REVISION = 7
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wv", ".ape", ".tta"}
 SKIP_PREFIXES = (".", "@", "#")
+LOSSLESS_EXT = {".flac", ".alac", ".ape", ".wv", ".tta", ".wav"}
 _CONSTANTS = ("MP3_TIERS", "CLIFF_DB", "CLIFF_WINDOW_HZ", "SEARCH_START_HZ", "SUSTAIN_CHECK_HZ",
               "MIN_SUSTAIN_HZ", "MAX_CLIFF_HZ", "MIN_CALIBRATED_CUTOFF_HZ", "CALIBRATED_SAMPLE_RATES",
               "HIGH_BITRATE_BOUNDARY_HZ", "HIGH_BITRATE_BOUNDARY_MARGIN_HZ", "UNKNOWN_MODE_320_MIN_CUTOFF_HZ")
@@ -73,7 +74,7 @@ class ScanManager:
                                done=saved["done"] or 0, analyzed=saved["analyzed"] or 0,
                                skipped=saved["skipped"] or 0, errors=saved["errors"] or 0,
                                removed=saved["removed"] or 0, started_at=saved["started_at"],
-                               finished_at=saved["finished_at"])
+                               finished_at=saved["finished_at"], mode=saved.get("mode", "standard"))
 
     @staticmethod
     def _fresh(state):
@@ -112,30 +113,34 @@ class ScanManager:
             raise ScanError("Folder not found in the library")
         return target
 
-    def _count_files(self, target):
+    def _count_files(self, target, mode="standard"):
         count = 0
-        for _ in iter_audio_files(target):
+        for path in iter_audio_files(target):
+            if mode == "lossless" and path.suffix.lower() not in LOSSLESS_EXT:
+                continue
             count += 1
             if self._pause.is_set() or self._cancel.is_set():
                 break
         return count
 
-    def start(self, subpath=None):
+    def start(self, subpath=None, mode="standard"):
+        if mode not in ("standard", "lossless"):
+            raise ScanError("Unknown scan mode")
         target = self._resolve(subpath)
         with self._lock:
             if self._thread and self._thread.is_alive():
                 raise ScanBusy("A scan is already running")
             if self.db.resumable_scan():
                 raise ScanBusy("A paused or interrupted scan must be resumed first")
-            scan_id = self.db.start_scan(str(target), 0)
+            scan_id = self.db.start_scan(str(target), 0, mode)
             self._scan_id = scan_id
             self._pause.clear()
             self._cancel.clear()
             self._state = self._fresh("running")
-            self._state.update(target=str(target), total=0, started_at=now())
+            self._state.update(target=str(target), total=0, started_at=now(), mode=mode)
             self._eta_started = time.monotonic()
             self._eta_start_done = 0
-            self._thread = threading.Thread(target=self._run, args=(target, scan_id), daemon=True)
+            self._thread = threading.Thread(target=self._run, args=(target, scan_id, mode), daemon=True)
             self._thread.start()
 
     def resume(self):
@@ -159,11 +164,11 @@ class ScanManager:
             self._state.update(target=str(target), total=saved["total"] or 0, done=saved["done"] or 0,
                                analyzed=saved["analyzed"] or 0, skipped=saved["skipped"] or 0,
                                errors=saved["errors"] or 0, removed=saved["removed"] or 0,
-                               started_at=saved["started_at"])
+                               started_at=saved["started_at"], mode=saved.get("mode", "standard"))
             self._eta_started = time.monotonic()
             self._eta_start_done = int(saved["done"] or 0)
             self.db.resume_scan(scan_id)
-            self._thread = threading.Thread(target=self._run, args=(target, scan_id), daemon=True)
+            self._thread = threading.Thread(target=self._run, args=(target, scan_id, saved.get("mode", "standard")), daemon=True)
             self._thread.start()
 
     def pause(self):
@@ -178,14 +183,14 @@ class ScanManager:
         if self._thread:
             self._thread.join(timeout)
 
-    def _run(self, target, scan_id):
+    def _run(self, target, scan_id, mode="standard"):
         version = self.version or analyzer_version()
         final = "done"
         iterated = 0
         try:
             # Count in the worker, not in the HTTP request, so the dashboard can
             # immediately expose pause/stop even for very large NAS libraries.
-            total = self._count_files(target)
+            total = self._count_files(target, mode)
             self._set(total=total)
             self.db.update_scan_total(scan_id, total)
             if self._cancel.is_set():
@@ -193,6 +198,8 @@ class ScanManager:
             elif self._pause.is_set():
                 final = "paused"
             for path in iter_audio_files(target) if final == "done" else ():
+                if mode == "lossless" and path.suffix.lower() not in LOSSLESS_EXT:
+                    continue
                 iterated += 1
                 if self._cancel.is_set():
                     final = "cancelled"
@@ -207,9 +214,19 @@ class ScanManager:
                 try:
                     st = path.stat()
                     prev = self.db.stamp(key)
-                    unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
-                                 and prev["analyzer_version"] == version and prev["error"] is None)
-                    if unchanged:
+                    if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
+                        unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
+                                     and prev["analyzer_version"] == version and prev["status"] == "not_analyzed")
+                        if not unchanged:
+                            self.db.save_pending_lossless(key, st.st_size, st.st_mtime_ns, version)
+                            self._inc("skipped")
+                    else:
+                        unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
+                                     and prev["analyzer_version"] == version and prev["error"] is None
+                                     and prev["status"] != "not_analyzed")
+                    if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
+                        pass
+                    elif unchanged:
                         self._inc("skipped") if not already else None
                     else:
                         try:
@@ -260,7 +277,7 @@ class ScanManager:
                 if target == self.root.resolve() and total > 0 and iterated == 0:
                     final = "error"
                     self._set(error="Library became empty during scanning; refusing to remove indexed records.")
-                elif total > 0 or target != self.root.resolve():
+                elif mode == "standard" and (total > 0 or target != self.root.resolve()):
                     self._set(removed=self.db.remove_missing_for_scan(scan_id, str(target)))
         except Exception as exc:
             final = "error"
