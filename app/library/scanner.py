@@ -1,5 +1,6 @@
 """Read-only library scanner with incremental, pause/resume checkpoints."""
 import hashlib
+from contextlib import contextmanager
 import os
 import threading
 import time
@@ -59,6 +60,7 @@ class ScanManager:
     def __init__(self, db, analyze_fn, root, version=None):
         self.db, self.analyze_fn, self.root, self.version = db, analyze_fn, Path(root), version
         self._lock = threading.Lock()
+        self._operation_lock = threading.Lock()
         self._pause = threading.Event()
         self._cancel = threading.Event()
         self._thread = None
@@ -127,6 +129,10 @@ class ScanManager:
         return count
 
     def start(self, subpath=None, mode="standard"):
+        with self._operation_lock:
+            return self._start_locked(subpath, mode)
+
+    def _start_locked(self, subpath=None, mode="standard"):
         if mode not in ("standard", "lossless"):
             raise ScanError("Unknown scan mode")
         target = self._resolve(subpath)
@@ -147,6 +153,10 @@ class ScanManager:
             self._thread.start()
 
     def resume(self):
+        with self._operation_lock:
+            return self._resume_locked()
+
+    def _resume_locked(self):
         with self._lock:
             if self._thread and self._thread.is_alive():
                 raise ScanBusy("A scan is already running")
@@ -173,6 +183,21 @@ class ScanManager:
             self.db.resume_scan(scan_id)
             self._thread = threading.Thread(target=self._run, args=(target, scan_id, saved.get("mode", "standard")), daemon=True)
             self._thread.start()
+
+    @contextmanager
+    def retry_operation(self):
+        """Reserve the scanner while retrying DB records outside a scan."""
+        if not self._operation_lock.acquire(blocking=False):
+            raise ScanBusy("A scan or retry operation is already starting")
+        try:
+            with self._lock:
+                if self._thread and self._thread.is_alive():
+                    raise ScanBusy("Wait until the current scan has finished before retrying errors")
+                if self.db.resumable_scan():
+                    raise ScanBusy("Resume or finish the interrupted scan before retrying errors")
+            yield
+        finally:
+            self._operation_lock.release()
 
     def pause(self):
         if self.status()["state"] == "running":
