@@ -124,6 +124,13 @@ services:
     restart: unless-stopped
 ```
 
+Optional media-tool timeouts can be configured in the `environment` section:
+
+- `MP3CHECK_FFPROBE_TIMEOUT_SECONDS` — FFprobe timeout in seconds (default: `30`).
+- `MP3CHECK_FFMPEG_TIMEOUT_SECONDS` — FFmpeg decode timeout in seconds (default: `180`).
+
+If either tool exceeds its timeout, MP3Check records a clear analysis error rather than allowing a scan worker to wait indefinitely.
+
 Replace `/path/to/your/music` with the actual path to your music folder on the host. The `:ro` suffix mounts it read-only.
 
 ## Synology NAS (Container Manager)
