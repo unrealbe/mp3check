@@ -231,10 +231,10 @@ async function libRetryAllErrors(){
   status.textContent='Retried '+attempted+': '+succeeded+' succeeded, '+failed+' still failing.';
   await libLoadOverview();await libLoadScanErrors();await libLoadFolders();await libLoadFiles();
  }catch(e){status.textContent='Retry failed: '+e.message;libShowError(e)}
- finally{button.textContent='Retry all errors';button.disabled=libBusy||Number(($('lib-scan-error-count').textContent.match(/\\d+/)||[])[0]||0)===0}
+ finally{button.textContent='Retry all errors';button.disabled=libBusy||Number(($('lib-scan-error-count').textContent.split(' ')[0]||0))===0}
 }
 function libRenderScan(scan){
- const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable;$('lib-lossless').disabled=running||resumable;
+ const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-retry-all-errors').disabled=running||Number(($('lib-scan-error-count').textContent.split(' ')[0]||0))===0;$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable;$('lib-lossless').disabled=running||resumable;
  const p=$('lib-progress');p.classList.toggle('show',running||resumable);
  const total=Number(scan.total||0),done=Number(scan.done||0),pct=total?Math.min(100,done/total*100):0;
  $('lib-progress-fill').style.width=(scan.percent??pct)+'%';
