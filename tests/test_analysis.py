@@ -294,3 +294,16 @@ def test_partial_cliff_without_coherent_cutoffs_stays_inconclusive():
         measurements,
     )
     assert result["status"] == "inconclusive"
+
+
+def test_lossless_without_spectral_cliff_explains_limits_of_provenance():
+    from app.analysis import assess_file
+
+    result = assess_file(
+        {"codec": "flac", "lossless": True, "claimed_kbps": 900},
+        {"cutoff_hz": None},
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert "Exact Audio Copy" in result["explanation"]
+    assert result["findings"][0]["key"] == "lossless_interpretation"
