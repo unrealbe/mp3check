@@ -246,11 +246,35 @@ class Database:
 
     def accept_file(self, file_id, decision):
         if decision not in ("indeed_transcode", "not_a_transcode"): return False
-        rows = self._all("SELECT path, size, mtime_ns, status, codec, vbr FROM files WHERE id=?", (file_id,))
-        if not rows or rows[0]["status"] not in ("likely_transcoded", "inconclusive") or (str(rows[0]["codec"] or "").lower() in ("flac","alac","ape","wavpack","wv","tta","wav") or str(rows[0]["codec"] or "").lower().startswith("pcm_") or (str(rows[0]["codec"] or "").lower() == "mp3" and rows[0]["vbr"] is not None and bool(rows[0]["vbr"]))): return False
-        row = rows[0]
-        self._run("INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at,decision=excluded.decision", (row["path"],row["size"],row["mtime_ns"],now(),decision))
-        return True
+        # Re-check VBR mode and insert the decision under one write transaction.
+        # A concurrent reanalysis must not turn a previously-CBR row into a
+        # reviewed VBR row between validation and persistence.
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute(
+                    "SELECT path,size,mtime_ns,status,codec,vbr FROM files WHERE id=?",
+                    (file_id,),
+                ).fetchone()
+                if (
+                    not row
+                    or row["status"] not in ("likely_transcoded", "inconclusive")
+                    or str(row["codec"] or "").lower() in ("flac","alac","ape","wavpack","wv","tta","wav")
+                    or str(row["codec"] or "").lower().startswith("pcm_")
+                    or (str(row["codec"] or "").lower() == "mp3" and row["vbr"] is not None and bool(row["vbr"]))
+                ):
+                    self._conn.rollback()
+                    return False
+                self._conn.execute(
+                    "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at,decision=excluded.decision",
+                    (row["path"],row["size"],row["mtime_ns"],now(),decision),
+                )
+                self._conn.commit()
+                return True
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def reset_review(self, file_id):
         rows = self._all("SELECT path FROM files WHERE id=?", (file_id,))
@@ -261,11 +285,30 @@ class Database:
     def accept_folder(self, folder, decision):
         if decision not in ("indeed_transcode", "not_a_transcode"): return 0
         prefix = folder.rstrip("/") + "/"
-        rows = self._all("SELECT path,size,mtime_ns FROM files WHERE path >= ? AND path < ? AND status IN ('likely_transcoded','inconclusive') AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1)", (prefix,prefix + "\uffff"))
+        # Select eligible rows and persist decisions atomically with respect to
+        # concurrent reanalysis updates to codec/VBR metadata.
         with self._lock:
-            self._conn.executemany("INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at,decision=excluded.decision", [(x["path"],x["size"],x["mtime_ns"],now(),decision) for x in rows])
-            self._conn.commit()
-        return len(rows)
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                rows = self._conn.execute(
+                    "SELECT path,size,mtime_ns FROM files WHERE path >= ? AND path < ? "
+                    "AND status IN ('likely_transcoded','inconclusive') "
+                    "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
+                    "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
+                    "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1)",
+                    (prefix,prefix + "\\uffff"),
+                ).fetchall()
+                accepted_at = now()
+                self._conn.executemany(
+                    "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,accepted_at=excluded.accepted_at,decision=excluded.decision",
+                    [(x["path"],x["size"],x["mtime_ns"],accepted_at,decision) for x in rows],
+                )
+                self._conn.commit()
+                return len(rows)
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def accept_folder_transcodes(self, folder):
         """Mark all unreviewed possible-transcode files in this folder tree as confirmed transcodes."""
