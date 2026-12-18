@@ -599,6 +599,11 @@ def test_lossless_files_are_excluded_from_manual_transcode_review(library, clien
     mp3_id = next(x["id"] for x in rows if x["path"].endswith(".mp3"))
     assert library.db.accept_file(flac_id, "not_a_transcode") is False
     assert library.db.accept_file(mp3_id, "not_a_transcode") is True
+    library.db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,reported_kbps) "
+        "VALUES(?,?,?,?,?,?,?)",
+        (str(library.root / "Lossless" / "Album" / "track2.mp3"), 100, 1, "v1", "inconclusive", "mp3", 320),
+    )
     albums = library.db.albums_needing_review(str(library.root.resolve()))
     album = next(x for x in albums if x["path"].endswith("Lossless/Album"))
     assert album["tracks"] == 1
