@@ -42,8 +42,8 @@ MIN_SUSTAIN_HZ = 300
 CALIBRATED_SAMPLE_RATES = (44_100,)
 # Cliffs at or above this are anti-alias filters / Nyquist, not MP3 low-passes.
 MAX_CLIFF_HZ = 21_000
-# Require four confirming segments when the full 120-second sample is available.
-# For shorter files, all available segments must agree (with a minimum ratio).
+# Require at least four confirming segments, or all segments when fewer than four are available.
+# The 60% minimum ratio still applies.
 MIN_VALID_SEGMENTS = 4
 DEFAULT_SEGMENT_SECONDS = 20.0
 
