@@ -279,3 +279,54 @@ def test_startup_survives_unavailable_library(monkeypatch, caplog):
             pass
 
     assert "Could not automatically recover interrupted library work" in caplog.text
+
+
+def test_mp3_mode_fallback_samples_frames_beyond_first_256(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "late-vbr.mp3"
+    # The opening frames are CBR; bitrate variation begins after the old
+    # 256-frame prefix sample. Distributed sampling must still identify VBR.
+    frames = [_mpeg1_layer3_frame(9) for _ in range(260)]
+    frames.extend(_mpeg1_layer3_frame(index) for index in [8, 10, 9, 7, 9, 10] * 8)
+    path.write_bytes(b"".join(frames))
+    assert mp3_is_vbr(str(path)) is True
+
+
+def test_mp3_mode_fallback_does_not_inflate_short_stream_with_overlapping_samples(tmp_path):
+    from app.main import _mp3_frame_bitrates, mp3_is_vbr
+
+    path = tmp_path / "short-cbr.mp3"
+    path.write_bytes(b"".join(_mpeg1_layer3_frame(9) for _ in range(8)))
+    assert len(_mp3_frame_bitrates(str(path))) == 8
+    assert mp3_is_vbr(str(path)) is None
+
+
+def test_probe_timeout_is_reported_as_gateway_timeout(monkeypatch):
+    from app import main
+    from fastapi import HTTPException
+
+    def timeout(*args, **kwargs):
+        assert kwargs["timeout"] == main.FFPROBE_TIMEOUT_SECONDS
+        raise main.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(main.subprocess, "run", timeout)
+    with pytest.raises(HTTPException) as error:
+        main.probe("stalled.mp3")
+    assert error.value.status_code == 504
+    assert "FFprobe timed out" in error.value.detail
+
+
+def test_decode_timeout_is_reported_as_gateway_timeout(monkeypatch):
+    from app import main
+    from fastapi import HTTPException
+
+    def timeout(*args, **kwargs):
+        assert kwargs["timeout"] == main.FFMPEG_TIMEOUT_SECONDS
+        raise main.subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setattr(main.subprocess, "run", timeout)
+    with pytest.raises(HTTPException) as error:
+        main.decode("stalled.mp3", 44_100)
+    assert error.value.status_code == 504
+    assert "FFmpeg decode timed out" in error.value.detail
