@@ -875,3 +875,24 @@ def test_retry_scan_errors_rejects_running_scan(client, library):
     assert response.status_code == 409
     single = client.post(f"/api/library/files/{file_id}/retry")
     assert single.status_code == 409
+
+
+
+def test_auto_resume_waits_when_music_root_is_empty(tmp_path):
+    root = tmp_path / "music"
+    track = root / "artist" / "track.mp3"
+    touch(track)
+    db_path = tmp_path / "state" / "library.db"
+
+    first = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    assert first.manager.start() is None
+    first.manager.join(10)
+    scan_id = first.manager._scan_id
+    first.db._run("UPDATE scans SET state='running' WHERE id=?", (scan_id,))
+
+    track.unlink()
+    restarted = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+    assert restarted.manager.auto_resume_interrupted() is False
+    assert restarted.manager.status()["state"] == "interrupted"
+    assert restarted.db.resumable_scan()["state"] == "interrupted"
