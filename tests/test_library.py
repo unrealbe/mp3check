@@ -628,6 +628,24 @@ def test_lossless_files_are_excluded_from_manual_transcode_review(library, clien
     assert library.db.accept_folder_transcodes(str(library.root / "Lossless" / "Bulk")) == 1
 
 
+def test_parse_eac_log_ignores_malformed_track_quality():
+    report = parse_eac_log("Track 1\\n Track quality ... %\\n Copy OK")
+    assert report["track_count"] == 1
+    assert report["tracks"][0]["track_quality"] is None
+    assert report["copy_ok"] == 1
+
+
+def test_scan_eta_preserves_low_throughput_precision(library):
+    import time
+
+    library.manager._state.update(state="running", total=100, done=2)
+    library.manager._eta_started = time.monotonic() - 1000
+    library.manager._eta_start_done = 0
+    status = library.manager.status()
+    assert status["files_per_second"] == 0.002
+    assert status["eta_seconds"] == 49000
+
+
 def test_parse_eac_log_distinguishes_accuraterip_match_from_unverified_tracks():
     report = parse_eac_log("""EAC extraction logfile
 Track  1
