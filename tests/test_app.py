@@ -354,14 +354,12 @@ def test_media_tool_timeout_environment_values_are_validated(monkeypatch):
     assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
 
 
-def test_positive_timeout_rejects_non_finite_values():
+def test_positive_timeout_rejects_non_finite_values(monkeypatch):
     from app.main import _positive_timeout
 
-    import math
-    import os
-    os.environ["MP3CHECK_TEST_TIMEOUT"] = "inf"
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "inf")
     assert _positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
-    os.environ["MP3CHECK_TEST_TIMEOUT"] = "nan"
+    monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "nan")
     assert _positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
 
 
