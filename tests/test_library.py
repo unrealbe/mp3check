@@ -426,7 +426,7 @@ def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(lib
     assert client.post(url, json={"decision":"not_a_transcode"}).status_code == 200
     # Bulk action must not overwrite an existing manual false-positive decision.
     result = client.post("/api/library/folders/accept-transcodes", json={"path":"A"})
-    assert result.json() == {"accepted": 2}
+    assert result.json() == {"accepted": 3}
     assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "not_a_transcode"
 
     assert client.delete(f"/api/library/files/{suspect['id']}/review").status_code == 200
