@@ -240,7 +240,7 @@ def make_router(get_library):
                     try:
                         results.append(retry_one(row["id"]))
                     except HTTPException as exc:
-                        results.append({"id": row["id"], "path": str(Path(row["path"]).relative_to(lib.root.resolve())),
+                        results.append({"id": row["id"], "path": _item(lib, row)["path"],
                                         "success": False, "error": str(exc.detail)})
                 next_after_id = rows[-1]["id"] if len(rows) == limit else None
                 return {"attempted": len(results), "succeeded": sum(x["success"] for x in results),
