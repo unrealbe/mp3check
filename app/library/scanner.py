@@ -10,13 +10,13 @@ from pathlib import Path
 
 from app.library.database import now
 
-ANALYZER_REVISION = 10
+ANALYZER_REVISION = 11
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wv", ".ape", ".tta"}
 SKIP_PREFIXES = (".", "@", "#")
 LOSSLESS_EXT = {".flac", ".alac", ".ape", ".wv", ".tta", ".wav"}
 _CONSTANTS = ("MP3_TIERS", "CLIFF_DB", "CLIFF_WINDOW_HZ", "SEARCH_START_HZ", "SUSTAIN_CHECK_HZ",
               "MIN_SUSTAIN_HZ", "MAX_CLIFF_HZ", "MIN_CALIBRATED_CUTOFF_HZ", "CALIBRATED_SAMPLE_RATES",
-              "HIGH_BITRATE_BOUNDARY_HZ", "HIGH_BITRATE_BOUNDARY_MARGIN_HZ", "UNKNOWN_MODE_320_MIN_CUTOFF_HZ", "MIN_VALID_SEGMENTS", "DEFAULT_SEGMENT_SECONDS")
+              "HIGH_BITRATE_BOUNDARY_HZ", "HIGH_BITRATE_BOUNDARY_MARGIN_HZ", "UNKNOWN_MODE_320_MIN_CUTOFF_HZ", "MIN_VALID_SEGMENTS", "DEFAULT_SEGMENT_SECONDS", "SAMPLE_WINDOW_SECONDS", "SAMPLE_WINDOW_COUNT")
 
 
 class ScanError(ValueError):
