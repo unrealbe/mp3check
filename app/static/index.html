@@ -109,7 +109,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  <div class="lib-head"><h2 id="lib-title">Music library</h2><span class="muted" id="lib-root">Connecting…</span><span class="spacer"></span><button id="lib-refresh" type="button">Refresh</button></div>
  <div class="lib-controls">
   <button id="lib-start" type="button" disabled>▶ Scan library</button>
-  <button id="lib-lossless" type="button" disabled>Analyze lossless files</button>
+  <button id="lib-lossless" type="button" disabled>Analyze lossless files (FLAC/WAV/APE)</button>
   <button id="lib-pause" type="button" disabled>Pause</button>
   <button id="lib-resume" type="button" disabled>Resume scan</button>
   <button id="lib-cancel" type="button" disabled>Stop scan</button>
@@ -246,7 +246,7 @@ async function libRefresh(){
  try{await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles();if($('lib-verified').open)await libLoadVerifiedTranscodes()}catch(e){libShowError(e)}
 }
 async function libStartScan(){
- try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:libFolderPath||null})});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
+ try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
 }
 async function libStartLosslessScan(){
  try{await libRequest('/api/library/scan/lossless',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:libFolderPath||null})});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
