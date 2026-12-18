@@ -352,3 +352,34 @@ def test_media_tool_timeout_environment_values_are_validated(monkeypatch):
     assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
     monkeypatch.setenv("MP3CHECK_TEST_TIMEOUT", "-5")
     assert main._positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+
+
+def test_positive_timeout_rejects_non_finite_values():
+    from app.main import _positive_timeout
+
+    import math
+    import os
+    os.environ["MP3CHECK_TEST_TIMEOUT"] = "inf"
+    assert _positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+    os.environ["MP3CHECK_TEST_TIMEOUT"] = "nan"
+    assert _positive_timeout("MP3CHECK_TEST_TIMEOUT", 30) == 30
+
+
+def test_markerless_long_uniform_sample_is_unknown_not_cbr(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "long-markerless.mp3"
+    path.write_bytes(b"".join(_mpeg1_layer3_frame(9) for _ in range(2_000)))
+    assert mp3_is_vbr(str(path)) is None
+
+
+def test_timeout_environment_variables_are_wired_to_production_constants(monkeypatch):
+    import importlib
+    import os
+    from app import main
+
+    monkeypatch.setenv("MP3CHECK_FFPROBE_TIMEOUT_SECONDS", "12.5")
+    monkeypatch.setenv("MP3CHECK_FFMPEG_TIMEOUT_SECONDS", "45")
+    reloaded = importlib.reload(main)
+    assert reloaded.FFPROBE_TIMEOUT_SECONDS == 12.5
+    assert reloaded.FFMPEG_TIMEOUT_SECONDS == 45
