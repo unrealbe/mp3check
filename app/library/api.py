@@ -319,9 +319,11 @@ def make_router(get_library):
               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)):
         lib = get_library()
         prefix = None
-        if path is not None:
+        # An empty path represents the library root, not a literal folder prefix.
+        # Treat whitespace-only values the same way so clients can safely send path="".
+        if path is not None and path.strip():
             try:
-                target = lib.manager._resolve(path)
+                target = lib.manager._resolve(path.strip())
             except (ValueError, OSError) as exc:
                 raise HTTPException(400, str(exc))
             prefix = str(target).rstrip("/") + "/"
