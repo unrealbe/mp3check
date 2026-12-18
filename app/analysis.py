@@ -364,15 +364,15 @@ def assess_file(info: dict, measurements: dict) -> dict:
     # The 256/320 calibration boundary is a heuristic midpoint, not a
     # reliably separable encoder cutoff. For a claimed 320 kbps, a cliff
     # within this uncertainty band is not sufficient evidence of a transcode.
-    # The midpoint band is intentionally cautious, but its upper edge can
-    # still contain measurements that are much closer to the 320 kbps
-    # calibration sample than to 256 kbps. Accept only exceptionally stable,
-    # near-320 cliffs; this is compatibility, not proof of encoding history.
+    # The upper part of the transition band can be materially closer to
+    # the 320 kbps calibration sample than to 256 kbps. Accept this only when
+    # the cliff is exceptionally repeatable across the sampled audio. This
+    # is compatibility evidence, not proof of encoding history.
     high_320_compatibility = (
         claimed == 320
-        and cutoff >= 20_000
+        and cutoff >= 19_850
         and measurements.get("valid_segment_ratio", 0) >= 0.9
-        and measurements.get("cutoff_spread_hz", float("inf")) <= 150
+        and measurements.get("cutoff_spread_hz", float("inf")) <= 100
     )
     if high_320_compatibility:
         findings.append({
@@ -380,7 +380,7 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "label": "Stable spectral cliff is compatible with 320 kbps",
             "level": "supporting",
             "detail": (
-                "The cutoff is close to the calibrated 320 kbps profile and "
+                "The cutoff is in the upper transition band, close to the calibrated 320 kbps profile, and "
                 "is highly consistent across sampled segments. This supports "
                 "compatibility with 320 kbps, but does not prove the file's "
                 "encoding history."
@@ -390,7 +390,7 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "key": "bitrate_comparison",
             "label": "Reported 320 kbps is spectrally compatible",
             "level": "supporting",
-            "detail": "The stable high-frequency cliff is substantially closer to the calibrated 320 kbps profile than to the 256 kbps profile.",
+            "detail": "The stable high-frequency cliff is in the upper transition band and exceptionally stable across sampled segments.",
         })
         return {
             "status": "consistent",
