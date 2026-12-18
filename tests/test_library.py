@@ -951,6 +951,35 @@ def test_scanner_rejects_fifo_without_calling_analyzer(tmp_path):
     assert "non-regular file" in row["error"]
 
 
+def test_scanner_records_unopenable_socket_and_continues(tmp_path):
+    import socket
+
+    root = tmp_path / "music"
+    root.mkdir()
+    socket_path = root / "not-a-track.mp3"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(socket_path))
+    listener.close()
+    touch(root / "valid.mp3", b"audio")
+    calls = []
+
+    lib = build_library(
+        root, ":memory:",
+        lambda path: calls.append(path) or fake_result(path),
+        lambda path: b"", version="v1",
+    )
+    state = scan(lib)
+
+    assert state["state"] == "done"
+    assert state["analyzed"] == 1
+    assert state["errors"] == 1
+    assert len(calls) == 1
+    rows, _ = lib.db.list_files()
+    socket_row = next(row for row in rows if row["path"].endswith("not-a-track.mp3"))
+    assert socket_row["status"] == "error"
+    assert "non-regular file" in socket_row["error"]
+
+
 def test_scanner_uses_stable_open_descriptor_for_production_analyzer(tmp_path):
     root = tmp_path / "music"
     track = touch(root / "track.mp3", b"original audio")
