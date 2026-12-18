@@ -62,6 +62,55 @@ def test_mp3_vbr_detection_from_xing_and_info_tags(tmp_path):
     assert mp3_is_vbr(str(tmp_path / "missing.mp3")) is None
 
 
+
+def _mpeg1_layer3_frame(bitrate_index=9, marker=None):
+    """Build a correctly sized MPEG-1 Layer III frame at 44.1 kHz."""
+    bitrate_kbps = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)[bitrate_index]
+    frame_length = int(144 * bitrate_kbps * 1000 / 44_100)
+    header = bytes((0xFF, 0xFB, (bitrate_index << 4), 0x00))
+    payload = bytearray(frame_length - 4)
+    if marker:
+        payload[32:36] = marker
+    return header + bytes(payload)
+
+
+def test_mp3_mode_falls_back_to_constant_frame_bitrates_without_info_marker(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "cbr-no-marker.mp3"
+    path.write_bytes(b"".join(_mpeg1_layer3_frame(9) for _ in range(300)))
+    assert mp3_is_vbr(str(path)) is False
+
+
+def test_mp3_mode_detects_variable_frame_bitrates_without_xing_marker(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "vbr-no-marker.mp3"
+    indexes = [9, 10, 8, 9, 7, 10] * 50
+    path.write_bytes(b"".join(_mpeg1_layer3_frame(index) for index in indexes))
+    assert mp3_is_vbr(str(path)) is True
+
+
+def test_mp3_mode_fallback_skips_id3v2_and_keeps_short_stream_unknown(tmp_path):
+    from app.main import mp3_is_vbr
+
+    tag = b"ID3\\x04\\x00\\x00\\x00\\x00\\x00\\x20" + b"\\x00" * 32
+    path = tmp_path / "tagged-cbr.mp3"
+    path.write_bytes(tag + b"".join(_mpeg1_layer3_frame(9) for _ in range(300)))
+    assert mp3_is_vbr(str(path)) is False
+
+    short = tmp_path / "short.mp3"
+    short.write_bytes(b"".join(_mpeg1_layer3_frame(9) for _ in range(8)))
+    assert mp3_is_vbr(str(short)) is None
+
+
+def test_mp3_mode_fallback_rejects_malformed_or_unmatched_frame_sync(tmp_path):
+    from app.main import mp3_is_vbr
+
+    path = tmp_path / "broken.mp3"
+    path.write_bytes(b"\\xff\\xfb\\xf0\\x00" + b"not an mp3 stream" * 20)
+    assert mp3_is_vbr(str(path)) is None
+
 def test_mp3_vbr_detection_skips_id3v2_tag(tmp_path):
     from app.main import mp3_is_vbr
 
