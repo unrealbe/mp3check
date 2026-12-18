@@ -141,13 +141,14 @@ def client(library):
 
 
 def test_api_scan_list_filter_sort_detail_and_exports(client, library):
+    touch(library.root / "A" / "uncertain.mp3")
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
     overview = client.get("/api/library").json()
-    assert overview["counts"] == {"consistent": 1, "likely_transcoded": 1, "not_analyzed": 1}
+    assert overview["counts"] == {"consistent": 1, "inconclusive": 1, "likely_transcoded": 1, "not_analyzed": 1}
     assert overview["last_scan"]["state"] == "done"
     items = client.get("/api/library/files", params={"sort": "suspicion"}).json()
-    assert items["total"] == 3 and items["items"][0]["path"] == "A/fake.mp3"
+    assert items["total"] == 4 and items["items"][0]["path"] == "A/fake.mp3"
     # The root folder is represented by an omitted or empty path query parameter.
     assert client.get("/api/library/files", params={"path": "", "limit": 50}).json()["total"] == 3
     assert client.get("/api/library/files", params={"path": "   ", "limit": 50}).json()["total"] == 3
@@ -156,7 +157,12 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     # Main results omit files awaiting manual review; the review queue owns those.
     hidden = client.get("/api/library/files", params={"exclude_review_queue": "true"}).json()
     assert hidden["total"] == 2
-    assert all(item["status"] != "likely_transcoded" for item in hidden["items"])
+    assert all(item["status"] not in ("likely_transcoded", "inconclusive") for item in hidden["items"])
+    suspect = next(item for item in items["items"] if item["status"] == "likely_transcoded")
+    assert client.post(f"/api/library/files/{suspect['id']}/accept", json={"decision": "indeed_transcode"}).status_code == 200
+    visible_after_review = client.get("/api/library/files", params={"exclude_review_queue": "true"}).json()
+    assert visible_after_review["total"] == 3
+    assert any(item["path"] == "A/fake.mp3" for item in visible_after_review["items"])
     assert items["items"][0]["reported_bitrate_kbps"] == 320
     assert items["items"][0]["estimated_source_bitrate_kbps"] == 128
     only = client.get("/api/library/files", params={"status": "not_analyzed", "q": "song"}).json()
@@ -170,7 +176,7 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     lines = csv_text.strip().splitlines()
     assert lines[0].startswith("path,status,reported_bitrate_kbps,estimated_source_bitrate_kbps")
     assert len(lines) == 2 and "A/fake.mp3" in lines[1]
-    assert len(client.get("/api/library/export.json").json()) == 3
+    assert len(client.get("/api/library/export.json").json()) == 4
 
 
 def test_files_path_preserves_leading_and_trailing_folder_whitespace(client, library, monkeypatch):
@@ -471,6 +477,22 @@ def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(lib
     assert reviewed["review_decision"] == "indeed_transcode"
 
     assert client.post("/api/library/folders/accept-transcodes", json={"path":"../.."}).status_code == 400
+
+
+def test_album_bulk_review_only_affects_direct_child_tracks(library, client):
+    touch(library.root / "A" / "Nested" / "nested_fake.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    result = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "indeed_transcode", "direct_only": True},
+    )
+    assert result.status_code == 200
+    assert result.json()["accepted"] == 1
+    rows = {row["path"]: row for row in client.get("/api/library/files", params={"path": "A"}).json()["items"]}
+    assert rows["A/fake.mp3"]["review_decision"] == "indeed_transcode"
+    assert rows["A/Nested/nested_fake.mp3"]["review_accepted"] is False
+    assert rows["A/Nested/nested_fake.mp3"]["review_decision"] is None
 
 
 def test_overview_separates_suspected_confirmed_and_false_positive_reviews(library, client):
