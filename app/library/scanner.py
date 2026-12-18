@@ -191,7 +191,7 @@ class ScanManager:
             raise ScanBusy("A scan or retry operation is already starting")
         try:
             with self._lock:
-                if self._thread and self._thread.is_alive():
+                if self._state.get("state") == "running" or (self._thread and self._thread.is_alive()):
                     raise ScanBusy("Wait until the current scan has finished before retrying errors")
                 if self.db.resumable_scan():
                     raise ScanBusy("Resume or finish the interrupted scan before retrying errors")
