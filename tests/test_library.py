@@ -219,10 +219,10 @@ def test_unsupported_vbr_is_not_sent_to_manual_review_queue(tmp_path):
 
     vbr = next(item for item in client.get("/api/library/files").json()["items"] if item["path"] == "Album/vbr.mp3")
     # Simulate a legacy/manual decision created before this VBR exclusion existed.
-    stat = (root / "Album" / "vbr.mp3").stat()
+    current = lib.db.get(vbr["id"])
     lib.db._run(
         "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
-        ("Album/vbr.mp3", stat.st_size, stat.st_mtime_ns, "2026-12-18T00:00:00+00:00", "indeed_transcode"),
+        (current["path"], current["size"], current["mtime_ns"], "2026-12-18T00:00:00+00:00", "indeed_transcode"),
     )
     assert client.post(
         f"/api/library/files/{vbr['id']}/accept",
