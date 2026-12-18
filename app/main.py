@@ -22,6 +22,8 @@ from app.library.api import make_router as make_library_router
 
 
 MAX_SECONDS = 120
+FFPROBE_TIMEOUT_SECONDS = float(os.getenv("MP3CHECK_FFPROBE_TIMEOUT_SECONDS", "30"))
+FFMPEG_TIMEOUT_SECONDS = float(os.getenv("MP3CHECK_FFMPEG_TIMEOUT_SECONDS", "180"))
 LOSSLESS = {"flac", "alac", "ape", "wavpack", "tta", "tak"}
 N_FFT, HOP = 4096, 2048
 
@@ -73,55 +75,75 @@ def _mp3_frame_header(header):
 
 
 def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
-    """Read a consecutive run of valid Layer III frame headers.
+    """Sample valid Layer III frame headers across the file, not just its start.
 
-    A second correctly positioned frame is required before trusting sync.
-    The bounded sample avoids decoding audio or scanning the whole file.
+    Each sample window must contain two correctly positioned frames before
+    sync is trusted. Sampling is bounded to a small number of windows and
+    headers, so long files do not require a full MPEG-frame walk.
     """
     try:
         with open(path, "rb") as f:
-            f.seek(start_offset)
-            data = f.read(65_536)
-            first = None
-            first_pos = None
-            for offset in range(max(0, len(data) - 4)):
-                candidate = _mp3_frame_header(data[offset:offset + 4])
-                if candidate is None:
-                    continue
-                second_pos = offset + candidate["frame_length"]
-                if second_pos + 4 > len(data):
-                    continue
-                second = _mp3_frame_header(data[second_pos:second_pos + 4])
-                if second and (
-                    second["version"] == candidate["version"]
-                    and second["sample_rate"] == candidate["sample_rate"]
-                ):
-                    first, first_pos = candidate, start_offset + offset
-                    break
-            if first is None:
+            file_size = os.fstat(f.fileno()).st_size
+            if start_offset >= file_size:
                 return []
 
+            windows = min(8, max(1, max_frames // 32))
+            frames_per_window = max(1, max_frames // windows)
+            anchors = [
+                start_offset + int((file_size - start_offset) * i / windows)
+                for i in range(windows)
+            ]
             bitrates = []
-            position = first_pos
-            expected_version = first["version"]
-            expected_rate = first["sample_rate"]
-            file_size = os.fstat(f.fileno()).st_size
-            for _ in range(max_frames):
-                f.seek(position)
-                header = _mp3_frame_header(f.read(4))
-                if (
-                    header is None
-                    or header["version"] != expected_version
-                    or header["sample_rate"] != expected_rate
-                    or position + header["frame_length"] > file_size
-                ):
-                    break
-                bitrates.append(header["bitrate_index"])
-                position += header["frame_length"]
+            seen_positions = set()
+            expected_version = None
+            expected_rate = None
+
+            for anchor in anchors:
+                f.seek(anchor)
+                data = f.read(65_536)
+                first = None
+                first_pos = None
+                for offset in range(max(0, len(data) - 4)):
+                    candidate = _mp3_frame_header(data[offset:offset + 4])
+                    if candidate is None:
+                        continue
+                    second_pos = offset + candidate["frame_length"]
+                    if second_pos + 4 > len(data):
+                        continue
+                    second = _mp3_frame_header(data[second_pos:second_pos + 4])
+                    if second and (
+                        second["version"] == candidate["version"]
+                        and second["sample_rate"] == candidate["sample_rate"]
+                    ):
+                        first, first_pos = candidate, anchor + offset
+                        break
+                if first is None:
+                    continue
+                if expected_version is None:
+                    expected_version = first["version"]
+                    expected_rate = first["sample_rate"]
+                if first["version"] != expected_version or first["sample_rate"] != expected_rate:
+                    continue
+
+                position = first_pos
+                collected = 0
+                while collected < frames_per_window and position not in seen_positions:
+                    f.seek(position)
+                    header = _mp3_frame_header(f.read(4))
+                    if (
+                        header is None
+                        or header["version"] != expected_version
+                        or header["sample_rate"] != expected_rate
+                        or position + header["frame_length"] > file_size
+                    ):
+                        break
+                    seen_positions.add(position)
+                    bitrates.append(header["bitrate_index"])
+                    collected += 1
+                    position += header["frame_length"]
             return bitrates
     except OSError:
         return []
-
 
 def mp3_is_vbr(path):
     """Return True for VBR, False for CBR, or None when frame evidence is insufficient.
@@ -237,10 +259,15 @@ def _tool_failure(tool, result):
 
 
 def probe(path):
-    r = subprocess.run(
-        ["ffprobe", "-v", "error", "-print_format", "json",
-         "-show_format", "-show_streams", path],
-        capture_output=True, text=True)
+    try:
+        r = subprocess.run(
+            ["ffprobe", "-v", "error", "-print_format", "json",
+             "-show_format", "-show_streams", path],
+            capture_output=True, text=True, timeout=FFPROBE_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            504, f"FFprobe timed out after {FFPROBE_TIMEOUT_SECONDS:g} seconds"
+        ) from exc
     if r.returncode:
         raise HTTPException(400, _tool_failure("FFprobe", r))
     j = json.loads(r.stdout)
@@ -267,10 +294,15 @@ def probe(path):
 
 
 def decode(path, sr):
-    r = subprocess.run(
-        ["ffmpeg", "-v", "error", "-t", str(MAX_SECONDS), "-i", path,
-         "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
-        capture_output=True)
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-v", "error", "-t", str(MAX_SECONDS), "-i", path,
+             "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+            capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            504, f"FFmpeg decode timed out after {FFMPEG_TIMEOUT_SECONDS:g} seconds"
+        ) from exc
     if r.returncode:
         raise HTTPException(400, _tool_failure("FFmpeg decode", r))
     x = np.frombuffer(r.stdout, dtype=np.float32)
