@@ -268,18 +268,27 @@ class ScanManager:
                             os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0),
                         )
                     except OSError as exc:
-                        if exc.errno != errno.ELOOP:
-                            raise
-                        st = path.lstat()
-                        self.db.save_error(
-                            key, st.st_size, st.st_mtime_ns, version,
-                            "Skipped symbolic link; only regular files inside the library can be analyzed.",
-                        )
-                        self._inc("errors")
-                        if not already:
+                        try:
+                            entry_stat = path.lstat()
+                        except FileNotFoundError:
+                            self._inc("skipped")
                             self._inc("done")
-                        self.db.checkpoint_scan(scan_id, key, self.status())
-                        continue
+                            continue
+                        if exc.errno == errno.ELOOP or not stat.S_ISREG(entry_stat.st_mode):
+                            reason = (
+                                "Skipped symbolic link; only regular files inside the library can be analyzed."
+                                if exc.errno == errno.ELOOP
+                                else "Skipped non-regular file; only regular audio files can be analyzed."
+                            )
+                            self.db.save_error(
+                                key, entry_stat.st_size, entry_stat.st_mtime_ns, version, reason,
+                            )
+                            self._inc("errors")
+                            if not already:
+                                self._inc("done")
+                            self.db.checkpoint_scan(scan_id, key, self.status())
+                            continue
+                        raise
 
                     st = os.fstat(fd)
                     if not stat.S_ISREG(st.st_mode):
