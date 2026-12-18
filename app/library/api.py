@@ -68,8 +68,17 @@ def parse_eac_log(content: str):
             current["accurate_rip"] = True
             current["accuraterip_confidence"] = int(accurate.group(1))
             current["accuraterip_lookup"] = "matched"
-        elif "not fully ripped for AccurateRip lookup" in line:
-            current["accuraterip_lookup"] = "not_fully_looked_up"
+        else:
+            unverified = re.search(r"Cannot be verified as accurate\\s*\\(confidence\\s+(\\d+)\\)", line, re.IGNORECASE)
+            if unverified:
+                current["accurate_rip"] = False
+                current["accuraterip_confidence"] = int(unverified.group(1))
+                current["accuraterip_lookup"] = "not_verified"
+            elif "not fully ripped for AccurateRip lookup" in line:
+                current["accuraterip_lookup"] = "not_fully_looked_up"
+            elif re.search(r"(?:not found|not present) in AccurateRip database", line, re.IGNORECASE):
+                current["accurate_rip"] = False
+                current["accuraterip_lookup"] = "not_found"
         elif re.search(r"\bCopy OK\b", line, re.IGNORECASE):
             current["copy_ok"] = True
         quality = re.search(r"Track quality\s+(100(?:\.0)?|[0-9]{1,2}(?:\.[0-9]{1,2})?)\s*%", line, re.IGNORECASE)
@@ -89,6 +98,8 @@ def parse_eac_log(content: str):
         "track_count": len(tracks),
         "accurately_ripped": sum(x["accurate_rip"] is True for x in tracks),
         "not_fully_looked_up": sum(x["accuraterip_lookup"] == "not_fully_looked_up" for x in tracks),
+        "not_verified": sum(x["accuraterip_lookup"] == "not_verified" for x in tracks),
+        "not_found": sum(x["accuraterip_lookup"] == "not_found" for x in tracks),
         "copy_ok": sum(x["copy_ok"] for x in tracks),
         "track_quality_100": sum(x["track_quality"] == 100.0 for x in tracks),
         "matching_test_copy_crc": sum(x["crc_match"] is True for x in tracks),
@@ -243,9 +254,10 @@ def make_router(get_library):
             if not candidate.is_file() or candidate.suffix.lower() != ".log" or candidate.is_symlink():
                 continue
             try:
-                if candidate.stat().st_size > 2 * 1024 * 1024:
+                with candidate.open("rb") as stream:
+                    raw = stream.read(2 * 1024 * 1024 + 1)
+                if len(raw) > 2 * 1024 * 1024:
                     continue
-                raw = candidate.read_bytes()
                 try:
                     content = raw.decode("utf-8-sig")
                 except UnicodeDecodeError:
