@@ -337,8 +337,8 @@ def make_router(get_library):
             target = lib.manager._resolve(body.path)
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc))
-        if not target.is_dir():
-            raise HTTPException(400, "Choose a folder inside the music library")
+        if target == lib.root.resolve() or not target.is_dir():
+            raise HTTPException(400, "Choose a subfolder inside the music library; bulk review of the entire library is disabled")
         return {"accepted": lib.db.review_folder_unreviewed(str(target), body.decision), "decision": body.decision}
 
     @router.post("/albums/accept")
