@@ -165,6 +165,13 @@ class ScanManager:
             # A missing bind mount should not prevent the web application from starting.
             if not self.root.is_dir():
                 return False
+            try:
+                # An empty mount can be a temporarily unavailable NAS share.
+                # Do not let a zero-file scan complete and discard durable checkpoints.
+                if not any(self.root.iterdir()):
+                    return False
+            except OSError:
+                return False
             self._resume_locked()
             return True
 
