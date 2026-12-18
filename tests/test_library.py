@@ -309,13 +309,15 @@ def test_auto_resume_waits_for_nonempty_library_root(tmp_path):
     root.mkdir()
     db_path = tmp_path / "state" / "library.db"
 
-    lib = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
-    scan_id = lib.db.start_scan(str(root), 1, "standard")
-    lib.db._run("UPDATE scans SET state='interrupted' WHERE id=?", (scan_id,))
+    first = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    scan_id = first.db.start_scan(str(root), 1, "standard")
+    first.db._run("UPDATE scans SET state='interrupted' WHERE id=?", (scan_id,))
 
-    assert lib.manager.auto_resume_interrupted() is False
-    assert lib.manager.status()["state"] == "interrupted"
-    assert lib.db.resumable_scan()["state"] == "interrupted"
+    restarted = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+    assert restarted.manager.auto_resume_interrupted() is False
+    assert restarted.manager.status()["state"] == "interrupted"
+    assert restarted.db.resumable_scan()["state"] == "interrupted"
 
 
 def test_empty_root_does_not_prune_existing_library_records(library):
