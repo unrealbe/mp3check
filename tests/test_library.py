@@ -263,11 +263,15 @@ def test_paused_scan_resumes_after_database_restart_without_reanalysing_checkpoi
     assert first.manager.status()["done"] == 1
     assert first.db.progress_count(first.manager._scan_id) == 1
 
+    # A deliberate user pause must never be auto-resumed at startup.
+    assert first.manager.auto_resume_interrupted() is False
+    assert first.manager.status()["state"] == "paused"
+
     # Simulate a process dying after its last durable checkpoint.
     first.db._run("UPDATE scans SET state='running' WHERE id=?", (first.manager._scan_id,))
     restarted = build_library(root, db_path, analyze, lambda p: b"", version="v1")
     assert restarted.manager.status()["state"] == "interrupted"
-    restarted.manager.resume()
+    assert restarted.manager.auto_resume_interrupted() is True
     restarted.manager.join(10)
 
     assert restarted.manager.status()["state"] == "done"
