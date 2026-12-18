@@ -414,6 +414,27 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_decision"] == "indeed_transcode"
     assert client.post("/api/library/albums/accept", json={"path": "../..", "decision":"indeed_transcode"}).status_code == 400
 
+def test_bulk_folder_transcode_review_only_accepts_unreviewed_likely_transcodes(library, client):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    suspect = next(row for row in client.get("/api/library/files", params={"path":"A"}).json()["items"] if row["status"] == "likely_transcoded")
+    url = f"/api/library/files/{suspect['id']}/accept"
+    assert client.post(url, json={"decision":"not_a_transcode"}).status_code == 200
+    # Bulk action must not overwrite an existing manual false-positive decision.
+    result = client.post("/api/library/folders/accept-transcodes", json={"path":"A"})
+    assert result.json() == {"accepted": 0}
+    assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "not_a_transcode"
+
+    assert client.delete(f"/api/library/files/{suspect['id']}/review").status_code == 200
+    result = client.post("/api/library/folders/accept-transcodes", json={"path":"A"})
+    assert result.json() == {"accepted": 1}
+    reviewed = client.get(f"/api/library/files/{suspect['id']}").json()
+    assert reviewed["review_accepted"] is True
+    assert reviewed["review_decision"] == "indeed_transcode"
+
+    assert client.post("/api/library/folders/accept-transcodes", json={"path":"../.."}).status_code == 400
+
+
 def test_review_decision_can_be_changed(library, client):
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
