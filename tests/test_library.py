@@ -144,13 +144,13 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
     overview = client.get("/api/library").json()
-    assert overview["counts"] == {"consistent": 2, "likely_transcoded": 1}
+    assert overview["counts"] == {"consistent": 1, "likely_transcoded": 1, "not_analyzed": 1}
     assert overview["last_scan"]["state"] == "done"
     items = client.get("/api/library/files", params={"sort": "suspicion"}).json()
     assert items["total"] == 3 and items["items"][0]["path"] == "A/fake.mp3"
     assert items["items"][0]["reported_bitrate_kbps"] == 320
     assert items["items"][0]["estimated_source_bitrate_kbps"] == 128
-    only = client.get("/api/library/files", params={"status": "consistent", "q": "song"}).json()
+    only = client.get("/api/library/files", params={"status": "not_analyzed", "q": "song"}).json()
     assert [i["path"] for i in only["items"]] == ["B/song.flac"]
     detail = client.get(f"/api/library/files/{items['items'][0]['id']}").json()
     assert detail["result"]["explanation"] == "explained fake.mp3"
@@ -307,7 +307,7 @@ def test_folder_browser_aggregates_status_and_lists_direct_files(client, library
     assert by_name["A"]["likely_transcoded"] == 1
     assert by_name["A"]["assessment"] == "red"
     assert by_name["B"]["total"] == 1
-    assert by_name["B"]["consistent"] == 1
+    assert by_name["B"]["unknown"] == 1
     assert by_name["B"]["assessment"] == "green"
 
     nested = client.get("/api/library/folders", params={"path": "A"}).json()
