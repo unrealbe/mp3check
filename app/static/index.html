@@ -201,11 +201,11 @@ const libPickReviewFolder=(oldQueue,newQueue,anchor,skipped)=>{const order=(oldQ
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
 const LOSSLESS_CODEC=/^(flac|alac|ape|wavpack|wv|tta|pcm_|wav)/i;
-const libNoProfile=d=>{if(d.error)return 'not analysed';const reason=LOSSLESS_CODEC.test(d.codec||'')?'lossless':'no bitrate profile';return reason+(d.cutoff_hz!=null?' · cutoff '+kHz(d.cutoff_hz):' · no clear cutoff')};
+const libNoProfile=d=>{if(d.error)return 'not analysed';if(LOSSLESS_CODEC.test(d.codec||''))return 'lossless'+(d.cutoff_hz!=null?' · cutoff '+kHz(d.cutoff_hz):' · source history unknown');if(d.codec==='mp3'&&d.cutoff_hz==null)return 'No clear cutoff · best guess: no obvious low-bitrate signature';return 'No bitrate estimate'+(d.cutoff_hz!=null?' · cutoff '+kHz(d.cutoff_hz):'')};
 const mmss=v=>{const n=Math.max(0,Math.floor(Number(v)||0));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')};
 const segmentCutoffText=r=>{const cuts=Array.isArray(r.segment_cutoffs_hz)?r.segment_cutoffs_hz:[];if(!cuts.length)return '';const hasWindows=Array.isArray(r.sampled_windows)&&r.sampled_windows.length>0,windows=hasWindows?r.sampled_windows:[];return cuts.map((cut,i)=>{const raw=hasWindows?(windows[i]&&windows[i].start_seconds!=null?Number(windows[i].start_seconds):NaN):i*20;const position=Number.isFinite(raw)?mmss(raw):'position unknown';return position+' — '+(cut==null?'no cliff':(Number(cut)/1000).toFixed(1)+' kHz')}).join(' · ')};
 const libSourceEstimate=d=>d.spectral_profile_kbps!=null?'~'+libKbps(d.spectral_profile_kbps)+' LAME CBR reference':d.estimated_source_bitrate_kbps!=null?'~'+libKbps(d.estimated_source_bitrate_kbps)+' estimate':(d.codec==='mp3'&&d.vbr===true&&d.reported_bitrate_kbps!=null?libKbps(d.reported_bitrate_kbps)+' avg (VBR)':d.codec==='mp3'&&d.vbr===true?'VBR · average unavailable':libNoProfile(d));
-const libEncoding=d=>d.codec==='mp3'?(d.vbr===true?'MP3 · VBR':d.vbr===false?'MP3 · CBR':'MP3 · mode unknown'):(d.codec||'—');
+const libEncoding=d=>String(d.codec||'—').toUpperCase();
 async function libRequest(url,options={}){
  const r=await fetch(url,options);const data=await r.json().catch(()=>({}));
  if(!r.ok)throw new Error(data.detail||('HTTP '+r.status));return data;
