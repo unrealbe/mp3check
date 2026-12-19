@@ -1187,3 +1187,26 @@ def test_analyzer_version_tracks_distributed_sampling_configuration(monkeypatch)
     baseline = analyzer_version()
     monkeypatch.setattr(main, "SAMPLE_WINDOW_SECONDS", main.SAMPLE_WINDOW_SECONDS + 1)
     assert analyzer_version() != baseline
+
+
+
+def test_spectral_profile_is_persisted_separately_from_source_estimate(tmp_path):
+    from app.library.database import Database
+
+    db = Database(tmp_path / "library.db")
+    db.save_result(
+        "/music/unknown-mode.mp3", 1234, 5678, "v1",
+        {
+            "status": "inconclusive", "claimed_kbps": 192,
+            "estimated_kbps": None, "spectral_profile_kbps": 128,
+            "cutoff_hz": 16000, "codec": "mp3", "vbr": None,
+            "sample_rate": 44100, "duration": 97.9, "findings": [],
+        },
+    )
+    row = db.get(1)
+    assert row["estimated_kbps"] is None
+    assert row["spectral_profile_kbps"] == 128
+    listed, total = db.list_files(with_result=True)
+    assert total == 1
+    assert listed[0]["estimated_kbps"] is None
+    assert listed[0]["spectral_profile_kbps"] == 128
