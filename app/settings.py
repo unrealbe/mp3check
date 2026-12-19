@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 _DEFAULTS = {"theme": "system", "advanced_mode": False}
 _LOCK = threading.RLock()
@@ -65,7 +65,9 @@ def write_settings(settings: dict) -> dict:
 
 
 class SettingsUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    class Config:
+        extra = "forbid"
+
     theme: Literal["system", "light", "dark"] = "system"
     advanced_mode: bool = False
 
@@ -79,6 +81,6 @@ def make_router() -> APIRouter:
 
     @router.put("")
     def update_settings(body: SettingsUpdate):
-        return write_settings(body.model_dump())
+        return write_settings(body.dict())
 
     return router
