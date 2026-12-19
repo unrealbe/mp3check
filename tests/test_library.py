@@ -100,7 +100,7 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     db._run("DELETE FROM reviews WHERE path='/music/legacy.mp3'")
     db._conn.close()
     dry = migrate_database(db_path, apply=False)
-    assert dry["eligible_candidates"] == 1
+    assert dry["profile_compatible_not_verified"] == 1
     assert dry["backup"] is None
 
     applied = migrate_database(db_path, apply=True)
