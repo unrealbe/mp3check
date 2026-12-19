@@ -46,14 +46,18 @@ def test_parallel_scan_runs_multiple_analyzers_but_keeps_database_writes_on_coor
     all_workers_started = threading.Barrier(3)
     analysis_threads = set()
     database_threads = []
+    calls = 0
 
     def analyze(path):
-        nonlocal active, maximum_active
+        nonlocal active, maximum_active, calls
         with lock:
+            calls += 1
+            call_number = calls
             active += 1
             maximum_active = max(maximum_active, active)
             analysis_threads.add(threading.current_thread().name)
-        all_workers_started.wait(timeout=5)
+        if call_number <= 3:
+            all_workers_started.wait(timeout=5)
         time.sleep(0.06)
         with lock:
             active -= 1
