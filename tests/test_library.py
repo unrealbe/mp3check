@@ -1790,3 +1790,34 @@ def test_spectral_profile_confidence_is_persisted_and_returned_in_library_rows(t
     listed, total = db.list_files(with_result=True)
     assert total == 1
     assert listed[0]["spectral_profile_confidence"] == "low"
+
+
+
+def test_migration_marks_existing_spectral_profiles_as_confidence_unknown(tmp_path):
+    from app.library.database import Database
+
+    path = tmp_path / "legacy.db"
+    db = Database(path)
+    db.save_result(
+        "/music/legacy.mp3", 1234, 5678, "v1",
+        {
+            "status": "inconclusive",
+            "claimed_kbps": 256,
+            "estimated_kbps": None,
+            "spectral_profile_kbps": 256,
+            "spectral_profile_confidence": "high",
+            "cutoff_hz": 19_400,
+            "codec": "mp3",
+            "vbr": None,
+            "sample_rate": 44_100,
+            "duration": 97.9,
+            "findings": [],
+        },
+    )
+    db._conn.execute("ALTER TABLE files DROP COLUMN spectral_profile_confidence")
+    db._conn.commit()
+    db._conn.close()
+
+    migrated = Database(path)
+    assert migrated.get(1)["spectral_profile_kbps"] == 256
+    assert migrated.get(1)["spectral_profile_confidence"] == "unknown"
