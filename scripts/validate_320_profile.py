@@ -24,7 +24,6 @@ LIMITS: synthetic sources, LAME only, 44.1 kHz. This checks the engine against
 known construction; it does not replace validation on real music.
 """
 import argparse
-import inspect
 import shutil
 import subprocess
 import sys
@@ -36,7 +35,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import main  # noqa: E402
-from app.analysis import analyze_segments, assess_file  # noqa: E402
 
 SR = 44100
 
@@ -81,22 +79,10 @@ def source(seed, bright, tilt, duration):
     return x / (np.max(np.abs(x)) + 1e-9)
 
 
-def decode_audio(path, info):
-    """Call main.decode with whichever signature this checkout has.
-
-    Newer code (distributed sampling) needs the track duration; older code does
-    not. Probing the signature keeps this script usable on both.
-    """
-    if "duration" in inspect.signature(main.decode).parameters:
-        return main.decode(str(path), info["sample_rate"], info.get("duration"))
-    return main.decode(str(path), info["sample_rate"])
-
-
 def measure(path):
-    info = main.probe(str(path))
-    spectrum = main.stft_db(decode_audio(path, info))
-    m = analyze_segments(spectrum, info["sample_rate"], main.HOP, main.N_FFT)
-    return info, m, assess_file(info, m)
+    """Run the exact production analysis pipeline used by the application."""
+    info, _, measurements, assessment = main._analyze_core(str(path))
+    return info, measurements, assessment
 
 
 def encode(wav, out, kbps, encoder, lowpass=None):
@@ -115,6 +101,9 @@ def main_cli():
     ap.add_argument("--duration", type=int, default=60, help="seconds per source, at most main.MAX_SECONDS")
     ap.add_argument("--keep", help="keep generated files in this directory")
     args = ap.parse_args()
+    if args.sources < 1:
+        print("--sources must be at least 1", file=sys.stderr)
+        return 2
     if not 20 <= args.duration <= main.MAX_SECONDS:
         print(f"--duration must be between 20 and {main.MAX_SECONDS}", file=sys.stderr)
         return 2
@@ -123,73 +112,75 @@ def main_cli():
             print(f"{tool} not found on PATH", file=sys.stderr)
             return 2
     work = Path(args.keep) if args.keep else Path(tempfile.mkdtemp(prefix="mp3check_val_"))
-    work.mkdir(parents=True, exist_ok=True)
-    rng = np.random.default_rng(7)
-    filters = [None, None, 20000, 20300, 19900, 21000]
-    fails, rows, info_rows = [], [], []
-    print(f"{'file':38}{'claim':>6}{'cutoff':>8}{'spr':>5}{'est':>5}  status")
-    for i in range(args.sources):
-        bright, tilt = float(rng.uniform(0.1, 1.2)), float(rng.uniform(0.4, 1.8))
-        fc = filters[i % len(filters)]
-        x = source(100 + i, bright, tilt, args.duration)
-        if fc:
-            x = brickwall(x, fc)
-        wav = work / f"s{i}.wav"
-        write_wav(wav, x)
-        for encoder in ("lame", "lame7", "ffmpeg"):
-            if encoder != "lame" and i % 2:   # keep runtime reasonable
-                continue
-            for kbps in (192, 224, 256, 320):
-                mp3 = work / f"s{i}_{encoder}_{kbps}.mp3"
-                encode(wav, mp3, kbps, encoder)
-                _, m, a = measure(mp3)
-                label = f"s{i}(lp{fc or 'none'})_{encoder}_real{kbps}"
-                print(f"{label:38}{kbps:>6}{str(m['cutoff_hz']):>8}{str(m['cutoff_spread_hz']):>5}{str(a['estimated_kbps']):>5}  {a['status']}")
-                if a["status"] == "likely_transcoded":
-                    fails.append(f"{label}: genuine file flagged")
-                if kbps != 224 and a["status"] != "consistent":
-                    fails.append(f"{label}: genuine {kbps} is {a['status']}")
-                if kbps in (192, 224, 256) and encoder == "lame":
-                    # transcode this lower-bitrate file to 320
-                    dec = work / "t.wav"
-                    run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(mp3), str(dec)])
-                    fake = work / f"s{i}_{encoder}_fake{kbps}_320.mp3"
-                    encode(dec, fake, 320, "lame")
-                    _, m, a = measure(fake)
-                    label = f"s{i}(lp{fc or 'none'})_{encoder}_fake{kbps}to320"
-                    print(f"{label:38}{320:>6}{str(m['cutoff_hz']):>8}{str(m['cutoff_spread_hz']):>5}{str(a['estimated_kbps']):>5}  {a['status']}")
-                    if a["status"] != "likely_transcoded":
-                        fails.append(f"{label}: transcode is {a['status']}")
-    # Case B: 256 kbps source with a high lowpass, transcoded to 320.
-    print("\ncase B (known limitation): 256 kbps source with --lowpass, transcoded to 320")
-    wav = work / "s0.wav"
-    _, genuine, _ = measure(work / "s0_lame_320.mp3")
-    for lp in ("20.0", "20.3"):
-        src = work / f"lp{lp}_256.mp3"
-        encode(wav, src, 256, "lame", lowpass=lp)
-        dec = work / "t.wav"
-        run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(src), str(dec)])
-        fake = work / f"lp{lp}_fake_320.mp3"
-        encode(dec, fake, 320, "lame")
-        _, m, a = measure(fake)
-        delta = abs((m["cutoff_hz"] or 0) - (genuine["cutoff_hz"] or 0))
-        print(f"  lowpass {lp}: cutoff {m['cutoff_hz']} vs genuine 320 {genuine['cutoff_hz']} "
-              f"(delta {delta} Hz) -> {a['status']} (est {a['estimated_kbps']})")
-        if delta > 50:
-            fails.append(f"case B lowpass {lp}: cutoff differs {delta} Hz from a genuine 320; "
-                         "the 'undetectable from the cutoff' statement no longer holds")
-        if a["status"] == "likely_transcoded":
-            print("  NOTICE: this limitation is now detected; update README and tests.")
-    print()
-    if fails:
-        print(f"{len(fails)} check(s) failed:")
-        for f in fails:
-            print("  -", f)
-        return 1
-    print("all hard checks passed")
-    if not args.keep:
-        shutil.rmtree(work, ignore_errors=True)
-    return 0
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        rng = np.random.default_rng(7)
+        filters = [None, None, 20000, 20300, 19900, 21000]
+        fails, rows, info_rows = [], [], []
+        print(f"{'file':38}{'claim':>6}{'cutoff':>8}{'spr':>5}{'est':>5}  status")
+        for i in range(args.sources):
+            bright, tilt = float(rng.uniform(0.1, 1.2)), float(rng.uniform(0.4, 1.8))
+            fc = filters[i % len(filters)]
+            x = source(100 + i, bright, tilt, args.duration)
+            if fc:
+                x = brickwall(x, fc)
+            wav = work / f"s{i}.wav"
+            write_wav(wav, x)
+            for encoder in ("lame", "lame7", "ffmpeg"):
+                if encoder != "lame" and i % 2:   # keep runtime reasonable
+                    continue
+                for kbps in (192, 224, 256, 320):
+                    mp3 = work / f"s{i}_{encoder}_{kbps}.mp3"
+                    encode(wav, mp3, kbps, encoder)
+                    _, m, a = measure(mp3)
+                    label = f"s{i}(lp{fc or 'none'})_{encoder}_real{kbps}"
+                    print(f"{label:38}{kbps:>6}{str(m['cutoff_hz']):>8}{str(m['cutoff_spread_hz']):>5}{str(a['estimated_kbps']):>5}  {a['status']}")
+                    if a["status"] == "likely_transcoded":
+                        fails.append(f"{label}: genuine file flagged")
+                    if kbps != 224 and a["status"] != "consistent":
+                        fails.append(f"{label}: genuine {kbps} is {a['status']}")
+                    if kbps in (192, 224, 256) and encoder == "lame":
+                        # transcode this lower-bitrate file to 320
+                        dec = work / "t.wav"
+                        run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(mp3), str(dec)])
+                        fake = work / f"s{i}_{encoder}_fake{kbps}_320.mp3"
+                        encode(dec, fake, 320, "lame")
+                        _, m, a = measure(fake)
+                        label = f"s{i}(lp{fc or 'none'})_{encoder}_fake{kbps}to320"
+                        print(f"{label:38}{320:>6}{str(m['cutoff_hz']):>8}{str(m['cutoff_spread_hz']):>5}{str(a['estimated_kbps']):>5}  {a['status']}")
+                        if a["status"] != "likely_transcoded":
+                            fails.append(f"{label}: transcode is {a['status']}")
+        # Case B: 256 kbps source with a high lowpass, transcoded to 320.
+        print("\ncase B (known limitation): 256 kbps source with --lowpass, transcoded to 320")
+        wav = work / "s0.wav"
+        _, genuine, _ = measure(work / "s0_lame_320.mp3")
+        for lp in ("20.0", "20.3"):
+            src = work / f"lp{lp}_256.mp3"
+            encode(wav, src, 256, "lame", lowpass=lp)
+            dec = work / "t.wav"
+            run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(src), str(dec)])
+            fake = work / f"lp{lp}_fake_320.mp3"
+            encode(dec, fake, 320, "lame")
+            _, m, a = measure(fake)
+            delta = abs((m["cutoff_hz"] or 0) - (genuine["cutoff_hz"] or 0))
+            print(f"  lowpass {lp}: cutoff {m['cutoff_hz']} vs genuine 320 {genuine['cutoff_hz']} "
+                  f"(delta {delta} Hz) -> {a['status']} (est {a['estimated_kbps']})")
+            if delta > 50:
+                fails.append(f"case B lowpass {lp}: cutoff differs {delta} Hz from a genuine 320; "
+                             "the 'undetectable from the cutoff' statement no longer holds")
+            if a["status"] == "likely_transcoded":
+                print("  NOTICE: this limitation is now detected; update README and tests.")
+        print()
+        if fails:
+            print(f"{len(fails)} check(s) failed:")
+            for f in fails:
+                print("  -", f)
+            return 1
+        print("all hard checks passed")
+        return 0
+    finally:
+        if not args.keep:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":
