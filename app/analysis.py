@@ -723,7 +723,7 @@ def assess_file(info: dict, measurements: dict) -> dict:
         detail = (
             f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
             f"{profile} kbps LAME CBR reference. Encoding mode is unknown; "
-            "this is a reference indication, not a recovered source bitrate."
+            "this is a reference indication, not a recovered source bitrate and not proof of a transcode."
         )
     else:
         detail = (
