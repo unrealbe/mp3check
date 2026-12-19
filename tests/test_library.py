@@ -132,7 +132,7 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
                             (untouched_path,))[0]
         assert untouched["status"] == "inconclusive"
         assert untouched["compatibility_override"] == 0
-    assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 3
+    assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 5
     assert migrate_database(db_path, apply=True)["profile_compatible_not_verified"] == 0
 
 
@@ -167,6 +167,22 @@ def test_compatibility_marker_leaves_row_outdated_but_hides_manual_review(client
     library.db.save_result(path, 1, 1, "v1", {**result, "status": "consistent"}, ANALYZER_REVISION)
     refreshed = library.db.get(file_id)
     assert refreshed["compatibility_override"] == 0
+
+
+def test_legacy_backfill_requires_distributed_sampling_for_long_tracks():
+    from scripts.backfill_legacy_320 import _has_current_sampling_coverage
+
+    assert not _has_current_sampling_coverage({"duration": 600.0})
+    windows = [
+        {"start_seconds": start, "end_seconds": min(600.0, start + 20.0)}
+        for start in (0.0, 116.0, 232.0, 348.0, 464.0, 580.0)
+    ]
+    assert _has_current_sampling_coverage({"duration": 600.0, "sampled_windows": windows})
+    assert not _has_current_sampling_coverage({
+        "duration": 600.0,
+        "sampled_windows": [dict(windows[0]), *windows[1:-1],
+                            {"start_seconds": 500.0, "end_seconds": 520.0}],
+    })
 
 
 def test_backfill_script_supports_direct_docker_invocation():
