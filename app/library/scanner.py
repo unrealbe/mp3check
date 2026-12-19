@@ -342,7 +342,7 @@ class ScanManager:
                                                    "File changed during analysis; retry on next scan.")
                                 self._inc("errors")
                             else:
-                                self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result)
+                                self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result, ANALYZER_REVISION)
                                 self._inc("analyzed")
                         except FileNotFoundError as exc:
                             # A missing analyzer executable also raises FileNotFoundError.
