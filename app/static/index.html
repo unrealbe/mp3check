@@ -299,7 +299,7 @@ function libRenderScan(scan){
  const eta=scan.eta_seconds==null?'ETA unavailable':scan.eta_seconds===0?'Almost complete':'ETA '+libFormatEta(scan.eta_seconds);
  const scanLabel=scan.mode==='lossless'?'Analyzing lossless ':'Scanning ';
  const preparing=scan.mode==='lossless'?'Preparing lossless analysis':'Preparing scan';
- $('lib-progress-text').textContent=running?(scan.current?scanLabel+scan.current+' · '+(scan.percent??pct)+'% · '+done+' / '+total+' · '+(scan.files_per_second||'—')+' files/s · '+eta+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):preparing+' · discovered '+total+' files…'):resumable?'Paused at '+(scan.percent??pct)+'% · '+done+' / '+total+' · '+(scan.analyzed||0)+' analysed · Resume to continue.':'';
+ $('lib-progress-text').textContent=running?(scan.current?(scan.phase?scan.phase+' · ':'')+scanLabel+scan.current+' · '+(scan.percent??pct)+'% · '+done+' / '+total+' · '+(scan.files_per_second||'—')+' files/s · '+eta+' · analysed '+(scan.analyzed||0)+' · skipped '+(scan.skipped||0)+' · errors '+(scan.errors||0):preparing+' · discovered '+total+' files…'):resumable?'Paused at '+(scan.percent??pct)+'% · '+done+' / '+total+' · '+(scan.analyzed||0)+' analysed · Resume to continue.':'';
  if(running){$('lib-message').textContent='Scan in progress. You can leave this page open; progress is saved in the database.'}
  else if(resumable){$('lib-message').textContent='Scan '+scan.state+'. Progress is saved; resume continues from the saved checkpoints.'}
  else if(scan.state&&scan.state!=='idle'){$('lib-message').textContent='Scan '+scan.state+' · '+(scan.analyzed||0)+' analysed · '+(scan.skipped||0)+' skipped · '+(scan.errors||0)+' errors · '+(scan.removed||0)+' missing records removed.'}
