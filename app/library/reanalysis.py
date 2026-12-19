@@ -5,7 +5,7 @@ import threading
 from pathlib import Path
 from datetime import datetime, timezone
 
-from app.library.scanner import ScanBusy, ScanError, iter_audio_files
+from app.library.scanner import ANALYZER_REVISION, ScanBusy, ScanError, iter_audio_files
 
 
 def _now():
@@ -193,7 +193,7 @@ class ReanalysisManager:
                             continue
                         result["filename"] = Path(item["path"]).name
                         self.db.save_result(str(resolved), before.st_size, before.st_mtime_ns,
-                                            self.version_fn(), result)
+                                            self.version_fn(), result, ANALYZER_REVISION)
                         outcome = "success"
                     finally:
                         os.close(fd)
