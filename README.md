@@ -262,6 +262,8 @@ python scripts/evaluate_testset.py [outdir]
 
 The evaluator checks only file types with explicit expectations; an arbitrary source FLAC is not assumed to have no spectral cutoff.
 
+`scripts/validate_320_profile.py` (needs `lame` and `ffmpeg`) rebuilds synthetic sources, encodes genuine 192/224/256/320 files and 192/224/256 → 320 transcodes, and checks the current engine, including the 320 compatibility exception. It uses synthetic LAME-only material at 44.1 kHz, so it guards against regressions but is not validation on real music. A 256 kbps source made with a lowpass of 20 kHz or higher has the same cutoff as a genuine 320 kbps file; this cannot be detected from the cutoff alone.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

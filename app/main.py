@@ -161,6 +161,28 @@ def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
     except OSError:
         return []
 
+def _mp3_first_frame(data):
+    """Find the first valid frame header in data.
+
+    Returns (offset, parsed_header, marker) where marker is b"Xing" or
+    b"Info" when that frame is the encoder's metadata frame, else None.
+    Returns None when no valid header is present.
+    """
+    for i in range(max(0, len(data) - 3)):
+        header = data[i:i + 4]
+        parsed = _mp3_frame_header(header)
+        if parsed is None:
+            continue
+        protection_absent = header[1] & 0x01
+        channel_mode = (header[3] >> 6) & 0x03
+        mono = channel_mode == 0x03
+        side_info = (17 if mono else 32) if parsed["version"] == 1 else (9 if mono else 17)
+        marker_offset = i + 4 + (0 if protection_absent else 2) + side_info
+        candidate = data[marker_offset:marker_offset + 4]
+        return i, parsed, (candidate if candidate in (b"Xing", b"Info") else None)
+    return None
+
+
 def mp3_is_vbr(path):
     """Return True for VBR, False for CBR, or None when frame evidence is insufficient.
 
@@ -186,21 +208,8 @@ def mp3_is_vbr(path):
     except OSError:
         return None
 
-    marker = None
-    for i in range(max(0, len(data) - 3)):
-        header = data[i:i + 4]
-        parsed = _mp3_frame_header(header)
-        if parsed is None:
-            continue
-        protection_absent = header[1] & 0x01
-        channel_mode = (header[3] >> 6) & 0x03
-        mono = channel_mode == 0x03
-        side_info = (17 if mono else 32) if parsed["version"] == 1 else (9 if mono else 17)
-        marker_offset = i + 4 + (0 if protection_absent else 2) + side_info
-        candidate = data[marker_offset:marker_offset + 4]
-        if candidate in (b"Xing", b"Info"):
-            marker = candidate
-        break
+    first = _mp3_first_frame(data)
+    marker = first[2] if first else None
 
     if marker == b"Xing":
         return True
@@ -269,6 +278,16 @@ def mp3_audio_bytes(path):
                     extra_header = 32 if flags & (1 << 31) else 0
                     if tag_size >= 32 and tag_size + extra_header <= end - start:
                         end -= tag_size + extra_header
+            # The Xing/Info frame is encoder metadata, not audio. Counting it
+            # inflates the reported bitrate by about one frame per file, which
+            # is 0.5 kbps on a 15 s 320 kbps file and made it read as 321.
+            if end > start:
+                f.seek(start)
+                first = _mp3_first_frame(f.read(min(8192, end - start)))
+                if first and first[2]:
+                    skipped = first[0] + first[1]["frame_length"]
+                    if start + skipped < end:
+                        start += skipped
     except OSError:
         return None
     return end - start if end > start else None

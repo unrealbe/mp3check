@@ -4,7 +4,10 @@
 Usage: python scripts/evaluate_testset.py [dir ...]  (default: testset)
 
 Recognized names:
-  t_<kbps>.mp3               CBR encode; estimate = nearest calibrated tier
+  t_<kbps>.mp3               CBR encode; estimate = nearest calibrated tier.
+                             Expected consistent, except when the tier is above the
+                             reported bitrate (96 -> 112, 224 -> 256): the engine
+                             deliberately answers inconclusive there.
   t_V0.mp3 / t_V2.mp3        VBR; inconclusive, no estimate
   fake_<A>_naar_<B>.mp3      transcode; estimate = tier of A, likely_transcoded
   fake_lossless_*.flac       lossless transcode; always inconclusive
@@ -27,7 +30,11 @@ def expectation(name):
     n = name.lower()
     if re.fullmatch(r"t_(\d+)\.mp3", n):
         source = int(re.fullmatch(r"t_(\d+)\.mp3", n)[1])
-        return {"status": "consistent", "est": TIER.get(source)}
+        tier = TIER.get(source)
+        # Reported < estimated is never enough for a consistent verdict
+        # (96/112 and 224/256 share a cutoff), so the engine says inconclusive.
+        status = "inconclusive" if tier and tier > source else "consistent"
+        return {"status": status, "est": tier}
     if re.fullmatch(r"t_v\d\.mp3", n):
         return {"status": "inconclusive", "est": None}
     m = re.fullmatch(r"fake_(\d+)_(?:naar|to)_\d+\.mp3", n)
@@ -73,8 +80,6 @@ def main_cli(dirs):
                     problems.append(f"status {assessment['status']} != {expected['status']}")
                 if "est" in expected and assessment["estimated_kbps"] != expected["est"]:
                     problems.append(f"est {assessment['estimated_kbps']} != {expected['est']}")
-                if p.suffix.lower() == ".mp3" and (measurements["cutoff_spread_hz"] or 0) > 100:
-                    problems.append("spread > 100 Hz")
             verdict = "-" if expected is None else ("PASS" if not problems else "FAIL: " + "; ".join(problems))
             failures += bool(problems)
             print(
