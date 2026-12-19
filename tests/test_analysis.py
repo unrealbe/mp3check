@@ -505,3 +505,62 @@ def test_distributed_sampling_coverage_is_explained_in_assessment():
     assert coverage["label"] == "Distributed samples across the full track"
     assert "analysed 6 windows" in coverage["detail"]
     assert "382.3–402.3s" in coverage["detail"]
+
+
+
+def test_partial_unknown_mode_mp3_always_gets_low_confidence_spectral_indication():
+    measurements = {
+        "cutoff_hz": 20_200,
+        "cutoff_stable": False,
+        "valid_segment_count": 2,
+        "total_segment_count": 6,
+        "valid_segment_ratio": 1 / 3,
+        "cutoff_spread_hz": 44,
+    }
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": None, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 320
+    assert result["spectral_profile_confidence"] == "low"
+    finding = next(x for x in result["findings"] if x["key"] == "spectral_profile_indication")
+    assert "approximately 320 kbps" in finding["label"]
+    assert "not a recovered source bitrate" in finding["detail"]
+
+
+def test_vbr_mp3_gets_cbr_equivalent_spectral_indication_without_source_estimate():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 204, "vbr": True, "sample_rate": 44_100},
+        _mp3_measurements(18_600),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 192
+    assert result["spectral_profile_confidence"] == "high"
+    finding = next(x for x in result["findings"] if x["key"] == "spectral_profile_indication")
+    assert "CBR-equivalent" in finding["detail"]
+    assert "VBR preset bitrate cannot be inferred" in finding["detail"]
+
+
+def test_unstable_cbr_mp3_keeps_spectral_tier_separate_from_verdict_estimate():
+    measurements = _mp3_measurements(20_100)
+    measurements.update({"cutoff_stable": False, "valid_segment_ratio": 0.5, "cutoff_spread_hz": 668})
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 256, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 320
+    assert result["spectral_profile_confidence"] == "low"
+
+
+def test_spectral_profile_confidence_is_high_only_for_repeatable_full_coverage():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        _mp3_measurements(18_750),
+    )
+    assert result["spectral_profile_kbps"] == 192
+    assert result["spectral_profile_confidence"] == "high"
