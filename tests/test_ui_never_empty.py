@@ -66,7 +66,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
     result = _run_ui_helpers(payload)
     assert result == {
         "noProfile": "no bitrate profile · cutoff 16.0 kHz",
-        "noCliff": "no bitrate profile · no clear cutoff",
+        "noCliff": "No clear cutoff · best guess: no obvious low-bitrate signature",
         "lossless": "lossless · cutoff 16.0 kHz",
         "error": "not analysed",
         "estimate": "~192 kbps estimate",
