@@ -457,6 +457,7 @@ class Decoded(NamedTuple):
     decoded_seconds: Optional[float] = None
     skipped_windows: tuple = ()
     stopped_at_seconds: Optional[float] = None
+    decode_interrupted: bool = False
 
 
 def decoded_duration(path):
@@ -465,8 +466,10 @@ def decoded_duration(path):
         r = subprocess.run(
             ["ffmpeg", "-nostdin", "-v", "error", "-stats", "-i", path, "-f", "null", "-"],
             capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        return None
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            504, f"FFmpeg duration probe timed out after {FFMPEG_TIMEOUT_SECONDS:g} seconds"
+        ) from exc
     complete = r.returncode == 0
     if r.returncode and not (
         r.returncode == FFMPEG_EXIT_ERROR_RATE and b"Decode error rate" in r.stderr
@@ -486,8 +489,10 @@ def _decode_window(path, sr, start, seconds):
             ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", path,
              "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
             capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        return None
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            504, f"FFmpeg sample-window decode timed out after {FFMPEG_TIMEOUT_SECONDS:g} seconds"
+        ) from exc
     if r.returncode:
         return None
     return np.frombuffer(r.stdout, dtype=np.float32)
@@ -519,8 +524,10 @@ def _decode_prefix_tolerantly(path, sr):
             ["ffmpeg", "-v", "error", "-max_error_rate", "1", "-t", str(MAX_SECONDS),
              "-i", path, "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
             capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        return None
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            504, f"FFmpeg tolerant decode timed out after {FFMPEG_TIMEOUT_SECONDS:g} seconds"
+        ) from exc
     if r.returncode:
         return None
     x = np.frombuffer(r.stdout, dtype=np.float32)
@@ -538,13 +545,15 @@ def _decode_for_analysis(path, info):
     try:
         x = decode(path, sr, duration)
     except HTTPException as exc:
+        if exc.status_code == 504:
+            raise
         failure = exc
     if not windows:
         if failure is not None:
             # For short files, a tolerant prefix can survive isolated damaged frames.
             fallback = _decode_prefix_tolerantly(path, sr) if duration and duration >= MIN_FALLBACK_SECONDS else None
             if fallback is not None:
-                return fallback
+                return fallback._replace(decode_interrupted=True)
             raise failure
         return Decoded(x, windows)
 
@@ -568,11 +577,26 @@ def _decode_for_analysis(path, info):
                 if len(retry) >= 0.9 * corrected_requested:
                     return Decoded(retry, corrected, measured_seconds)
             except HTTPException as exc:
+                if exc.status_code == 504:
+                    raise
                 failure = failure or exc
             result = _decode_windows_individually(path, sr, corrected)
             if result is not None:
                 return result._replace(decoded_seconds=measured_seconds)
         else:
+            # The confirmed decodable duration is now a short track. Decode
+            # that complete prefix normally; the 80-second damaged-prefix
+            # fallback is not appropriate for a clean, shorter EOF.
+            try:
+                retry = decode(path, sr, measured_seconds)
+            except HTTPException as exc:
+                if exc.status_code == 504:
+                    raise
+                failure = failure or exc
+            else:
+                expected = min(float(measured_seconds), MAX_SECONDS) * sr
+                if len(retry) >= max(N_FFT * 4, 0.9 * expected):
+                    return Decoded(retry, [], measured_seconds)
             fallback = _decode_prefix_tolerantly(path, sr)
             if fallback is not None:
                 return fallback._replace(decoded_seconds=measured_seconds)
@@ -590,7 +614,10 @@ def _decode_for_analysis(path, info):
     if measured_seconds is not None and measured_seconds < MAX_SECONDS:
         fallback = _decode_prefix_tolerantly(path, sr)
         if fallback is not None:
-            return fallback._replace(stopped_at_seconds=measured_seconds if not complete else None)
+            return fallback._replace(
+                stopped_at_seconds=measured_seconds if not complete else None,
+                decode_interrupted=not complete,
+            )
 
     if failure is not None:
         raise failure
@@ -607,6 +634,8 @@ def _analyze_core(path):
         measurements["decoded_duration_seconds"] = round(decoded.decoded_seconds, 1)
     if decoded.stopped_at_seconds is not None:
         measurements["decode_stopped_at_seconds"] = round(decoded.stopped_at_seconds, 1)
+    if decoded.decode_interrupted:
+        measurements["decode_interrupted"] = True
     if decoded.skipped_windows:
         measurements["skipped_windows"] = [
             {"start_seconds": round(start, 3), "end_seconds": round(end, 3)}
