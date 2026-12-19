@@ -151,6 +151,29 @@ def estimate_mp3_bitrate(cutoff_hz: float | None) -> int | None:
     return 320
 
 
+def is_high_320_compatible(info: dict, measurements: dict) -> bool:
+    """Match the narrow, exceptionally stable 320 kbps compatibility rule."""
+    cutoff = measurements.get("cutoff_hz")
+    spread = measurements.get("cutoff_spread_hz")
+    try:
+        sample_rate = int(info.get("sample_rate") or 0)
+    except (TypeError, ValueError):
+        sample_rate = 0
+    return bool(
+        str(info.get("codec", "")).lower() == "mp3"
+        and not info.get("lossless", False)
+        and info.get("vbr") is False
+        and sample_rate in CALIBRATED_SAMPLE_RATES
+        and info.get("claimed_kbps") == 320
+        and cutoff is not None
+        and cutoff >= 19_850
+        and measurements.get("cutoff_stable") is True
+        and measurements.get("valid_segment_ratio", 0) >= 0.9
+        and spread is not None
+        and spread <= 100
+    )
+
+
 def assess_file(info: dict, measurements: dict) -> dict:
     """Turn measurements into a cautious assessment with explicit evidence."""
     codec = str(info.get("codec", "")).lower()
@@ -452,12 +475,7 @@ def assess_file(info: dict, measurements: dict) -> dict:
     # the 320 kbps calibration sample than to 256 kbps. Accept this only when
     # the cliff is exceptionally repeatable across the sampled audio. This
     # is compatibility evidence, not proof of encoding history.
-    high_320_compatibility = (
-        claimed == 320
-        and cutoff >= 19_850
-        and measurements.get("valid_segment_ratio", 0) >= 0.9
-        and measurements.get("cutoff_spread_hz", float("inf")) <= 100
-    )
+    high_320_compatibility = is_high_320_compatible(info, measurements)
     if high_320_compatibility:
         findings.append({
             "key": "high_bitrate_spectral_compatibility",
