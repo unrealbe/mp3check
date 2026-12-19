@@ -47,11 +47,14 @@ def test_next_folder_follows_the_decided_one_not_the_first():
     assert res[4]["allSkipped"] is True and res[7]["allSkipped"] is False
 
 
-def test_review_navigation_controls_live_with_folder_bulk_actions():
+def test_review_navigation_controls_are_independent_of_folder_selection():
     html = HTML.read_text(encoding="utf-8")
     actions = html.split('<div id="lib-folder-actions"', 1)[1].split("</div>", 1)[0]
+    navigation = html.split('<div id="lib-review-navigation-controls"', 1)[1].split("</div>", 1)[0]
     queue = html.split('<div class="lib-review-queue-controls">', 1)[1].split("</div>", 1)[0]
     for control_id in ("lib-prev-review-folder-nav", "lib-next-review-folder-nav", "lib-undo-review-decision"):
-        assert f'id="{control_id}"' in actions
+        assert f'id="{control_id}"' not in actions
+        assert f'id="{control_id}"' in navigation
         assert f'id="{control_id}"' not in queue
     assert 'id="lib-auto-advance"' in queue
+    assert "$('lib-review-navigation-controls').hidden=" in html
