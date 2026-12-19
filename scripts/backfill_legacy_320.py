@@ -140,13 +140,36 @@ def _candidate_rows(connection: sqlite3.Connection, current_version: str):
     ).fetchall()
 
 
+def _assess_candidates(rows):
+    candidates = []
+    skipped_invalid = 0
+    for row in rows:
+        try:
+            stored = json.loads(row["result_json"] or "")
+        except (TypeError, json.JSONDecodeError):
+            skipped_invalid += 1
+            continue
+        if not isinstance(stored, dict):
+            skipped_invalid += 1
+            continue
+        assessment = _assessment_from_stored_result(stored)
+        if not assessment or assessment.get("status") != "consistent":
+            skipped_invalid += 1
+            continue
+        # This is only a triage marker. Do not rewrite the old verdict,
+        # estimate, evidence JSON, or analyzer provenance.
+        candidates.append((row, assessment))
+    return candidates, skipped_invalid
+
 def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
     path = Path(db_path)
     if not path.is_file():
         raise FileNotFoundError(f"Database not found: {path}")
 
-    # Dry-run is genuinely read-only. Apply mode takes a SQLite-consistent
-    # backup, then reserves the writer before selecting any candidate rows.
+    # Dry-run is genuinely read-only. In apply mode, identify eligible rows
+    # and take the snapshot before opening a write transaction. Then acquire
+    # the writer reservation and reselect candidates: any manual review that
+    # lands between the snapshot and BEGIN IMMEDIATE is therefore protected.
     if apply:
         connection = sqlite3.connect(str(path))
     else:
@@ -170,29 +193,15 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
         current_version = analyzer_version()
         backup = None
         if apply:
+            preflight_rows = _candidate_rows(connection, current_version)
+            preflight_candidates, _ = _assess_candidates(preflight_rows)
+            if preflight_candidates:
+                backup = str(_backup_database(connection, path))
             connection.execute("BEGIN IMMEDIATE")
 
         try:
             rows = _candidate_rows(connection, current_version)
-            candidates = []
-            skipped_invalid = 0
-            for row in rows:
-                try:
-                    stored = json.loads(row["result_json"] or "")
-                except (TypeError, json.JSONDecodeError):
-                    skipped_invalid += 1
-                    continue
-                if not isinstance(stored, dict):
-                    skipped_invalid += 1
-                    continue
-                assessment = _assessment_from_stored_result(stored)
-                if not assessment or assessment.get("status") != "consistent":
-                    skipped_invalid += 1
-                    continue
-                # This is only a triage marker. Do not rewrite the old verdict,
-                # estimate, evidence JSON, or analyzer provenance.
-                candidates.append((row, assessment))
-
+            candidates, skipped_invalid = _assess_candidates(rows)
             report = {
                 "database": str(path),
                 "mode": "apply" if apply else "dry-run",
@@ -209,10 +218,6 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
             }
             if not apply:
                 return report
-
-            if candidates:
-                backup = str(_backup_database(connection, path))
-                report["backup"] = backup
 
             changed = 0
             for row, assessment in candidates:
@@ -255,7 +260,6 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
             raise
     finally:
         connection.close()
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

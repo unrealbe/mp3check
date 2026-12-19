@@ -144,7 +144,9 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
         assert untouched["status"] == "inconclusive"
         assert untouched["compatibility_override"] == 0
     assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 5
-    assert migrate_database(db_path, apply=True)["profile_compatible_not_verified"] == 0
+    empty_apply = migrate_database(db_path, apply=True)
+    assert empty_apply["profile_compatible_not_verified"] == 0
+    assert empty_apply["backup"] is None
 
 
 def test_compatibility_marker_leaves_row_outdated_and_allows_individual_reanalysis(client, library):
@@ -162,6 +164,7 @@ def test_compatibility_marker_leaves_row_outdated_and_allows_individual_reanalys
     assert library.db.outdated_count("v1", revision=ANALYZER_REVISION) == 1
     outdated = library.db.outdated_files("v1", revision=ANALYZER_REVISION)
     assert any(row["path"] == path for row in outdated)
+    file_id = library.db._all("SELECT id FROM files WHERE path=?", (path,))[0]["id"]
     assert library.db.accept_file(file_id, "not_a_transcode") is False
 
     folders = library.db.folder_children(str(library.root) + "/", "v1", ANALYZER_REVISION)
