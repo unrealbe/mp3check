@@ -173,16 +173,16 @@ To avoid applying weaker historical sampling to long tracks, the script only acc
 
 Marked rows remain **outdated and eligible for manual reanalysis**. This is intentional: the marker removes them from the manual *review* queue, not from the fresh-analysis queue. A successful fresh analysis clears the marker automatically. `ANALYZER_REVISION` remains 14; this migration does not trigger a full-library rescan.
 
-After updating the container to an image containing this script, first run a dry-run:
+After updating the container to an image containing this script, open a terminal in the container (or replace the placeholder below with its actual Docker container name) and first run a dry-run:
 
 ```bash
-docker compose exec mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db
+docker exec -it <mp3check-container-name> python /srv/scripts/backfill_legacy_320.py --db /data/mp3check.db
 ```
 
 Review the count, sample paths, and interpretation. To apply, run:
 
 ```bash
-docker compose exec mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db --apply
+docker exec -it <mp3check-container-name> python /srv/scripts/backfill_legacy_320.py --db /data/mp3check.db --apply
 ```
 
 The script creates a SQLite-consistent backup before writing. It is idempotent and only sets the separate compatibility marker on stale, unreviewed, explicitly CBR 44.1 kHz MP3 results that pass the current compatibility assessment and sampling-coverage requirements. VBR, unknown-mode, manually reviewed, incomplete, unsafe long-track samples, and non-MP3 results are left untouched. The database is the only thing modified; audio files are never opened or changed. The backup is retained alongside the database.
