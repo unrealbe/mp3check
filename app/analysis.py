@@ -74,18 +74,35 @@ def _segment_cutoff(segment: np.ndarray, sample_rate: int, n_fft: int) -> float 
     window = max(1, int(round(CLIFF_WINDOW_HZ / bin_hz)))
     sustain = max(1, int(round(SUSTAIN_CHECK_HZ / bin_hz)))
     min_sustain = max(1, int(round(MIN_SUSTAIN_HZ / bin_hz)))
-    for i in np.where((freqs >= SEARCH_START_HZ) & (freqs < MAX_CLIFF_HZ))[0]:
-        if i + window >= len(profile):
-            break
-        if profile[i] - profile[i + window] < CLIFF_DB:
-            continue
-        tail = profile[i + window : i + window + sustain]
-        if len(tail) < min_sustain or np.any(tail > profile[i] - 0.8 * CLIFF_DB):
-            continue
-        midpoint = (profile[i] + profile[i + window]) / 2
-        j = i + int(np.argmax(profile[i : i + window + 1] <= midpoint))
-        return float(freqs[j]) if freqs[j] < MAX_CLIFF_HZ else None
-    return None
+
+    # Evaluate all possible cliff starts in NumPy. Padding preserves the
+    # original partial-tail behavior near Nyquist.
+    starts = np.flatnonzero(
+        (freqs >= SEARCH_START_HZ) & (freqs < MAX_CLIFF_HZ)
+    )
+    starts = starts[starts + window < len(profile)]
+    if not len(starts):
+        return None
+
+    drops = profile[starts] - profile[starts + window]
+    padded = np.pad(profile, (0, sustain), constant_values=-np.inf)
+    tails = np.lib.stride_tricks.sliding_window_view(padded, sustain)
+    tail_starts = starts + window
+    available = len(profile) - tail_starts
+    tail_max = np.max(tails[tail_starts], axis=1)
+    qualifies = (
+        (drops >= CLIFF_DB)
+        & (available >= min_sustain)
+        & (tail_max <= profile[starts] - 0.8 * CLIFF_DB)
+    )
+    matches = np.flatnonzero(qualifies)
+    if not len(matches):
+        return None
+
+    i = int(starts[matches[0]])
+    midpoint = (profile[i] + profile[i + window]) / 2
+    j = i + int(np.argmax(profile[i : i + window + 1] <= midpoint))
+    return float(freqs[j]) if freqs[j] < MAX_CLIFF_HZ else None
 
 
 def analyze_segments(
