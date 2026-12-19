@@ -130,7 +130,7 @@ def test_compatibility_override_is_excluded_from_outdated_reanalysis_and_api(cli
     from app.library.scanner import ANALYZER_REVISION
     path = str(library.root / "A" / "real.mp3")
     result = {
-        **fake_result(path), "status": "consistent", "estimated_kbps": 320,
+        **fake_result(path), "status": "inconclusive", "estimated_kbps": None,
         "codec": "mp3", "vbr": False, "sample_rate": 44100,
     }
     library.db.save_result(path, 1, 1, "old", result, analyzer_revision=ANALYZER_REVISION - 1)
