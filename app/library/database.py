@@ -121,10 +121,15 @@ class Database:
             self._conn.commit()
             return cur
 
-    def outdated_count(self, version, target=None):
-        where = ["(status IS NULL OR status != 'not_analyzed')",
-                 "(analyzer_version IS NULL OR analyzer_version != ?)"]
+    def outdated_count(self, version, target=None, revision=None):
+        where = [
+            "(status IS NULL OR status != 'not_analyzed')",
+            "(analyzer_version IS NULL OR analyzer_version != ? OR analyzer_revision IS NULL)",
+        ]
         args = [version]
+        if revision is not None:
+            where[-1] = "(analyzer_version IS NULL OR analyzer_version != ? OR analyzer_revision IS NULL OR analyzer_revision != ?)"
+            args.append(revision)
         if target:
             prefix = target.rstrip("/") + "/"
             where.append("(path=? OR substr(path,1,?)=?)")
@@ -133,9 +138,15 @@ class Database:
             "SELECT COUNT(*) AS n FROM files WHERE " + " AND ".join(where), args
         )[0]["n"]
 
-    def outdated_files(self, version, target=None, limit=None):
-        where = ["(status IS NULL OR status != 'not_analyzed')", "(analyzer_version IS NULL OR analyzer_version != ?)"]
+    def outdated_files(self, version, target=None, limit=None, revision=None):
+        where = [
+            "(status IS NULL OR status != 'not_analyzed')",
+            "(analyzer_version IS NULL OR analyzer_version != ? OR analyzer_revision IS NULL)",
+        ]
         args = [version]
+        if revision is not None:
+            where[-1] = "(analyzer_version IS NULL OR analyzer_version != ? OR analyzer_revision IS NULL OR analyzer_revision != ?)"
+            args.append(revision)
         if target:
             prefix = target.rstrip("/") + "/"
             where.append("(path=? OR substr(path,1,?)=?)")
@@ -474,19 +485,18 @@ class Database:
         )
         return rows, total
 
-    def folder_children(self, prefix, current_version=None):
+    def folder_children(self, prefix, current_version=None, current_revision=None):
         """Aggregate indexed descendants and distinguish pending suspects from confirmed transcodes."""
-        upper = prefix + "\\uffff"
         rows = self._all(
             "SELECT substr(f.path, length(?) + 1, instr(substr(f.path, length(?) + 1), '/') - 1) AS name, "
-            "f.status, f.analyzer_version, "
+            "f.status, f.analyzer_version, f.analyzer_revision, "
             "CASE WHEN r.path IS NOT NULL THEN r.decision ELSE NULL END AS review_decision, "
             "COUNT(*) AS n FROM files f LEFT JOIN reviews r "
             "ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns "
-            "WHERE f.path >= ? AND f.path < ? "
+            "WHERE substr(f.path, 1, ?) = ? "
             "AND instr(substr(f.path, length(?) + 1), '/') > 0 "
-            "GROUP BY name, f.status, f.analyzer_version, review_decision",
-            (prefix, prefix, prefix, upper, prefix),
+            "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, review_decision",
+            (prefix, prefix, len(prefix), prefix, prefix),
         )
         folders = {}
         for row in rows:
@@ -505,7 +515,9 @@ class Database:
                 item["suspect"] += row["n"]
             if (status in ("likely_transcoded", "inconclusive")
                     and row["review_decision"] is None and current_version
-                    and row["analyzer_version"] != current_version):
+                    and (row["analyzer_version"] != current_version
+                         or row["analyzer_revision"] is None
+                         or (current_revision is not None and row["analyzer_revision"] != current_revision))):
                 item["outdated_suspect"] += row["n"]
         return sorted(folders.values(), key=lambda item: item["name"].casefold())
 
