@@ -350,9 +350,7 @@ class ScanManager:
                 # Publish the number of fully traversed files before starting
                 # the next one. This advances progress during checkpoint replay
                 # without counting the file currently being analyzed.
-                # Finish submitted work before pausing, stopping, or reconciling files.
-            drain_analyses()
-            self._set(session_done=iterated)
+                self._set(session_done=iterated)
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
