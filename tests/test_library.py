@@ -136,14 +136,16 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     assert migrate_database(db_path, apply=True)["profile_compatible_not_verified"] == 0
 
 
-def test_compatibility_marker_leaves_row_outdated_but_hides_manual_review(client, library):
+def test_compatibility_marker_leaves_row_outdated_and_allows_individual_reanalysis(client, library):
     from app.library.scanner import ANALYZER_REVISION
     path = str(library.root / "A" / "real.mp3")
     result = {
         **fake_result(path), "status": "inconclusive", "estimated_kbps": None,
         "codec": "mp3", "vbr": False, "sample_rate": 44100,
     }
-    library.db.save_result(path, 1, 1, "old", result, analyzer_revision=ANALYZER_REVISION - 1)
+    stat = Path(path).stat()
+    library.db.save_result(path, stat.st_size, stat.st_mtime_ns, "old", result,
+                           analyzer_revision=ANALYZER_REVISION - 1)
     library.db._run("UPDATE files SET compatibility_override=1 WHERE path=?", (path,))
 
     assert library.db.outdated_count("v1", revision=ANALYZER_REVISION) == 1
@@ -162,11 +164,14 @@ def test_compatibility_marker_leaves_row_outdated_but_hides_manual_review(client
     assert item["compatibility_override"] is True
     assert item["outdated"] is True
 
-    run_id = library.db.start_reanalysis("v1", str(library.root), [row for row in outdated if row["path"] == path])
-    assert run_id
-    library.db.save_result(path, 1, 1, "v1", {**result, "status": "consistent"}, ANALYZER_REVISION)
+    queued = client.post(f"/api/library/reanalysis/files/{file_id}")
+    assert queued.status_code == 202, queued.text
+    library.reanalysis._thread.join(10)
     refreshed = library.db.get(file_id)
     assert refreshed["compatibility_override"] == 0
+    assert refreshed["analyzer_revision"] == ANALYZER_REVISION
+    detail = client.get(f"/api/library/files/{file_id}").json()
+    assert detail["outdated"] is False
 
 
 def test_legacy_backfill_requires_distributed_sampling_for_long_tracks():
