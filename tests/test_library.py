@@ -1553,30 +1553,30 @@ def test_folder_children_uses_path_index_for_prefix_range(tmp_path):
     assert "INDEX" in details.upper()
     assert "path" in details.lower()
 
-def test_resumed_scan_does_not_use_checkpoint_replay_for_analysis_eta(library, monkeypatch):
+def test_resumed_scan_progress_and_eta_include_checkpoint_replay(library, monkeypatch):
     monkeypatch.setattr("app.library.scanner.time.monotonic", lambda: 1100.0)
     library.manager._state.update(
         state="running", total=100, done=40, replayed=10, session_analyzed=0,
-        phase="Replaying saved checkpoints",
+        session_done=10, phase="Replaying saved checkpoints",
     )
     library.manager._eta_started = 100.0
     status = library.manager.status()
     assert status["percent"] == 40.0
-    assert status["files_per_second"] is None
-    assert status["eta_seconds"] is None
+    assert status["files_per_second"] == 0.01
+    assert status["eta_seconds"] == 6000
     assert status["phase"] == "Replaying saved checkpoints"
 
-    library.manager._state.update(done=45, session_analyzed=5, phase="Analyzing new or changed files")
+    # Progress must advance even while the durable checkpoint count is unchanged.
+    library.manager._state.update(session_done=55)
     status = library.manager.status()
-    assert status["percent"] == 45.0
-    assert status["files_per_second"] == 0.005
-    assert status["eta_seconds"] == 11000
-    assert status["phase"] == "Analyzing new or changed files"
+    assert status["percent"] == 55.0
+    assert status["files_per_second"] == 0.055
+    assert status["eta_seconds"] == 818
 
 
 def test_scan_eta_preserves_low_throughput_precision(library, monkeypatch):
     monkeypatch.setattr("app.library.scanner.time.monotonic", lambda: 1100.0)
-    library.manager._state.update(state="running", total=100, done=2, session_analyzed=2)
+    library.manager._state.update(state="running", total=100, done=2, session_done=2)
     library.manager._eta_started = 100.0
     status = library.manager.status()
     assert status["files_per_second"] == 0.002
