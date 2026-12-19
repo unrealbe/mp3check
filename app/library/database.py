@@ -99,6 +99,28 @@ class Database:
                 self._conn.execute("ALTER TABLE files ADD COLUMN analyzer_revision INTEGER")
             if 'compatibility_override' not in file_columns:
                 self._conn.execute("ALTER TABLE files ADD COLUMN compatibility_override INTEGER NOT NULL DEFAULT 0")
+            # Earlier builds may have stored the spectral reference in result_json
+            # before the dedicated column was populated. Backfill it once so the
+            # library table and the detailed analysis show the same indication.
+            missing_profiles = self._conn.execute(
+                "SELECT id, result_json FROM files "
+                "WHERE spectral_profile_kbps IS NULL AND result_json IS NOT NULL"
+            ).fetchall()
+            for row in missing_profiles:
+                try:
+                    stored_result = json.loads(row["result_json"])
+                except (TypeError, ValueError):
+                    continue
+                profile = (
+                    stored_result.get("spectral_profile_kbps")
+                    if isinstance(stored_result, dict) else None
+                )
+                if isinstance(profile, int) and not isinstance(profile, bool) and profile > 0:
+                    self._conn.execute(
+                        "UPDATE files SET spectral_profile_kbps=? "
+                        "WHERE id=? AND spectral_profile_kbps IS NULL",
+                        (profile, row["id"]),
+                    )
             columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
             if 'done' not in columns:
                 self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
