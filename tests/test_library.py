@@ -1737,6 +1737,8 @@ def test_checkpoint_flush_failure_preserves_pause_and_existing_error(library, mo
 
     lib.manager.analyze_fn = pause_after_analysis
 
+    original_checkpoint = lib.db.checkpoint_scan_batch
+
     def fail_checkpoint(*args, **kwargs):
         raise OSError("checkpoint disk failure")
 
@@ -1746,3 +1748,16 @@ def test_checkpoint_flush_failure_preserves_pause_and_existing_error(library, mo
     assert result["state"] == "paused"
     assert "Original scan issue" in result["error"]
     assert "checkpoint disk failure" in result["error"]
+    # The first result was committed, but its path was not checkpointed. Its
+    # counters must therefore roll back so resume can safely replay it.
+    assert result["done"] == 0
+    assert result["analyzed"] == 0
+    assert lib.db.last_scan()["done"] == 0
+
+    monkeypatch.setattr(lib.db, "checkpoint_scan_batch", original_checkpoint)
+    lib.manager.analyze_fn = original_analyze
+    lib.manager.resume()
+    lib.manager.join(10)
+    resumed = lib.manager.status()
+    assert resumed["state"] == "done"
+    assert resumed["done"] == resumed["total"] == 3
