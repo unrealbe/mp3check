@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from app.analysis import analyze_segments, assess_file
 from app.library import build_library
 from app.library.api import make_router as make_library_router
+from app.settings import make_router as make_settings_router
 
 
 # The total decoded sample remains bounded; long tracks are sampled at
@@ -728,4 +729,5 @@ def _resume_interrupted_scan():
 
 
 app.include_router(make_library_router(get_library))
+app.include_router(make_settings_router())
 app.mount("/", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static"), html=True))

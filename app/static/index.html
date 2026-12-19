@@ -20,6 +20,9 @@
  --warn:#ffd078;--warn-bg:#40331c;--shadow:0 14px 36px rgba(0,0,0,.2)}
 }
 *{box-sizing:border-box}
+:root[data-theme="light"]{color-scheme:light;--bg:#f4f6fb;--surface:#fff;--surface-2:#f8f9fd;--line:#e4e8f1;--fg:#171c2d;--mut:#687188;--acc:#5264e8;--acc-strong:#4052d6;--ok:#12845b;--ok-bg:#e1f6ed;--bad:#c33c55;--bad-bg:#ffeaee;--warn:#996300;--warn-bg:#fff3d8;--shadow:0 10px 30px rgba(29,40,75,.06)}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0b0e16;--surface:#131824;--surface-2:#191f2e;--line:#293247;--fg:#edf1fb;--mut:#9aa6bd;--acc:#8795ff;--acc-strong:#aab4ff;--ok:#54d6a1;--ok-bg:#14382e;--bad:#ff8497;--bad-bg:#421e2a;--warn:#ffd078;--warn-bg:#40331c;--shadow:0 14px 36px rgba(0,0,0,.2)}
+#settings-dialog{width:min(680px,94vw);max-width:680px;max-height:88vh;overflow:auto;background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:var(--shadow)}#settings-dialog::backdrop{background:rgba(5,9,20,.65)}.settings-head{display:flex;align-items:center;gap:12px;margin-bottom:16px}.settings-head h2{margin:0;font-size:21px}.settings-head button{margin-left:auto}.settings-section{border:1px solid var(--line);border-radius:13px;padding:14px;margin:12px 0;background:var(--surface-2)}.settings-section h3{margin:0 0 5px;font-size:15px}.settings-section p{margin:5px 0;color:var(--mut);font-size:13px}.settings-row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:12px}.settings-row label{font-weight:600}.settings-note{border-left:3px solid var(--warn);padding:9px 11px;background:var(--warn-bg);color:var(--fg);border-radius:5px;font-size:12px;margin-top:10px}.settings-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 body{margin:0;font:14px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:radial-gradient(ellipse at 50% -18%,color-mix(in srgb,var(--acc) 10%,transparent),transparent 42%),var(--bg);color:var(--fg)}
 main{max-width:1280px;margin:0 auto;padding:34px 26px 72px}
 header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0 0 24px;padding:0 2px}
@@ -114,7 +117,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 </head>
 <body>
 <main>
-<header><h1>MP3<span>Check</span></h1><p class="sub">Audio authenticity, made understandable.</p></header>
+<header><h1>MP3<span>Check</span></h1><p class="sub">Audio authenticity, made understandable.</p><span class="spacer"></span><button id="settings-open" type="button" aria-haspopup="dialog">⚙ Settings</button></header>
 
 <div id="lib-scan-status" aria-live="polite">
  <div id="lib-progress"><div id="lib-progress-text" class="muted"></div><div id="lib-progress-track"><div id="lib-progress-fill"></div></div></div>
@@ -181,13 +184,42 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 </div>
 <div id="results"></div>
 <footer>Spectral analysis gives indications, not proof. Bitrate estimates are calibrated on LAME CBR encodes at 44.1 kHz.</footer>
-<dialog id="zoom"><img alt="Spectrogram (enlarged)"></dialog><div id="toast" role="status"></div>
+<dialog id="settings-dialog" aria-labelledby="settings-title"><div class="settings-head"><h2 id="settings-title">Settings</h2><button id="settings-close" type="button" aria-label="Close settings">✕</button></div>
+<section class="settings-section"><h3>Appearance</h3><p>Choose how the MP3Check interface is displayed.</p><div class="settings-row"><label for="settings-theme">Color theme</label><select id="settings-theme"><option value="system">System default</option><option value="light">Light</option><option value="dark">Dark</option></select></div></section>
+<section class="settings-section"><h3>Advanced mode</h3><p>Show advanced configuration areas as they become available. Experimental analysis overrides will remain separate from the trusted default profile.</p><div class="settings-row"><label for="settings-advanced">Enable advanced mode</label><input id="settings-advanced" type="checkbox"></div><div id="settings-advanced-info" class="settings-note" hidden>Advanced analysis controls are not exposed yet. Current detection thresholds remain unchanged.</div></section>
+<section class="settings-section"><h3>Performance</h3><p>Parallel workers are not enabled in this release. The existing scan coordinator remains in control of progress, checkpoints and SQLite writes.</p><p class="muted">Worker configuration will be added only after concurrency and database safety are validated.</p></section>
+<section class="settings-section"><h3>Security &amp; access</h3><p>MP3Check is intended for trusted local networks.</p><div class="settings-note">Application login is not implemented in this release. Do not expose this interface or its API directly to the public internet. Use firewall rules and, where appropriate, a securely configured reverse proxy.</div></section>
+<div class="settings-footer"><button id="settings-save" type="button">Save settings</button></div></dialog><dialog id="zoom"><img alt="Spectrogram (enlarged)"></dialog><div id="toast" role="status"></div>
 </main>
 <script>
 const LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive'};
 const RANK={likely_transcoded:0,inconclusive:1,consistent:2};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
+async function settingsLoad(){
+ const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
+ const settings=await response.json();$('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;
+ settingsApplyTheme(settings.theme||'system');$('settings-advanced-info').hidden=!settings.advanced_mode;
+}
+function settingsApplyTheme(theme){
+ if(theme==='system')document.documentElement.removeAttribute('data-theme');
+ else document.documentElement.dataset.theme=theme;
+}
+$('settings-open').addEventListener('click',async()=>{try{await settingsLoad();$('settings-dialog').showModal()}catch(error){toast(error.message)}});
+$('settings-close').addEventListener('click',()=>$('settings-dialog').close());
+$('settings-dialog').addEventListener('click',event=>{if(event.target===$('settings-dialog'))$('settings-dialog').close()});
+$('settings-advanced').addEventListener('change',()=>{$('settings-advanced-info').hidden=!$('settings-advanced').checked});
+
+$('settings-save').addEventListener('click',async()=>{
+ const button=$('settings-save');button.disabled=true;
+ try{
+  const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked})});
+  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not save settings');
+  settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;toast('Settings saved');$('settings-dialog').close();
+ }catch(error){toast(error.message)}
+ finally{button.disabled=false}
+});
+settingsLoad().catch(error=>toast(error.message));
 const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
 const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
 const estimate=d=>d.spectral_profile_kbps!=null?'~'+d.spectral_profile_kbps+' kbps LAME CBR reference profile':d.estimated_kbps!=null?'~'+d.estimated_kbps+' kbps spectral indication':'not available';
