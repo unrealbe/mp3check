@@ -1580,7 +1580,7 @@ def test_resumed_scan_progress_includes_replay_but_eta_uses_analysis_rate(librar
 
 def test_scan_eta_preserves_low_throughput_precision(library, monkeypatch):
     monkeypatch.setattr("app.library.scanner.time.monotonic", lambda: 1100.0)
-    library.manager._state.update(state="running", total=100, done=2, session_done=2)
+    library.manager._state.update(state="running", total=100, done=2, session_analyzed=2, session_done=2)
     library.manager._eta_started = 100.0
     status = library.manager.status()
     assert status["files_per_second"] == 0.002
