@@ -53,6 +53,14 @@ def test_database_backfills_spectral_profile_once_and_ignores_invalid_results(tm
             "INSERT INTO files(path,size,mtime_ns,status,result_json) VALUES(?,?,?,?,?)",
             (file_path, 1, 1, "inconclusive", result_json),
         )
+
+    # The first Database() call created the current schema and migration
+    # marker. Remove that marker to model a database created by an older
+    # release, before this backfill existed.
+    db._run(
+        "DELETE FROM schema_migrations WHERE name=?",
+        ("backfill_spectral_profile_kbps_v1",),
+    )
     db._conn.close()
 
     reopened = Database(path)
