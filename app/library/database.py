@@ -257,8 +257,9 @@ class Database:
             result_json=json.dumps(result, default=str),
         )
 
-    def save_error(self, path, size, mtime_ns, version, message):
-        self._upsert(path, size, mtime_ns, version, status="error", error=str(message)[:2000])
+    def save_error(self, path, size, mtime_ns, version, message, analyzer_revision=None):
+        self._upsert(path, size, mtime_ns, version, analyzer_revision=analyzer_revision,
+                     status="error", error=str(message)[:2000])
 
     def save_pending_lossless(self, path, size, mtime_ns, version):
         self._upsert(path, size, mtime_ns, version, status="not_analyzed",
@@ -493,10 +494,10 @@ class Database:
             "CASE WHEN r.path IS NOT NULL THEN r.decision ELSE NULL END AS review_decision, "
             "COUNT(*) AS n FROM files f LEFT JOIN reviews r "
             "ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns "
-            "WHERE substr(f.path, 1, ?) = ? "
+            "WHERE f.path >= ? AND f.path < ? "
             "AND instr(substr(f.path, length(?) + 1), '/') > 0 "
             "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, review_decision",
-            (prefix, prefix, len(prefix), prefix, prefix),
+            (prefix, prefix[:-1] + "0", prefix, prefix, prefix),
         )
         folders = {}
         for row in rows:
