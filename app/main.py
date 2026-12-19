@@ -128,7 +128,9 @@ def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
                     if candidate is None:
                         continue
                     second_offset = offset + candidate["frame_length"]
-                    if second_offset + 4 > len(data):
+                    # Preserve the original sync-validation boundary: the
+                    # second frame must also begin inside the 64 KiB search area.
+                    if second_offset + 4 > min(len(data), 65_536):
                         continue
                     second = _mp3_frame_header(data[second_offset:second_offset + 4])
                     if second and (
