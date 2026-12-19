@@ -402,7 +402,7 @@ async function libUndoLastDecision(){
  const btn=$('lib-undo-review-decision');btn.disabled=true;
  try{
   const r=await libRequest('/api/library/folders/review/undo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:last.path,decision:last.decision,direct_only:last.direct_only,batch:last.batch})});
-  libDecisions.pop();libSkipped.delete(last.path);
+  const completedIndex=libDecisions.findIndex(item=>item.batch===last.batch);if(completedIndex>=0)libDecisions.splice(completedIndex,1);libSkipped.delete(last.path);
   await libRefresh();
   if(libReviewQueue.some(x=>x.path===last.path||x.path.startsWith(last.path+'/')))await libOpenReviewFolder(last.path);
   $('lib-message').textContent=r.restored?'Undone: '+r.restored+' tracks in '+last.path+' are back in the review queue.':'Nothing to undo in '+last.path+'; those reviews were already changed.';
@@ -511,7 +511,7 @@ $('lib-album-list').addEventListener('click',async e=>{
  const review=e.target.closest('[data-lib-album-review]');
  if(review){const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);const queueBefore=libReviewQueue.slice();try{const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});libRecordDecision(path,decision,true,result);$('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.';await libRefresh();libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path,queueBefore)}catch(err){buttons.forEach(b=>b.disabled=false);libShowError(err)}return}
  const b=e.target.closest('[data-lib-album-path]');if(!b)return;
- libFolderPath=b.dataset.libAlbumPath||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
+ const nextPath=b.dataset.libAlbumPath||'';libRememberFolder(libFolderPath);libFolderPath=nextPath;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;libUpdateReviewNav();
  try{await libLoadFolders();await libLoadFiles(true);$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}
 });
 $('lib-verified').addEventListener('toggle',()=>{if($('lib-verified').open)libLoadVerifiedTranscodes().catch(libShowError)});

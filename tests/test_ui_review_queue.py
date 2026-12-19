@@ -19,7 +19,8 @@ def _pick(cases):
     program += ("console.log(JSON.stringify(cases.map(c=>{const r=libPickReviewFolder("
                 "c.old.map(p=>({path:p})),c.new.map(p=>({path:p})),c.anchor,new Set(c.skipped));"
                 "return {folder:r.folder&&r.folder.path,wrapped:r.wrapped,allSkipped:r.allSkipped}})));")
-    out = subprocess.run([node, "-e", program], capture_output=True, text=True, check=True)
+    out = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, f"Node helper failed (exit {out.returncode}):\\n{out.stderr}"
     return json.loads(out.stdout)
 
 

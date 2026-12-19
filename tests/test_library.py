@@ -1457,9 +1457,10 @@ def test_resumed_scan_switches_phase_before_first_new_analysis(tmp_path):
 
 def test_folder_review_can_be_undone_without_touching_other_reviews(client, library):
     touch(library.root / "A" / "uncertain.mp3")
+    touch(library.root / "A" / "Nested" / "deep-fake.mp3")
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
-    rows = client.get("/api/library/files", params={"prefix": "A"}).json()["items"]
+    rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
     suspect = next(row for row in rows if row["status"] == "likely_transcoded")
     # An earlier manual decision on one file must survive the undo of a later bulk review.
     assert client.post(
@@ -1476,7 +1477,17 @@ def test_folder_review_can_be_undone_without_touching_other_reviews(client, libr
     assert reviewed["accepted"] >= 1 and reviewed["batch"]
     assert client.get("/api/library/albums").json()["items"] == []
 
-    # Wrong decision or wrong batch must not remove anything.
+    # Wrong folder scopes and direct-only scope must not remove nested or sibling rows.
+    bad = client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "B", "decision": "not_a_transcode", "batch": reviewed["batch"]},
+    )
+    assert bad.json() == {"restored": 0}
+    bad = client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "A/Nested", "decision": "not_a_transcode", "batch": reviewed["batch"], "direct_only": True},
+    )
+    assert bad.json() == {"restored": 0}
     bad = client.post(
         "/api/library/folders/review/undo",
         json={"path": "A", "decision": "indeed_transcode", "batch": reviewed["batch"]},
@@ -1489,11 +1500,19 @@ def test_folder_review_can_be_undone_without_touching_other_reviews(client, libr
     assert bad.json() == {"restored": 0}
     assert client.get("/api/library/albums").json()["items"] == []
 
-    undone = client.post(
+    direct_undo = client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "A", "decision": "not_a_transcode", "batch": reviewed["batch"], "direct_only": True},
+    )
+    assert direct_undo.status_code == 200 and direct_undo.json()["restored"] == 1
+    remaining = client.get("/api/library/albums").json()["items"]
+    assert any(item["path"].endswith("Nested") for item in remaining)
+
+    nested_undo = client.post(
         "/api/library/folders/review/undo",
         json={"path": "A", "decision": "not_a_transcode", "batch": reviewed["batch"]},
     )
-    assert undone.status_code == 200 and undone.json() == {"restored": reviewed["accepted"]}
+    assert nested_undo.status_code == 200 and nested_undo.json()["restored"] == reviewed["accepted"] - 1
     assert client.get("/api/library/albums").json()["items"]
     # The earlier manual decision is still in place.
     detail = client.get(f"/api/library/files/{suspect['id']}").json()
