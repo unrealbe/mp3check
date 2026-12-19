@@ -171,7 +171,7 @@ There is an important limitation: a 256 kbps source with a sufficiently high low
 
 To avoid applying weaker historical sampling to long tracks, the script only accepts tracks up to 120 seconds (which were analysed in full) or longer tracks whose stored metadata proves the six evenly distributed 20-second windows introduced in PR #37. Older long-track results without that coverage are skipped.
 
-Marked rows remain **outdated and eligible for manual reanalysis**. This is intentional: the marker removes them from the manual *review* queue, not from the fresh-analysis queue. A successful fresh analysis clears the marker automatically. `ANALYZER_REVISION` remains 14; this migration does not trigger a full-library rescan.
+Marked rows remain **outdated and eligible for manual reanalysis**. This is intentional: the marker removes them from the manual *review* queue, not from the fresh-analysis queue. A successful fresh analysis clears the marker automatically. `ANALYZER_REVISION` is now 15; files with earlier analyzer results are eligible for refresh through the normal reanalysis mechanism.
 
 After updating the container to an image containing this script, open a terminal in the container (or replace the placeholder below with its actual Docker container name) and first run a dry-run:
 
