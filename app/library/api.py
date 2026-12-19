@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.library.scanner import ANALYZER_REVISION, ScanBusy, ScanError, analyzer_version
 
@@ -32,6 +32,13 @@ class FolderTranscodesRequest(BaseModel):
 class FolderReviewRequest(BaseModel):
     path: str
     decision: Literal["indeed_transcode", "not_a_transcode"]
+    direct_only: bool = False
+
+
+class FolderReviewUndoRequest(BaseModel):
+    path: str
+    decision: Literal["indeed_transcode", "not_a_transcode"]
+    batch: str = Field(min_length=1, max_length=64)
     direct_only: bool = False
 
 
@@ -424,7 +431,21 @@ def make_router(get_library):
             raise HTTPException(400, str(exc))
         if target == lib.root.resolve() or not target.is_dir():
             raise HTTPException(400, "Choose a subfolder inside the music library; bulk review of the entire library is disabled")
-        return {"accepted": lib.db.review_folder_unreviewed(str(target), body.decision, direct_only=body.direct_only), "decision": body.decision}
+        accepted, batch = lib.db.review_folder_unreviewed(
+            str(target), body.decision, direct_only=body.direct_only, return_batch=True)
+        return {"accepted": accepted, "decision": body.decision, "batch": batch}
+
+    @router.post("/folders/review/undo")
+    def undo_folder_review(body: FolderReviewUndoRequest):
+        lib = get_library()
+        try:
+            target = lib.manager._resolve(body.path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc))
+        if target == lib.root.resolve() or not target.is_dir():
+            raise HTTPException(400, "Choose a subfolder inside the music library")
+        return {"restored": lib.db.undo_folder_review(
+            str(target), body.decision, body.batch, direct_only=body.direct_only)}
 
     @router.post("/albums/accept")
     def accept_album(body: AlbumAcceptRequest):

@@ -167,7 +167,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
    <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
   </div>
  </details>
- <details id="lib-albums"><summary><span>Review queue</span> <span class="muted" id="lib-album-count">Loading…</span></summary><div class="lib-album-content"><div class="lib-review-queue-controls"><label><input id="lib-auto-advance" type="checkbox" checked> Automatically open the next folder after review</label><button id="lib-next-review-folder-nav" type="button" hidden>Next review folder</button></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Problem albums will appear here after scanning.</div></div></div></details>
+ <details id="lib-albums"><summary><span>Review queue</span> <span class="muted" id="lib-album-count">Loading…</span></summary><div class="lib-album-content"><div class="lib-review-queue-controls"><label><input id="lib-auto-advance" type="checkbox" checked> Automatically open the next folder after review</label><button id="lib-prev-review-folder-nav" type="button" hidden>◀ Previous folder</button><button id="lib-next-review-folder-nav" type="button" hidden>Skip folder ▶</button><button id="lib-undo-review-decision" type="button" hidden>Undo last decision</button></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Problem albums will appear here after scanning.</div></div></div></details>
  <details id="lib-verified"><summary><span>Verified transcodes</span> <span class="muted" id="lib-verified-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-verified-list" class="lib-verified-list"><div class="lib-empty">Manually confirmed transcodes will appear here.</div></div></div></details>
 </section>
 <div id="drop" role="button" tabindex="0"><strong>Drop audio files here</strong> or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
@@ -195,6 +195,8 @@ const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s
 
 const LIB_PAGE_SIZE=50;
 let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null,libIncludeReviewQueue=false,libReanalysisTimer=null,libReanalysisState="idle",libReanalysisBusy=false,libReanalysisRequest=0;
+let libSkipped=new Set(),libReviewHistory=[],libDecisions=[];
+const libPickReviewFolder=(oldQueue,newQueue,anchor,skipped)=>{const order=(oldQueue||[]).map(x=>x.path),inAnchor=p=>!!anchor&&(p===anchor||p.startsWith(anchor+'/')),last=order.reduce((a,p,i)=>inAnchor(p)?i:a,-1),rank=p=>{const i=order.indexOf(p);return i<0?last+0.5:i},pool=(newQueue||[]).filter(x=>!skipped.has(x.path)).sort((a,b)=>rank(a.path)-rank(b.path)),after=pool.find(x=>rank(x.path)>last);return {folder:after||pool[0]||null,wrapped:!after&&pool.length>0,allSkipped:!pool.length&&(newQueue||[]).length>0}};
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
 const LOSSLESS_CODEC=/^(flac|alac|ape|wavpack|wv|tta|pcm_|wav)/i;
@@ -344,7 +346,7 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
 }
 async function libLoadAlbums(){
  const d=await libRequest('/api/library/albums'),list=$('lib-album-list');libReviewQueue=d.items||[];$('lib-album-count').textContent=(d.total||0)+' albums';
- $('lib-next-review-folder-nav').hidden=!libReviewQueue.length;
+ libUpdateReviewNav();
  if(!d.items.length){list.innerHTML='<div class="lib-empty">Review queue is empty.</div>';return}
  list.innerHTML=d.items.map(x=>{
   const suspect=Number(x.likely_transcoded)||0,uncertain=Number(x.inconclusive)||0;
@@ -356,19 +358,58 @@ async function libOpenReviewFolder(path){
  libIncludeReviewQueue=true;libFolderPath=path;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
  await libLoadFolders();await libLoadFiles(true);await libLoadReanalysis();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'});
 }
-async function libAdvanceReviewQueue(forceNext=false,fromPath=libFolderPath){
- const d=await libRequest('/api/library/albums'),queue=d.items||[];libReviewQueue=queue;
- if(!queue.length){$('lib-next-review-folder-nav').hidden=true;$('lib-message').textContent='Review complete — no folders have unreviewed possible transcodes.';return false}
+function libUpdateReviewNav(){
+ const last=libDecisions[libDecisions.length-1],undo=$('lib-undo-review-decision');
+ $('lib-next-review-folder-nav').hidden=!libReviewQueue.length;
+ $('lib-prev-review-folder-nav').hidden=!libReviewHistory.length;
+ undo.hidden=!last;
+ if(last)undo.textContent='Undo: '+(last.decision==='indeed_transcode'?'Indeed transcode':'Not a transcode')+' · '+last.path.split('/').pop()+' ('+last.count+')';
+}
+function libRememberFolder(path){if(path&&libReviewHistory[libReviewHistory.length-1]!==path){libReviewHistory.push(path);if(libReviewHistory.length>50)libReviewHistory.shift()}}
+async function libOpenPlainFolder(path){
+ libIncludeReviewQueue=false;libFolderPath=path;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
+ await libLoadFolders();await libLoadFiles();await libLoadReanalysis();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'});
+}
+// oldQueue is the queue as it was before the decision, so the next folder is the one that followed the current one.
+async function libAdvanceReviewQueue(forceNext=false,fromPath=libFolderPath,oldQueue=libReviewQueue){
+ const before=(oldQueue||[]).slice(),d=await libRequest('/api/library/albums'),queue=d.items||[];libReviewQueue=queue;
+ if(!queue.length){libUpdateReviewNav();$('lib-message').textContent='Review complete — no folders have unreviewed possible transcodes.';return false}
  const containsCurrent=fromPath?queue.some(x=>x.path===fromPath||x.path.startsWith(fromPath+'/')):queue.length>0;
- if(!forceNext&&containsCurrent)return false;
- let index=queue.findIndex(x=>x.path===fromPath);
- let next;
- if(forceNext&&index>=0)next=queue[(index+1)%queue.length];
- else next=queue[0];
- if(!next){$('lib-message').textContent='Review complete.';return false}
+ if(!forceNext&&containsCurrent){libUpdateReviewNav();return false}
+ if(forceNext&&fromPath)libSkipped.add(fromPath);
+ let pick=libPickReviewFolder(before,queue,fromPath,libSkipped);
+ if(pick.allSkipped){libSkipped.clear();pick=libPickReviewFolder(before,queue,fromPath,libSkipped)}
+ const next=pick.folder;
+ if(!next){$('lib-message').textContent='Review complete.';libUpdateReviewNav();return false}
+ libRememberFolder(fromPath);
  await libOpenReviewFolder(next.path);
- $('lib-message').textContent='Review folder: '+next.path+' · '+next.tracks+' tracks to check.';
+ libUpdateReviewNav();
+ $('lib-message').textContent='Review folder: '+next.path+' · '+next.tracks+' tracks to check.'+(pick.wrapped?' (end of queue reached, back at the start)':'');
  return true;
+}
+async function libPreviousReviewFolder(){
+ const path=libReviewHistory.pop();if(!path){libUpdateReviewNav();return}
+ await libRefresh();
+ if(libReviewQueue.some(x=>x.path===path)){libSkipped.delete(path);await libOpenReviewFolder(path);$('lib-message').textContent='Back to '+path+' (still in the review queue).'}
+ else{await libOpenPlainFolder(path);$('lib-message').textContent='Back to '+path+'. Its tracks are already reviewed; use “Undo review” on a track or “Undo last decision”.'}
+ libUpdateReviewNav();
+}
+function libRecordDecision(path,decision,directOnly,result){
+ if(!result||!result.batch||!(result.accepted>0))return;
+ libDecisions.push({path,decision,direct_only:!!directOnly,batch:result.batch,count:result.accepted});
+ if(libDecisions.length>20)libDecisions.shift();
+}
+async function libUndoLastDecision(){
+ const last=libDecisions[libDecisions.length-1];if(!last)return;
+ const btn=$('lib-undo-review-decision');btn.disabled=true;
+ try{
+  const r=await libRequest('/api/library/folders/review/undo',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:last.path,decision:last.decision,direct_only:last.direct_only,batch:last.batch})});
+  const completedIndex=libDecisions.findIndex(item=>item.batch===last.batch);if(completedIndex>=0)libDecisions.splice(completedIndex,1);libSkipped.delete(last.path);
+  await libRefresh();
+  if(libReviewQueue.some(x=>x.path===last.path||x.path.startsWith(last.path+'/')))await libOpenReviewFolder(last.path);
+  $('lib-message').textContent=r.restored?'Undone: '+r.restored+' tracks in '+last.path+' are back in the review queue.':'Nothing to undo in '+last.path+'; those reviews were already changed.';
+ }catch(e){libShowError(e)}
+ finally{btn.disabled=false;libUpdateReviewNav()}
 }
 async function libLoadVerifiedTranscodes(){
   const list=$('lib-verified-list'),pageSize=500;
@@ -447,29 +488,32 @@ $('lib-retry-all-errors').onclick=libRetryAllErrors;
 $('lib-start').onclick=libStartScan;$('lib-lossless').onclick=libStartLosslessScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
 $('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-next-review-folder-nav').onclick=()=>libAdvanceReviewQueue(true).catch(libShowError);
+$('lib-prev-review-folder-nav').onclick=()=>libPreviousReviewFolder().catch(libShowError);
+$('lib-undo-review-decision').onclick=()=>libUndoLastDecision();
 $('lib-auto-advance').checked=localStorage.getItem('mp3check-auto-advance')!=='false';
 $('lib-auto-advance').addEventListener('change',e=>localStorage.setItem('mp3check-auto-advance',String(e.target.checked)));
 $('lib-folder-actions').addEventListener('click',async e=>{
  const transcodes=e.target.closest('#lib-bulk-transcodes'),falsePositives=e.target.closest('#lib-bulk-false-positives');
  const bulk=transcodes||falsePositives;if(!bulk)return;
  if(!libFolderPath){libShowError(new Error('Select a folder first; whole-library bulk review is disabled.'));return}
- const decision=transcodes?'indeed_transcode':'not_a_transcode';
+ const decision=transcodes?'indeed_transcode':'not_a_transcode',queueBefore=libReviewQueue.slice();
  $('lib-message').textContent=transcodes?'Confirming unreviewed likely-transcoded and inconclusive tracks in '+libFolderPath+'…':'Marking unreviewed tracks as not a transcode in '+libFolderPath+'…';
  const controls=$('lib-folder-actions').querySelectorAll('button');controls.forEach(b=>b.disabled=true);
  try{
   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:libFolderPath,decision})});
+  libRecordDecision(libFolderPath,decision,false,result);
   $('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' unreviewed tracks in '+libFolderPath+'.';
   await libLoadOverview();await libLoadFolders();await libLoadFiles();await libLoadAlbums();if($('lib-verified').open)await libLoadVerifiedTranscodes();
-  if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath);
+  libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath,queueBefore);
  }catch(err){libShowError(err)}
  finally{controls.forEach(b=>b.disabled=!libFolderPath)}
 });
 $('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
  const review=e.target.closest('[data-lib-album-review]');
- if(review){const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);try{const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});$('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.';await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path)}catch(err){buttons.forEach(b=>b.disabled=false);libShowError(err)}return}
+ if(review){const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button');buttons.forEach(b=>b.disabled=true);const queueBefore=libReviewQueue.slice();try{const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});libRecordDecision(path,decision,true,result);$('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.';await libRefresh();libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path,queueBefore)}catch(err){buttons.forEach(b=>b.disabled=false);libShowError(err)}return}
  const b=e.target.closest('[data-lib-album-path]');if(!b)return;
- libFolderPath=b.dataset.libAlbumPath||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
+ const nextPath=b.dataset.libAlbumPath||'';if(nextPath!==libFolderPath)libRememberFolder(libFolderPath);libFolderPath=nextPath;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;libUpdateReviewNav();
  try{await libLoadFolders();await libLoadFiles(true);$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}
 });
 $('lib-verified').addEventListener('toggle',()=>{if($('lib-verified').open)libLoadVerifiedTranscodes().catch(libShowError)});

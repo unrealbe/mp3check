@@ -862,7 +862,8 @@ def test_bulk_folder_false_positive_marks_unreviewed_suspect_and_inconclusive_on
         json={"path": "A", "decision": "not_a_transcode"},
     )
     assert result.status_code == 200
-    assert result.json() == {"accepted": 1, "decision": "not_a_transcode"}
+    body = result.json()
+    assert body["accepted"] == 1 and body["decision"] == "not_a_transcode" and body["batch"]
     assert client.get(f"/api/library/files/{suspect['id']}").json()["review_decision"] == "indeed_transcode"
     assert client.get(f"/api/library/files/{inconclusive['id']}").json()["review_decision"] == "not_a_transcode"
     assert client.post(
@@ -1618,4 +1619,74 @@ def test_resumed_scan_switches_phase_before_first_new_analysis(tmp_path):
     assert lib.manager.status()["state"] == "done"
     assert observed == ["Analyzing new or changed files"]
 
+def test_folder_review_can_be_undone_without_touching_other_reviews(client, library):
+    touch(library.root / "A" / "uncertain.mp3")
+    touch(library.root / "A" / "Nested" / "Deeper" / "deep-fake.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    # An earlier manual decision on one file must survive the undo of a later bulk review.
+    assert client.post(
+        f"/api/library/files/{suspect['id']}/accept",
+        json={"decision": "indeed_transcode"},
+    ).status_code == 200
+    queue_before = client.get("/api/library/albums").json()["items"]
+    assert any(item["path"] == "A" for item in queue_before)
 
+    reviewed = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "not_a_transcode"},
+    ).json()
+    assert reviewed["accepted"] >= 1 and reviewed["batch"]
+    assert client.get("/api/library/albums").json()["items"] == []
+
+    # Wrong folder scopes and direct-only scope must not remove nested or sibling rows.
+    bad = client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "B", "decision": "not_a_transcode", "batch": reviewed["batch"]},
+    )
+    assert bad.json() == {"restored": 0}
+    bad = client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "A/Nested", "decision": "not_a_transcode", "batch": reviewed["batch"], "direct_only": True},
+    )
+    assert bad.json() == {"restored": 0}
+    bad = client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "A", "decision": "indeed_transcode", "batch": reviewed["batch"]},
+    )
+    assert bad.json() == {"restored": 0}
+    bad = client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "A", "decision": "not_a_transcode", "batch": "1999-01-01T00:00:00+00:00"},
+    )
+    assert bad.json() == {"restored": 0}
+    assert client.get("/api/library/albums").json()["items"] == []
+
+    direct_undo = client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "A", "decision": "not_a_transcode", "batch": reviewed["batch"], "direct_only": True},
+    )
+    assert direct_undo.status_code == 200 and direct_undo.json()["restored"] == 1
+    remaining = client.get("/api/library/albums").json()["items"]
+    # The direct file (uncertain.mp3) is back in the queue; the nested
+    # deep-fake.mp3 decision must remain applied until the broader undo.
+    assert any(item["path"] == "A" for item in remaining)
+    assert not any(item["path"].endswith("Deeper") for item in remaining)
+
+    nested_undo = client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "A", "decision": "not_a_transcode", "batch": reviewed["batch"]},
+    )
+    assert nested_undo.status_code == 200 and nested_undo.json()["restored"] == reviewed["accepted"] - 1
+    remaining = client.get("/api/library/albums").json()["items"]
+    assert any(item["path"].endswith("Deeper") for item in remaining)
+    # The earlier manual decision is still in place.
+    detail = client.get(f"/api/library/files/{suspect['id']}").json()
+    assert detail["review_accepted"] and detail["review_decision"] == "indeed_transcode"
+    # The library root can never be targeted.
+    assert client.post(
+        "/api/library/folders/review/undo",
+        json={"path": "", "decision": "not_a_transcode", "batch": reviewed["batch"]},
+    ).status_code == 400
