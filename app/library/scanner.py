@@ -86,19 +86,20 @@ class ScanManager:
     @staticmethod
     def _fresh(state):
         return {"state": state, "target": None, "total": 0, "done": 0, "analyzed": 0, "skipped": 0,
-                "errors": 0, "removed": 0, "replayed": 0, "session_analyzed": 0, "current": None, "phase": None, "error": None,
+                "errors": 0, "removed": 0, "replayed": 0, "session_analyzed": 0, "session_done": 0, "current": None, "phase": None, "error": None,
                 "started_at": None, "finished_at": None}
 
     def status(self):
         with self._lock:
             state = dict(self._state)
             session_elapsed = max(0.0, time.monotonic() - self._eta_started)
-            # Checkpoint replay is cheap traversal, not representative of the
-            # remaining analysis work. Only successful analyses in this active
-            # session contribute to the displayed analysis rate and ETA.
+            # Replay-aware traversal advances the displayed progress, but can
+            # be much cheaper than analysis. Use successful analyses for ETA so
+            # checkpoint replay cannot make the remaining-work estimate optimistic.
             session_analyzed = max(0, int(state.get("session_analyzed", 0)))
             rate = session_analyzed / session_elapsed if session_elapsed >= 2.0 and session_analyzed else 0.0
-            completed = max(0, int(state.get("done", 0)))
+            session_done = max(0, int(state.get("session_done", 0)))
+            completed = max(0, int(state.get("done", 0)), session_done)
             state["percent"] = round(min(100.0, completed / state["total"] * 100), 1) if state["total"] else 0.0
             state["files_per_second"] = round(rate, 3) if rate > 0 else None
             remaining = max(0, state["total"] - completed)
@@ -278,13 +279,17 @@ class ScanManager:
             for path in iter_audio_files(target) if final == "done" else ():
                 if mode == "lossless" and path.suffix.lower() not in LOSSLESS_EXT:
                     continue
-                iterated += 1
+                # Publish the number of fully traversed files before starting
+                # the next one. This advances progress during checkpoint replay
+                # without counting the file currently being analyzed.
+                self._set(session_done=iterated)
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
                 if self._pause.is_set():
                     final = "paused"
                     break
+                iterated += 1
                 key = str(path)
                 already = self.db.is_processed(scan_id, key)
                 self._set(
@@ -431,6 +436,7 @@ class ScanManager:
                 if self._pause.is_set():
                     final = "paused"
                     break
+            self._set(session_done=iterated)
             if final == "done":
                 if self._cancel.is_set():
                     final = "cancelled"

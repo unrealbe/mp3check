@@ -1553,30 +1553,34 @@ def test_folder_children_uses_path_index_for_prefix_range(tmp_path):
     assert "INDEX" in details.upper()
     assert "path" in details.lower()
 
-def test_resumed_scan_does_not_use_checkpoint_replay_for_analysis_eta(library, monkeypatch):
+def test_resumed_scan_progress_includes_replay_but_eta_uses_analysis_rate(library, monkeypatch):
     monkeypatch.setattr("app.library.scanner.time.monotonic", lambda: 1100.0)
     library.manager._state.update(
-        state="running", total=100, done=40, replayed=10, session_analyzed=0,
-        phase="Replaying saved checkpoints",
+        state="running", total=100, done=40, replayed=10, session_analyzed=5,
+        session_done=10, phase="Replaying saved checkpoints",
     )
     library.manager._eta_started = 100.0
     status = library.manager.status()
+    # Replaying files already represented by durable checkpoints must not
+    # double-count them in progress.
     assert status["percent"] == 40.0
-    assert status["files_per_second"] is None
-    assert status["eta_seconds"] is None
+    # ETA uses analysis throughput, not the faster checkpoint traversal rate.
+    assert status["files_per_second"] == 0.005
+    assert status["eta_seconds"] == 12000
     assert status["phase"] == "Replaying saved checkpoints"
 
-    library.manager._state.update(done=45, session_analyzed=5, phase="Analyzing new or changed files")
+    # Once traversal passes the durable count, displayed progress advances.
+    # Replay itself must not inflate the analysis-rate estimate.
+    library.manager._state.update(session_done=55)
     status = library.manager.status()
-    assert status["percent"] == 45.0
+    assert status["percent"] == 55.0
     assert status["files_per_second"] == 0.005
-    assert status["eta_seconds"] == 11000
-    assert status["phase"] == "Analyzing new or changed files"
+    assert status["eta_seconds"] == 9000
 
 
 def test_scan_eta_preserves_low_throughput_precision(library, monkeypatch):
     monkeypatch.setattr("app.library.scanner.time.monotonic", lambda: 1100.0)
-    library.manager._state.update(state="running", total=100, done=2, session_analyzed=2)
+    library.manager._state.update(state="running", total=100, done=2, session_analyzed=2, session_done=2)
     library.manager._eta_started = 100.0
     status = library.manager.status()
     assert status["files_per_second"] == 0.002
