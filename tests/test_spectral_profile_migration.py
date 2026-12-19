@@ -47,6 +47,7 @@ def test_database_backfills_spectral_profile_once_and_ignores_invalid_results(tm
         ("/music/zero.mp3", '{"spectral_profile_kbps": 0}'),
         ("/music/negative.mp3", '{"spectral_profile_kbps": -128}'),
         ("/music/boolean.mp3", '{"spectral_profile_kbps": true}'),
+        ("/music/overflow.mp3", '{"spectral_profile_kbps": 9223372036854775808}'),
     ]
     for file_path, result_json in invalid_rows:
         db._run(
