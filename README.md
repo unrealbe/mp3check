@@ -163,9 +163,15 @@ services:
 
 After starting the Project, open `http://<your-nas-ip>:8081`, check that the library is visible, and start a scan from the dashboard.
 
-## One-time legacy 320 kbps compatibility backfill
+## One-time legacy 320 kbps profile-compatibility backfill
 
-If an existing database contains older CBR MP3 results that were previously marked likely-transcoded or inconclusive, the migration script can re-evaluate the **stored measurements only** against the same exceptionally stable 320 kbps compatibility rule used by the current analyzer. It does not read or modify audio files, and it does not change manual review decisions or pretend that old files were freshly analysed. The original analyzer version/revision remains intact; a separate database marker records the compatibility backfill and suppresses those rows from outdated reanalysis until a later fresh analysis replaces the result.
+The one-time script can mark some older results as **legacy 320 profile-compatible · not verified** so they no longer occupy the manual review queue. It reuses the current `assess_file()` verdict on stored measurements, but it does **not** change the stored status, estimated bitrate, evidence JSON, or analyzer version/revision. The marker is triage metadata only; it is not a `not_a_transcode` decision and is not proof of an original 320 kbps encode.
+
+There is an important limitation: a 256 kbps source with a sufficiently high low-pass (for example, around 20.1 kHz) can be indistinguishable from a genuine 320 kbps file using this cutoff measurement alone. The marker therefore says only that the stored spectrum is compatible with the 320 profile. It must not be interpreted as evidence of provenance or as a confirmed false-positive decision.
+
+To avoid applying weaker historical sampling to long tracks, the script only accepts tracks up to 120 seconds (which were analysed in full) or longer tracks whose stored metadata proves the six evenly distributed 20-second windows introduced in PR #37. Older long-track results without that coverage are skipped.
+
+Marked rows remain **outdated and eligible for manual reanalysis**. This is intentional: the marker removes them from the manual *review* queue, not from the fresh-analysis queue. A successful fresh analysis clears the marker automatically. `ANALYZER_REVISION` remains 14; this migration does not trigger a full-library rescan.
 
 After updating the container to an image containing this script, first run a dry-run:
 
@@ -173,13 +179,13 @@ After updating the container to an image containing this script, first run a dry
 docker compose exec mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db
 ```
 
-Review the candidate count and sample paths. To apply, run:
+Review the count, sample paths, and interpretation. To apply, run:
 
 ```bash
 docker compose exec mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db --apply
 ```
 
-The script creates a SQLite-consistent backup before writing. It is idempotent; running it again will not reprocess rows already marked. Only stale, unreviewed, explicitly CBR 44.1 kHz MP3 results with reported 320 kbps and stored measurements meeting every current compatibility threshold are eligible. VBR, unknown-mode, manually reviewed, incomplete and non-MP3 results are left untouched. Eligible rows change to `consistent`, their spectral-profile indication is cleared, and their displayed 320 kbps compatibility result is marked as a legacy override. Their original analyzer version/revision remains unchanged; they are not counted as freshly analysed. The backup is retained alongside the database.
+The script creates a SQLite-consistent backup before writing. It is idempotent and only sets the separate compatibility marker on stale, unreviewed, explicitly CBR 44.1 kHz MP3 results that pass the current compatibility assessment and sampling-coverage requirements. VBR, unknown-mode, manually reviewed, incomplete, unsafe long-track samples, and non-MP3 results are left untouched. The database is the only thing modified; audio files are never opened or changed. The backup is retained alongside the database.
 
 ## Library scanning and data safety
 
