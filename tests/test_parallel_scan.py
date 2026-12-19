@@ -43,6 +43,7 @@ def test_parallel_scan_runs_multiple_analyzers_but_keeps_database_writes_on_coor
     active = 0
     maximum_active = 0
     lock = threading.Lock()
+    all_workers_started = threading.Barrier(3)
     analysis_threads = set()
     database_threads = []
 
@@ -52,6 +53,7 @@ def test_parallel_scan_runs_multiple_analyzers_but_keeps_database_writes_on_coor
             active += 1
             maximum_active = max(maximum_active, active)
             analysis_threads.add(threading.current_thread().name)
+        all_workers_started.wait(timeout=5)
         time.sleep(0.06)
         with lock:
             active -= 1
@@ -73,8 +75,7 @@ def test_parallel_scan_runs_multiple_analyzers_but_keeps_database_writes_on_coor
     status = library.manager.status()
     assert status["state"] == "done"
     assert status["analyzed"] == 8
-    assert maximum_active >= 2
-    assert maximum_active <= 3
+    assert maximum_active == 3
     assert len(analysis_threads) >= 2
     assert database_threads
     assert all(not name.startswith("mp3check-analysis") for name in database_threads)
@@ -158,3 +159,40 @@ def test_pause_drains_in_flight_workers_and_resume_finishes_without_losing_resul
     assert finished["analyzed"] == 8
     assert len(calls) == 8
     assert len(library.db.list_files()[0]) == 8
+
+
+
+def test_worker_count_is_snapshotted_before_scan_thread_starts(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps({"theme": "system", "advanced_mode": False, "max_workers": 3})
+    )
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+
+    root = tmp_path / "music"
+    _touch(root / "01.mp3")
+    library = build_library(root, tmp_path / "library.db", lambda path: _result(path),
+                            lambda path: b"", version="test")
+
+    entered = threading.Event()
+    release = threading.Event()
+    captured = []
+    original_run = library.manager._run
+
+    def delayed_run(target, scan_id, mode, worker_count):
+        captured.append(worker_count)
+        entered.set()
+        assert release.wait(5)
+        return original_run(target, scan_id, mode, worker_count)
+
+    library.manager._run = delayed_run
+    library.manager.start()
+    assert entered.wait(5)
+
+    from app.settings import write_settings
+    write_settings({"theme": "system", "advanced_mode": False, "max_workers": 1})
+    release.set()
+    library.manager.join(10)
+
+    assert captured == [3]
+    assert library.manager.status()["state"] == "done"
