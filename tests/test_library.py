@@ -79,6 +79,11 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     db.save_result("/music/vbr.mp3", 1000, 123, "old-version", {
         **eligible, "vbr": True, "status": "inconclusive",
     }, analyzer_revision=ANALYZER_REVISION - 1)
+    incomplete = {key: value for key, value in eligible.items()
+                  if key not in ("valid_segment_count", "total_segment_count")}
+    db.save_result("/music/incomplete.mp3", 1000, 123, "old-version", {
+        **incomplete, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
     db.accept_file(db.get(1)["id"], "not_a_transcode")
     db._conn.close()
 
@@ -110,7 +115,14 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     assert row["estimated_kbps"] == 320
     assert row["compatibility_override"] == 1
     assert row["analyzer_revision"] == ANALYZER_REVISION - 1
-    assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 2
+    assert row["analyzer_version"] == "old-version"
+    for untouched_path in ("/music/unstable.mp3", "/music/vbr.mp3",
+                           "/music/current.mp3", "/music/incomplete.mp3"):
+        untouched = db._all("SELECT status, compatibility_override FROM files WHERE path=?",
+                            (untouched_path,))[0]
+        assert untouched["status"] == "inconclusive"
+        assert untouched["compatibility_override"] == 0
+    assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 3
     assert migrate_database(db_path, apply=True)["eligible_candidates"] == 0
 
 
