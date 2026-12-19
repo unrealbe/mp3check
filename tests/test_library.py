@@ -1690,3 +1690,74 @@ def test_folder_review_can_be_undone_without_touching_other_reviews(client, libr
         "/api/library/folders/review/undo",
         json={"path": "", "decision": "not_a_transcode", "batch": reviewed["batch"]},
     ).status_code == 400
+
+
+def test_scan_batches_progress_checkpoints_and_flushes_final_partial_batch(library, monkeypatch):
+    import app.library.scanner as scanner_module
+
+    monkeypatch.setattr(scanner_module, "_CHECKPOINT_BATCH_SIZE", 2)
+    batches = []
+    original = library.db.checkpoint_scan_batch
+
+    def record_batch(scan_id, paths, stats):
+        batches.append((list(paths), dict(stats)))
+        return original(scan_id, paths, stats)
+
+    monkeypatch.setattr(library.db, "checkpoint_scan_batch", record_batch)
+
+    progress_before_cleanup = []
+    original_remove = library.db.remove_missing_for_scan
+
+    def record_cleanup(scan_id, under):
+        progress_before_cleanup.append(library.db.progress_count(scan_id))
+        return original_remove(scan_id, under)
+
+    monkeypatch.setattr(library.db, "remove_missing_for_scan", record_cleanup)
+
+    result = scan(library)
+
+    assert result["state"] == "done"
+    assert [len(paths) for paths, _ in batches] == [2, 1]
+    assert sum(len(paths) for paths, _ in batches) == 3
+    assert batches[-1][1]["done"] == 3
+    # The final partial batch must be visible before missing-file reconciliation.
+    assert progress_before_cleanup == [3]
+    assert len(library.db._all("SELECT path FROM files")) == 3
+
+
+def test_checkpoint_flush_failure_preserves_pause_and_existing_error(library, monkeypatch):
+    lib = library
+    original_analyze = lib.manager.analyze_fn
+
+    def pause_after_analysis(path):
+        result = original_analyze(path)
+        lib.manager._set(error="Original scan issue")
+        lib.manager.pause()
+        return result
+
+    lib.manager.analyze_fn = pause_after_analysis
+
+    original_checkpoint = lib.db.checkpoint_scan_batch
+
+    def fail_checkpoint(*args, **kwargs):
+        raise OSError("checkpoint disk failure")
+
+    monkeypatch.setattr(lib.db, "checkpoint_scan_batch", fail_checkpoint)
+    result = scan(lib)
+
+    assert result["state"] == "paused"
+    assert "Original scan issue" in result["error"]
+    assert "checkpoint disk failure" in result["error"]
+    # The first result was committed, but its path was not checkpointed. Its
+    # counters must therefore roll back so resume can safely replay it.
+    assert result["done"] == 0
+    assert result["analyzed"] == 0
+    assert lib.db.last_scan()["done"] == 0
+
+    monkeypatch.setattr(lib.db, "checkpoint_scan_batch", original_checkpoint)
+    lib.manager.analyze_fn = original_analyze
+    lib.manager.resume()
+    lib.manager.join(10)
+    resumed = lib.manager.status()
+    assert resumed["state"] == "done"
+    assert resumed["done"] == resumed["total"] == 3
