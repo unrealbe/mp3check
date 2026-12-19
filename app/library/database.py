@@ -6,6 +6,7 @@ unreliable on network filesystems.
 import json
 import sqlite3
 import threading
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -388,9 +389,8 @@ class Database:
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
                 ).fetchall()
-                # Microsecond precision keeps this batch distinguishable from other
-                # reviews made in the same second, so an undo cannot remove them.
-                accepted_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+                # Keep the timestamp sortable while making the batch identifier unique.
+                accepted_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ") + "-" + uuid.uuid4().hex
                 self._conn.executemany(
                     "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) "
                     "ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,"
