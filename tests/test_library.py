@@ -1506,14 +1506,18 @@ def test_folder_review_can_be_undone_without_touching_other_reviews(client, libr
     )
     assert direct_undo.status_code == 200 and direct_undo.json()["restored"] == 1
     remaining = client.get("/api/library/albums").json()["items"]
-    assert any(item["path"].endswith("Deeper") for item in remaining)
+    # The direct file (uncertain.mp3) is back in the queue; the nested
+    # deep-fake.mp3 decision must remain applied until the broader undo.
+    assert any(item["path"] == "A" for item in remaining)
+    assert not any(item["path"].endswith("Deeper") for item in remaining)
 
     nested_undo = client.post(
         "/api/library/folders/review/undo",
         json={"path": "A", "decision": "not_a_transcode", "batch": reviewed["batch"]},
     )
     assert nested_undo.status_code == 200 and nested_undo.json()["restored"] == reviewed["accepted"] - 1
-    assert client.get("/api/library/albums").json()["items"]
+    remaining = client.get("/api/library/albums").json()["items"]
+    assert any(item["path"].endswith("Deeper") for item in remaining)
     # The earlier manual decision is still in place.
     detail = client.get(f"/api/library/files/{suspect['id']}").json()
     assert detail["review_accepted"] and detail["review_decision"] == "indeed_transcode"
