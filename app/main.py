@@ -93,8 +93,8 @@ def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
     """Sample valid Layer III frame headers across the file, not just its start.
 
     Each sample window must contain two correctly positioned frames before
-    sync is trusted. Sampling is bounded to a small number of windows and
-    headers, so long files do not require a full MPEG-frame walk.
+    sync is trusted. Read each bounded sample region once, then walk frame
+    headers in memory instead of issuing a seek/read pair for every frame.
     """
     try:
         with open(path, "rb") as f:
@@ -113,24 +113,31 @@ def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
             expected_version = None
             expected_rate = None
 
+            # 64 KiB is the sync-search area. The extra bounded tail contains
+            # enough bytes for every frame header we may collect after sync.
+            sample_size = 65_536 + frames_per_window * 1_441 + 4
+
             for anchor in anchors:
                 f.seek(anchor)
-                data = f.read(65_536)
+                data = f.read(min(sample_size, file_size - anchor))
                 first = None
-                first_pos = None
-                for offset in range(max(0, len(data) - 4)):
+                first_offset = None
+                search_limit = min(65_536, max(0, len(data) - 4))
+                for offset in range(search_limit):
                     candidate = _mp3_frame_header(data[offset:offset + 4])
                     if candidate is None:
                         continue
-                    second_pos = offset + candidate["frame_length"]
-                    if second_pos + 4 > len(data):
+                    second_offset = offset + candidate["frame_length"]
+                    # Preserve the original sync-validation boundary: the
+                    # second frame must also begin inside the 64 KiB search area.
+                    if second_offset + 4 > min(len(data), 65_536):
                         continue
-                    second = _mp3_frame_header(data[second_pos:second_pos + 4])
+                    second = _mp3_frame_header(data[second_offset:second_offset + 4])
                     if second and (
                         second["version"] == candidate["version"]
                         and second["sample_rate"] == candidate["sample_rate"]
                     ):
-                        first, first_pos = candidate, anchor + offset
+                        first, first_offset = candidate, offset
                         break
                 if first is None:
                     continue
@@ -140,11 +147,11 @@ def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
                 if first["version"] != expected_version or first["sample_rate"] != expected_rate:
                     continue
 
-                position = first_pos
+                offset = first_offset
                 collected = 0
-                while collected < frames_per_window and position < file_size:
-                    f.seek(position)
-                    header = _mp3_frame_header(f.read(4))
+                while collected < frames_per_window and offset + 4 <= len(data):
+                    header = _mp3_frame_header(data[offset:offset + 4])
+                    position = anchor + offset
                     if (
                         header is None
                         or header["version"] != expected_version
@@ -156,11 +163,10 @@ def _mp3_frame_bitrates(path, start_offset=0, max_frames=256):
                         seen_positions.add(position)
                         bitrates.append(header["bitrate_index"])
                         collected += 1
-                    position += header["frame_length"]
+                    offset += header["frame_length"]
             return bitrates
     except OSError:
         return []
-
 def _mp3_first_frame(data):
     """Find the first valid frame header in data.
 

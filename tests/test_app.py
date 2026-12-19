@@ -494,3 +494,64 @@ def test_decode_rejects_missing_or_invalid_duration():
             main.decode("unknown-duration.mp3", 44_100, duration)
         assert error.value.status_code == 422
         assert "valid track duration" in error.value.detail
+
+
+
+def test_mp3_frame_sync_validation_stays_inside_64k_search_area(tmp_path):
+    from app.main import _mp3_frame_bitrates
+
+    path = tmp_path / "late-sync.mp3"
+    data = bytearray(70_000)
+    first_offset = 65_530
+    first = _mpeg1_layer3_frame(9)
+    second_offset = first_offset + len(first)
+    data[first_offset:first_offset + len(first)] = first
+    data[second_offset:second_offset + len(first)] = first
+    path.write_bytes(data)
+
+    # The second valid frame is present in the enlarged read buffer, but it
+    # lies beyond the original 64 KiB sync-validation boundary.
+    assert _mp3_frame_bitrates(str(path), max_frames=32) == []
+
+
+def test_mp3_frame_sampling_reads_each_window_in_one_batch(tmp_path, monkeypatch):
+    import builtins
+    from app.main import _mp3_frame_bitrates
+
+    path = tmp_path / "batched-cbr.mp3"
+    path.write_bytes(b"".join(_mpeg1_layer3_frame(9) for _ in range(2_000)))
+    real_open = builtins.open
+    counts = {"seek": 0, "read": 0}
+
+    class CountingFile:
+        def __init__(self, wrapped):
+            self.wrapped = wrapped
+
+        def __enter__(self):
+            self.wrapped.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.wrapped.__exit__(*args)
+
+        def __getattr__(self, name):
+            return getattr(self.wrapped, name)
+
+        def seek(self, *args):
+            counts["seek"] += 1
+            return self.wrapped.seek(*args)
+
+        def read(self, *args):
+            counts["read"] += 1
+            return self.wrapped.read(*args)
+
+    def counting_open(name, *args, **kwargs):
+        opened = real_open(name, *args, **kwargs)
+        return CountingFile(opened) if str(name) == str(path) else opened
+
+    monkeypatch.setattr(builtins, "open", counting_open)
+    bitrates = _mp3_frame_bitrates(str(path))
+
+    assert len(bitrates) >= 32
+    assert set(bitrates) == {9}
+    assert counts == {"seek": 8, "read": 8}
