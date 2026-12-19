@@ -127,7 +127,6 @@ class Database:
     def outdated_count(self, version, target=None, revision=None):
         where = [
             "(status IS NULL OR status != 'not_analyzed')",
-            "COALESCE(compatibility_override, 0) = 0",
             "(analyzer_version IS NULL OR analyzer_version != ? OR analyzer_revision IS NULL)",
         ]
         args = [version]
@@ -145,7 +144,6 @@ class Database:
     def outdated_files(self, version, target=None, limit=None, revision=None):
         where = [
             "(status IS NULL OR status != 'not_analyzed')",
-            "COALESCE(compatibility_override, 0) = 0",
             "(analyzer_version IS NULL OR analyzer_version != ? OR analyzer_revision IS NULL)",
         ]
         args = [version]
@@ -167,14 +165,13 @@ class Database:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 # Revalidate the snapshot while holding the write reservation.
-                # A legacy compatibility backfill may have marked a row after the
-                # caller selected it but before this queue was created.
+                # A concurrent database change may have removed or changed a row after
+                # the caller selected it but before this queue was created.
                 eligible = []
                 for row in rows:
                     current = self._conn.execute(
                         "SELECT id,path,size,mtime_ns FROM files "
                         "WHERE id=? AND path=? AND size=? AND mtime_ns=? "
-                        "AND COALESCE(compatibility_override, 0)=0",
                         (row["id"], row["path"], row["size"], row["mtime_ns"]),
                     ).fetchone()
                     if current:
@@ -364,7 +361,7 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     "WHERE substr(files.path, 1, ?) = ? "
-                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND reviews.path IS NULL",
+                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
                     (len(prefix), prefix),
                 ).fetchall()
                 accepted_at = now()
@@ -419,7 +416,7 @@ class Database:
 
     def albums_needing_review(self, root):
         prefix = root.rstrip("/") + "/"
-        rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
+        rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override, 0)=0 AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
         albums = {}
         for row in rows:
             parent = str(Path(row["path"]).parent)
@@ -463,6 +460,7 @@ class Database:
                 AND lower(coalesce(codec, '')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav')
                 AND lower(coalesce(codec, '')) NOT LIKE 'pcm_%'
                 AND NOT (lower(coalesce(codec, '')) = 'mp3' AND coalesce(vbr, 0) = 1)
+                AND COALESCE(compatibility_override, 0)=0
                 AND NOT EXISTS (SELECT 1 FROM reviews WHERE reviews.path=files.path
                     AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns))""")
         if status:
@@ -532,7 +530,8 @@ class Database:
             item[key] += row["n"]
             if row["review_decision"] == "indeed_transcode":
                 item["confirmed_transcodes"] += row["n"]
-            elif status == "likely_transcoded" and row["review_decision"] is None:
+            elif (status == "likely_transcoded" and row["review_decision"] is None
+                  and not bool(row["compatibility_override"])):
                 item["suspect"] += row["n"]
             if (status in ("likely_transcoded", "inconclusive")
                     and row["review_decision"] is None and not bool(row["compatibility_override"]) and current_version
