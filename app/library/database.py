@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS files(
   size INTEGER NOT NULL,
   mtime_ns INTEGER NOT NULL,
   analyzer_version TEXT,
+  analyzer_revision INTEGER,
   analyzed_at TEXT,
   status TEXT,
   reported_kbps INTEGER,
@@ -67,7 +68,7 @@ SORTS = {
     "suspicion": "CASE status WHEN 'likely_transcoded' THEN 0 WHEN 'inconclusive' THEN 1 WHEN 'error' THEN 2 ELSE 3 END",
 }
 COLUMNS = ("id, path, size, status, reported_kbps, estimated_kbps, spectral_profile_kbps, cutoff_hz, codec, vbr, "
-           "sample_rate, duration, analyzed_at, error, analyzer_version, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
+           "sample_rate, duration, analyzed_at, error, analyzer_version, analyzer_revision, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
 
 
 def now():
@@ -92,6 +93,8 @@ class Database:
             file_columns = {r[1] for r in self._conn.execute('PRAGMA table_info(files)')}
             if 'spectral_profile_kbps' not in file_columns:
                 self._conn.execute("ALTER TABLE files ADD COLUMN spectral_profile_kbps INTEGER")
+            if 'analyzer_revision' not in file_columns:
+                self._conn.execute("ALTER TABLE files ADD COLUMN analyzer_revision INTEGER")
             columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
             if 'done' not in columns:
                 self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
@@ -218,7 +221,7 @@ class Database:
         return rows[0] if rows else None
 
     def _upsert(self, path, size, mtime_ns, version, **cols):
-        values = {"path": path, "size": size, "mtime_ns": mtime_ns, "analyzer_version": version,
+        values = {"path": path, "size": size, "mtime_ns": mtime_ns, "analyzer_version": version, "analyzer_revision": None,
                   "analyzed_at": now(), "status": None, "reported_kbps": None, "estimated_kbps": None,
                   "spectral_profile_kbps": None, "cutoff_hz": None, "codec": None, "vbr": None, "sample_rate": None, "duration": None,
                   "error": None, "result_json": None, **cols}
@@ -230,10 +233,10 @@ class Database:
             [values[n] for n in names],
         )
 
-    def save_result(self, path, size, mtime_ns, version, result):
+    def save_result(self, path, size, mtime_ns, version, result, analyzer_revision=None):
         vbr = result.get("vbr")
         self._upsert(
-            path, size, mtime_ns, version,
+            path, size, mtime_ns, version, analyzer_revision=analyzer_revision,
             status=result.get("status"), reported_kbps=result.get("claimed_kbps"),
             estimated_kbps=result.get("estimated_kbps"),
             spectral_profile_kbps=result.get("spectral_profile_kbps"),
@@ -471,24 +474,27 @@ class Database:
         )
         return rows, total
 
-    def folder_children(self, prefix):
-        """Aggregate indexed descendants into immediate child folders."""
+    def folder_children(self, prefix, current_version=None):
+        """Aggregate indexed descendants and count stale suspect assessments."""
         upper = prefix + "\uffff"
         rows = self._all(
             "SELECT substr(path, length(?) + 1, instr(substr(path, length(?) + 1), '/') - 1) AS name, "
-            "status, COUNT(*) AS n FROM files WHERE path >= ? AND path < ? "
-            "AND instr(substr(path, length(?) + 1), '/') > 0 GROUP BY name, status",
+            "status, analyzer_version, COUNT(*) AS n FROM files WHERE path >= ? AND path < ? "
+            "AND instr(substr(path, length(?) + 1), '/') > 0 GROUP BY name, status, analyzer_version",
             (prefix, prefix, prefix, upper, prefix),
         )
         folders = {}
         for row in rows:
             item = folders.setdefault(row["name"], {"name": row["name"], "total": 0,
                                                      "likely_transcoded": 0, "inconclusive": 0,
-                                                     "consistent": 0, "error": 0, "unknown": 0})
+                                                     "consistent": 0, "error": 0, "unknown": 0, "outdated_suspect": 0})
             status = row["status"] or "unknown"
             key = status if status in ("likely_transcoded", "inconclusive", "consistent", "error") else "unknown"
             item["total"] += row["n"]
             item[key] += row["n"]
+            if (status in ("likely_transcoded", "inconclusive") and current_version
+                    and row["analyzer_version"] != current_version):
+                item["outdated_suspect"] += row["n"]
         return sorted(folders.values(), key=lambda item: item["name"].casefold())
 
     def remove_missing_file(self, path):
