@@ -18,6 +18,17 @@ MP3Check helps answer a more useful question:
 
 Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks for a steep, sustained high-frequency cutoff that may indicate an earlier lossy encode. It analyses multiple time segments so that a single unusual section does not automatically determine the result. For MP3s without an Xing/Info marker, encoding-mode detection also samples frame headers at bounded positions across the file.
 
+## Security and network exposure
+
+MP3Check is designed primarily for local, self-hosted use on trusted home networks and private servers.
+
+- Do not expose the web interface or API directly to the public internet.
+- Restrict network access using your firewall and trusted-network rules.
+- A reverse proxy does not provide application authentication by itself; configure access controls and HTTPS separately.
+- Application-level login is not available yet. Until it is implemented, anyone who can reach the instance can use its API and dashboard.
+
+Public availability of this source code on GitHub does not mean that a deployed MP3Check instance should be publicly accessible.
+
 ## Features
 
 - **Individual file analysis** — upload an audio file in your browser and inspect its metadata, spectrum, spectrogram and assessment.
