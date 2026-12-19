@@ -89,6 +89,16 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     db.save_result("/music/old-long.mp3", 1000, 123, "old-version", {
         **long_without_distributed_samples, "status": "inconclusive",
     }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/too-few-valid.mp3", 1000, 123, "old-version", {
+        **eligible, "valid_segment_count": 3, "valid_segment_ratio": 0.5,
+        "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/low-ratio.mp3", 1000, 123, "old-version", {
+        **eligible, "valid_segment_ratio": 0.899, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/mismatched-ratio.mp3", 1000, 123, "old-version", {
+        **eligible, "valid_segment_ratio": 0.95, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
     db.accept_file(db.get(1)["id"], "not_a_transcode")
     db._conn.close()
 
@@ -127,7 +137,8 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     assert row["analyzer_version"] == "old-version"
     for untouched_path in ("/music/unstable.mp3", "/music/vbr.mp3",
                            "/music/current.mp3", "/music/incomplete.mp3",
-                           "/music/old-long.mp3"):
+                           "/music/old-long.mp3", "/music/too-few-valid.mp3",
+                           "/music/low-ratio.mp3", "/music/mismatched-ratio.mp3"):
         untouched = db._all("SELECT status, compatibility_override FROM files WHERE path=?",
                             (untouched_path,))[0]
         assert untouched["status"] == "inconclusive"
@@ -151,6 +162,7 @@ def test_compatibility_marker_leaves_row_outdated_and_allows_individual_reanalys
     assert library.db.outdated_count("v1", revision=ANALYZER_REVISION) == 1
     outdated = library.db.outdated_files("v1", revision=ANALYZER_REVISION)
     assert any(row["path"] == path for row in outdated)
+    assert library.db.accept_file(file_id, "not_a_transcode") is False
 
     folders = library.db.folder_children(str(library.root) + "/", "v1", ANALYZER_REVISION)
     folder_a = next(item for item in folders if item["name"] == "A")
@@ -192,7 +204,7 @@ def test_legacy_backfill_requires_distributed_sampling_for_long_tracks():
 
 def test_backfill_script_supports_direct_docker_invocation():
     result = subprocess.run(
-        [sys.executable, "scripts/backfill_legacy_320.py", "--help"],
+        [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts" / "backfill_legacy_320.py"), "--help"],
         check=False, capture_output=True, text=True,
     )
     assert result.returncode == 0

@@ -291,11 +291,12 @@ class Database:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 row = self._conn.execute(
-                    "SELECT path,size,mtime_ns,status,codec,vbr FROM files WHERE id=?",
+                    "SELECT path,size,mtime_ns,status,codec,vbr,compatibility_override FROM files WHERE id=?",
                     (file_id,),
                 ).fetchone()
                 if (
                     not row
+                    or bool(row["compatibility_override"])
                     or row["status"] not in ("likely_transcoded", "inconclusive")
                     or str(row["codec"] or "").lower() in ("flac","alac","ape","wavpack","wv","tta","wav")
                     or str(row["codec"] or "").lower().startswith("pcm_")

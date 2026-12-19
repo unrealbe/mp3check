@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -27,7 +28,7 @@ def _has_current_sampling_coverage(result: dict) -> bool:
         duration = float(result.get("duration"))
     except (TypeError, ValueError):
         return False
-    if not (duration > 0):
+    if not math.isfinite(duration) or duration <= 0:
         return False
     # Short tracks were analysed in full before the distributed-window change.
     if duration <= 120.0:
@@ -39,10 +40,14 @@ def _has_current_sampling_coverage(result: dict) -> bool:
     last_start = duration - window_seconds
     for index, window in enumerate(windows):
         try:
+            start = float(window["start_seconds"])
+            end = float(window["end_seconds"])
+            if not math.isfinite(start) or not math.isfinite(end):
+                return False
             expected_start = last_start * index / 5
             expected_end = min(duration, expected_start + window_seconds)
-            if (abs(float(window["start_seconds"]) - expected_start) > 0.5
-                    or abs(float(window["end_seconds"]) - expected_end) > 0.5):
+            if (abs(start - expected_start) > 0.5
+                    or abs(end - expected_end) > 0.5):
                 return False
         except (KeyError, TypeError, ValueError):
             return False
@@ -163,7 +168,7 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
             raise RuntimeError("Database is missing review or reanalysis tables; start the updated container first.")
 
         current_version = analyzer_version()
-        backup = str(_backup_database(connection, path)) if apply else None
+        backup = None
         if apply:
             connection.execute("BEGIN IMMEDIATE")
 
@@ -194,7 +199,7 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                 "current_analyzer_version": current_version,
                 "current_analyzer_revision": ANALYZER_REVISION,
                 "profile_compatible_not_verified": len(candidates),
-                "skipped_incomplete_or_unsafe": skipped_invalid,
+                "skipped_not_compatible": skipped_invalid,
                 "sample_paths": [row["path"] for row, _ in candidates[:20]],
                 "interpretation": (
                     "Compatibility only, not proof of an original 320 kbps encode. "
@@ -204,6 +209,10 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
             }
             if not apply:
                 return report
+
+            if candidates:
+                backup = str(_backup_database(connection, path))
+                report["backup"] = backup
 
             changed = 0
             for row, assessment in candidates:
