@@ -194,6 +194,7 @@ const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s
 
 
 const LIB_PAGE_SIZE=50;
+const libExcludesReviewQueue=(includeReviewQueue,folderPath)=>!includeReviewQueue&&!folderPath;
 let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null,libIncludeReviewQueue=false,libReanalysisTimer=null,libReanalysisState="idle",libReanalysisBusy=false,libReanalysisRequest=0;
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
@@ -321,7 +322,7 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  if(libFolderPath)$('lib-results').open=true;
  try{await libLoadEacLogs()}catch(err){libShowError(err)}
  const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
-  if(!includeReviewQueue)q.set('exclude_review_queue','true');
+  if(libExcludesReviewQueue(includeReviewQueue,libFolderPath))q.set('exclude_review_queue','true');
  if(libFolderPath)q.set('path',libFolderPath);
  if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
  if($('lib-status').value)q.set('status',$('lib-status').value);
