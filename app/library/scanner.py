@@ -263,7 +263,7 @@ class ScanManager:
         # If a pause/cancel checkpoint fails, resume will replay the pending paths.
         durable_stats = {
             key: int(self.status().get(key, 0) or 0)
-            for key in ("done", "analyzed", "skipped", "errors")
+            for key in ("done", "analyzed", "skipped", "errors", "session_done")
         }
 
         def flush_checkpoints(force=False):
@@ -312,6 +312,7 @@ class ScanManager:
                         if not already:
                             self._inc("skipped")
                             self._inc("done")
+                        self._inc("session_done")
                         return
                     self.db.save_error(
                         key, current_stat.st_size, current_stat.st_mtime_ns,
@@ -383,6 +384,7 @@ class ScanManager:
                             if not already:
                                 self._inc("skipped")
                                 self._inc("done")
+                            self._inc("session_done")
                             continue
                         if exc.errno == errno.ELOOP or not stat.S_ISREG(entry_stat.st_mode):
                             reason = (
