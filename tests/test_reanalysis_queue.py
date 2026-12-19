@@ -151,6 +151,8 @@ def test_reanalysis_uses_open_descriptor_and_preserves_review(tmp_path):
     assert manager.status()["state"] == "done"
     assert seen == [b"test audio bytes"]
     refreshed = db.get(row["id"])
+    from app.library.scanner import ANALYZER_REVISION
+    assert refreshed["analyzer_revision"] == ANALYZER_REVISION
     assert refreshed["analyzer_version"] == "new-version"
     assert refreshed["review_decision"] == "not_a_transcode"
 
