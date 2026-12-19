@@ -1457,7 +1457,7 @@ def test_resumed_scan_switches_phase_before_first_new_analysis(tmp_path):
 
 def test_folder_review_can_be_undone_without_touching_other_reviews(client, library):
     touch(library.root / "A" / "uncertain.mp3")
-    touch(library.root / "A" / "Nested" / "deep-fake.mp3")
+    touch(library.root / "A" / "Nested" / "Deeper" / "deep-fake.mp3")
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
     rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
@@ -1506,7 +1506,7 @@ def test_folder_review_can_be_undone_without_touching_other_reviews(client, libr
     )
     assert direct_undo.status_code == 200 and direct_undo.json()["restored"] == 1
     remaining = client.get("/api/library/albums").json()["items"]
-    assert any(item["path"].endswith("Nested") for item in remaining)
+    assert any(item["path"].endswith("Deeper") for item in remaining)
 
     nested_undo = client.post(
         "/api/library/folders/review/undo",
