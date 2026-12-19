@@ -58,13 +58,15 @@ def test_parallel_scan_runs_multiple_analyzers_but_keeps_database_writes_on_coor
         return _result(path)
 
     library = build_library(root, tmp_path / "library.db", analyze, lambda path: b"", version="test")
-    original_save = library.db.save_result
+    original_run = library.db._run
 
-    def save_result(*args, **kwargs):
+    def database_write(sql, args=()):
         database_threads.append(threading.current_thread().name)
-        return original_save(*args, **kwargs)
+        return original_run(sql, args)
 
-    library.db.save_result = save_result
+    # Database._run is the common commit path for scanner writes (results,
+    # errors, pending-lossless rows, checkpoints and scan state).
+    library.db._run = database_write
     library.manager.start()
     library.manager.join(10)
 
