@@ -24,9 +24,9 @@ def _run_ui_helpers(payload):
         if any(line.strip().startswith(f"const {name}=") for name in HELPERS)
     ]
     assert len(helpers) == len(HELPERS)
-    program = "\n".join(helpers)
-    program += "\nconst input=" + json.dumps(payload) + ";"
-    program += "\nconsole.log(JSON.stringify({"
+    program = "\\n".join(helpers)
+    program += "\\nconst input=" + json.dumps(payload) + ";"
+    program += "\\nconsole.log(JSON.stringify({"
     program += "codec:libEncoding(input.noProfile),"
     program += "noProfile:libSourceEstimate(input.noProfile),"
     program += "noCliff:libSourceEstimate(input.noCliff),"
@@ -67,7 +67,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
     result = _run_ui_helpers(payload)
     assert result == {
         "codec": "MP3",
-        "noProfile": "no bitrate profile · cutoff 16.0 kHz",
+        "noProfile": "No bitrate estimate · cutoff 16.0 kHz",
         "noCliff": "No clear cutoff · best guess: no obvious low-bitrate signature",
         "lossless": "lossless · cutoff 16.0 kHz",
         "error": "not analysed",
@@ -76,6 +76,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
         "sampled": "0:00 — 16.0 kHz · 1:16 — no cliff",
         "fallback": "0:00 — 16.0 kHz · 0:20 — no cliff",
         "partial": "1:40 — 16.0 kHz · position unknown — no cliff",
-        "wavpack": "lossless · no clear cutoff",
+        "wavpack": "lossless · source history unknown",
         "reference": "~256 kbps LAME CBR reference",
     }
+}
