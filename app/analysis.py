@@ -712,30 +712,49 @@ def assess_file(info: dict, measurements: dict) -> dict:
     result["spectral_profile_kbps"] = profile
     result["spectral_profile_confidence"] = confidence
     result.setdefault("findings", [])
-    if not any(item.get("key") == "spectral_profile_indication" for item in result["findings"]):
-        mode = info.get("vbr")
-        if mode is True:
-            detail = (
-                f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
-                f"{profile} kbps LAME CBR reference. This is a CBR-equivalent "
-                "spectral indication only; VBR preset bitrate cannot be inferred."
-            )
-        elif mode is None:
-            detail = (
-                f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
-                f"{profile} kbps LAME CBR reference. Encoding mode is unknown; "
-                "this is a reference indication, not a recovered source bitrate."
-            )
-        else:
-            detail = (
-                f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
-                f"{profile} kbps LAME CBR reference. This is an approximate "
-                "spectral indication, not proof of the original encoder setting."
-            )
+    mode = info.get("vbr")
+    if mode is True:
+        detail = (
+            f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
+            f"{profile} kbps LAME CBR reference. This is a CBR-equivalent "
+            "spectral indication only; VBR preset bitrate cannot be inferred."
+        )
+    elif mode is None:
+        detail = (
+            f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
+            f"{profile} kbps LAME CBR reference. Encoding mode is unknown; "
+            "this is a reference indication, not a recovered source bitrate."
+        )
+    else:
+        detail = (
+            f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
+            f"{profile} kbps LAME CBR reference. This is an approximate "
+            "spectral indication, not proof of the original encoder setting."
+        )
+
+    # The conservative inner assessment may already have emitted a profile
+    # finding for stable unknown-mode MP3s. Enrich that finding rather than
+    # displaying the same spectral tier twice.
+    existing_profile = next(
+        (
+            item for item in result["findings"]
+            if item.get("key") in ("spectral_profile_indication", "unknown_mode_spectral_profile")
+        ),
+        None,
+    )
+    level = (
+        "neutral" if mode is not False
+        else "supporting" if confidence == "high"
+        else "uncertain"
+    )
+    label = f"MP3Check spectral indication: approximately {profile} kbps ({confidence} confidence)"
+    if existing_profile is not None:
+        existing_profile.update({"label": label, "level": level, "detail": detail})
+    else:
         result["findings"].append({
             "key": "spectral_profile_indication",
-            "label": f"MP3Check spectral indication: approximately {profile} kbps ({confidence} confidence)",
-            "level": "supporting" if confidence == "high" else "uncertain",
+            "label": label,
+            "level": level,
             "detail": detail,
         })
     return result
