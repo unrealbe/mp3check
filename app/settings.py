@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, conint
 
-_DEFAULTS = {"theme": "system", "advanced_mode": False}
+_DEFAULTS = {"theme": "system", "advanced_mode": False, "max_workers": 1}
 _LOCK = threading.RLock()
 
 
@@ -35,6 +35,7 @@ def read_settings() -> dict:
         return {
             "theme": data.get("theme") if data.get("theme") in ("system", "light", "dark") else _DEFAULTS["theme"],
             "advanced_mode": data.get("advanced_mode") if isinstance(data.get("advanced_mode"), bool) else False,
+            "max_workers": data.get("max_workers") if isinstance(data.get("max_workers"), int) and not isinstance(data.get("max_workers"), bool) and 1 <= data.get("max_workers") <= 4 else 1,
         }
 
 
@@ -43,6 +44,7 @@ def write_settings(settings: dict) -> dict:
     payload = {
         "theme": settings["theme"],
         "advanced_mode": settings["advanced_mode"],
+        "max_workers": settings["max_workers"],
     }
     with _LOCK:
         try:
@@ -70,6 +72,7 @@ class SettingsUpdate(BaseModel):
 
     theme: Literal["system", "light", "dark"] = "system"
     advanced_mode: bool = False
+    max_workers: conint(ge=1, le=4) = 1
 
 
 def make_router() -> APIRouter:
