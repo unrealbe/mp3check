@@ -107,3 +107,52 @@ def test_scan_defaults_to_one_worker_when_setting_is_missing(monkeypatch, tmp_pa
 
     assert library.manager.status()["state"] == "done"
     assert maximum_active == 1
+
+
+def test_pause_drains_in_flight_workers_and_resume_finishes_without_losing_results(
+    monkeypatch, tmp_path
+):
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps({"theme": "system", "advanced_mode": False, "max_workers": 3})
+    )
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+
+    root = tmp_path / "music"
+    for index in range(8):
+        _touch(root / f"{index:02d}.mp3")
+
+    library_box = {}
+    calls = []
+    lock = threading.Lock()
+    pause_requested = threading.Event()
+
+    def analyze(path):
+        with lock:
+            calls.append(Path(path).name)
+            first = len(calls) == 1
+        if first:
+            library_box["library"].manager.pause()
+            pause_requested.set()
+        time.sleep(0.04)
+        return _result(path)
+
+    library = build_library(root, tmp_path / "library.db", analyze, lambda path: b"", version="test")
+    library_box["library"] = library
+    library.manager.start()
+    library.manager.join(10)
+
+    paused = library.manager.status()
+    assert pause_requested.is_set()
+    assert paused["state"] == "paused"
+    assert paused["analyzed"] == len(calls)
+    assert 0 < paused["analyzed"] < 8
+
+    library.manager.resume()
+    library.manager.join(10)
+
+    finished = library.manager.status()
+    assert finished["state"] == "done"
+    assert finished["analyzed"] == 8
+    assert len(calls) == 8
+    assert len(library.db.list_files()[0]) == 8
