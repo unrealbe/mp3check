@@ -34,7 +34,10 @@ def _run_ui_helpers(payload):
     program += "estimate:libSourceEstimate(input.estimate),"
     program += "vbr:libSourceEstimate(input.vbr),"
     program += "sampled:segmentCutoffText(input.sampled),"
-    program += "fallback:segmentCutoffText(input.fallback)"
+    program += "fallback:segmentCutoffText(input.fallback),"
+    program += "partial:segmentCutoffText(input.partial),"
+    program += "wavpack:libSourceEstimate(input.wavpack),"
+    program += "reference:libSourceEstimate(input.reference)"
     program += "}));"
     result = subprocess.run([node, "-e", program], check=True, capture_output=True, text=True)
     return json.loads(result.stdout)
@@ -43,6 +46,8 @@ def _run_ui_helpers(payload):
 def test_library_source_indication_never_has_empty_fallback_and_shows_segment_positions():
     payload = {
         "noProfile": {"codec": "mp3", "vbr": None, "reported_bitrate_kbps": 224, "cutoff_hz": 16000},
+        "wavpack": {"codec": "wv", "cutoff_hz": None},
+        "reference": {"codec": "mp3", "spectral_profile_kbps": 256},
         "noCliff": {"codec": "mp3", "vbr": None, "cutoff_hz": None},
         "lossless": {"codec": "flac", "cutoff_hz": 16000},
         "error": {"codec": "mp3", "error": "FFprobe failed"},
@@ -56,6 +61,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
             ],
         },
         "fallback": {"segment_cutoffs_hz": [16000, None]},
+        "partial": {"segment_cutoffs_hz": [16000, None], "sampled_windows": [{"start_seconds": 100.0, "end_seconds": 120.0}]},
     }
     result = _run_ui_helpers(payload)
     assert result == {
@@ -67,4 +73,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
         "vbr": "204 kbps avg (VBR)",
         "sampled": "0:00 — 16.0 kHz · 1:16 — no cliff",
         "fallback": "0:00 — 16.0 kHz · 0:20 — no cliff",
+        "partial": "1:40 — 16.0 kHz · position unknown — no cliff",
+        "wavpack": "lossless · no clear cutoff",
+        "reference": "~256 kbps LAME CBR reference",
     }
