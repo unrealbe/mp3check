@@ -11,7 +11,7 @@ from pathlib import Path
 from app.library.database import now
 
 ANALYZER_REVISION = 14
-_CHECKPOINT_BATCH_SIZE = 25
+_CHECKPOINT_BATCH_SIZE = 24
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wv", ".ape", ".tta"}
 SKIP_PREFIXES = (".", "@", "#")
 LOSSLESS_EXT = {".flac", ".alac", ".ape", ".wv", ".tta", ".wav"}
@@ -444,8 +444,14 @@ class ScanManager:
             try:
                 flush_checkpoints(force=True)
             except Exception as exc:
-                final = "error"
-                self._set(error=f"Could not save scan checkpoint: {_message(exc)}")
+                checkpoint_error = f"Could not save scan checkpoint: {_message(exc)}"
+                existing_error = self.status().get("error")
+                combined_error = f"{existing_error}; {checkpoint_error}" if existing_error else checkpoint_error
+                self._set(error=combined_error)
+                # A failed flush must not turn a user-requested pause/cancel into
+                # a different state. Resume will safely revisit uncheckpointed files.
+                if final not in ("paused", "cancelled"):
+                    final = "error"
             if final == "paused":
                 self.db.finish_scan(scan_id, "paused", self.status())
             else:
