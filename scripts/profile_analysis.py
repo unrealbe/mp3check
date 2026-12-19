@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import statistics
 import sys
 import time
 from pathlib import Path
@@ -35,6 +34,7 @@ def profile(path: Path) -> dict:
 
     timings: dict[str, float] = {}
     nested_mp3_timings = {"mp3_audio_bytes_ms": 0.0, "mp3_is_vbr_ms": 0.0}
+    started_total = time.perf_counter()
 
     # Time MP3-specific helpers nested inside probe() without changing the
     # production pipeline or running those file reads a second time.
@@ -53,7 +53,6 @@ def profile(path: Path) -> dict:
 
     pipeline.mp3_audio_bytes = timed_audio_bytes
     pipeline.mp3_is_vbr = timed_is_vbr
-    started_total = time.perf_counter()
     try:
         info, timings["probe_ms"] = timed_call(pipeline.probe, str(path))
     finally:
