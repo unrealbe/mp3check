@@ -247,10 +247,18 @@ class ScanManager:
         final = "done"
         iterated = 0
         pending_checkpoints = []
+        # Counters must describe only paths durably represented in scan_progress.
+        # If a pause/cancel checkpoint fails, resume will replay the pending paths.
+        durable_stats = {
+            key: int(self.status().get(key, 0) or 0)
+            for key in ("done", "analyzed", "skipped", "errors")
+        }
 
         def flush_checkpoints(force=False):
             if pending_checkpoints and (force or len(pending_checkpoints) >= _CHECKPOINT_BATCH_SIZE):
-                self.db.checkpoint_scan_batch(scan_id, pending_checkpoints, self.status())
+                stats = self.status()
+                self.db.checkpoint_scan_batch(scan_id, pending_checkpoints, stats)
+                durable_stats.update({key: int(stats.get(key, 0) or 0) for key in durable_stats})
                 pending_checkpoints.clear()
 
         def checkpoint(path):
@@ -450,7 +458,11 @@ class ScanManager:
                 self._set(error=combined_error)
                 # A failed flush must not turn a user-requested pause/cancel into
                 # a different state. Resume will safely revisit uncheckpointed files.
-                if final not in ("paused", "cancelled"):
+                if final in ("paused", "cancelled"):
+                    # Pending files will be replayed after resume; roll counters
+                    # back to the last successful batch so they are not counted twice.
+                    self._set(**durable_stats)
+                else:
                     final = "error"
             if final == "paused":
                 self.db.finish_scan(scan_id, "paused", self.status())
