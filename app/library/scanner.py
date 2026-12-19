@@ -93,11 +93,12 @@ class ScanManager:
         with self._lock:
             state = dict(self._state)
             session_elapsed = max(0.0, time.monotonic() - self._eta_started)
-            # Count files traversed in this active session, including checkpoint
-            # replay. A resumed scan revisits paths from the beginning, so the
-            # durable `done` counter can remain flat while real work progresses.
+            # Replay-aware traversal advances the displayed progress, but can
+            # be much cheaper than analysis. Use successful analyses for ETA so
+            # checkpoint replay cannot make the remaining-work estimate optimistic.
+            session_analyzed = max(0, int(state.get("session_analyzed", 0)))
+            rate = session_analyzed / session_elapsed if session_elapsed >= 2.0 and session_analyzed else 0.0
             session_done = max(0, int(state.get("session_done", 0)))
-            rate = session_done / session_elapsed if session_elapsed >= 2.0 and session_done else 0.0
             completed = max(0, int(state.get("done", 0)), session_done)
             state["percent"] = round(min(100.0, completed / state["total"] * 100), 1) if state["total"] else 0.0
             state["files_per_second"] = round(rate, 3) if rate > 0 else None
