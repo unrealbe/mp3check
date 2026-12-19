@@ -1,5 +1,8 @@
 import os
+import json
 import sqlite3
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -48,6 +51,167 @@ def scan(lib, sub=None):
     lib.manager.start(sub)
     lib.manager.join(10)
     return lib.manager.status()
+
+
+
+def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
+    from scripts.backfill_legacy_320 import migrate_database
+    from app.library.scanner import ANALYZER_REVISION, analyzer_version
+
+    current_version = analyzer_version()
+    db_path = tmp_path / "mp3check.db"
+    db = Database(db_path)
+    eligible = {
+        "codec": "mp3", "lossless": False, "vbr": False, "sample_rate": 44100,
+        "claimed_kbps": 320, "cutoff_hz": 20_123, "cutoff_stable": True,
+        "valid_segment_ratio": 1.0, "cutoff_spread_hz": 46,
+        "valid_segment_count": 6, "total_segment_count": 6, "duration": 90.0,
+        "findings": [], "explanation": "Old inconclusive result",
+    }
+    db.save_result("/music/legacy.mp3", 1000, 123, "old-version", {
+        **eligible, "status": "inconclusive", "estimated_kbps": None,
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/unstable.mp3", 1000, 123, "old-version", {
+        **eligible, "cutoff_spread_hz": 101, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/current.mp3", 1000, 123, current_version, {
+        **eligible, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION)
+    db.save_result("/music/vbr.mp3", 1000, 123, "old-version", {
+        **eligible, "vbr": True, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    incomplete = {key: value for key, value in eligible.items()
+                  if key not in ("valid_segment_count", "total_segment_count")}
+    db.save_result("/music/incomplete.mp3", 1000, 123, "old-version", {
+        **incomplete, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    long_without_distributed_samples = {**eligible, "duration": 600.0}
+    db.save_result("/music/old-long.mp3", 1000, 123, "old-version", {
+        **long_without_distributed_samples, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/too-few-valid.mp3", 1000, 123, "old-version", {
+        **eligible, "valid_segment_count": 3, "valid_segment_ratio": 0.5,
+        "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/low-ratio.mp3", 1000, 123, "old-version", {
+        **eligible, "valid_segment_ratio": 0.899, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/mismatched-ratio.mp3", 1000, 123, "old-version", {
+        **eligible, "valid_segment_ratio": 0.95, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.accept_file(db.get(1)["id"], "not_a_transcode")
+    db._conn.close()
+
+    dry = migrate_database(db_path, apply=False)
+    assert dry["profile_compatible_not_verified"] == 0  # manual decision is protected
+    assert dry["backup"] is None
+
+    db = Database(db_path)
+    db._run("DELETE FROM reviews WHERE path='/music/legacy.mp3'")
+    db._conn.close()
+    dry = migrate_database(db_path, apply=False)
+    assert dry["profile_compatible_not_verified"] == 1
+    assert dry["backup"] is None
+
+    applied = migrate_database(db_path, apply=True)
+    assert applied["marked_profile_compatible_not_verified"] == 1
+    assert Path(applied["backup"]).is_file()
+    backup = sqlite3.connect(applied["backup"])
+    backup.row_factory = sqlite3.Row
+    backup_row = backup.execute(
+        "SELECT status, compatibility_override FROM files WHERE path='/music/legacy.mp3'"
+    ).fetchone()
+    backup.close()
+    assert (backup_row["status"], backup_row["compatibility_override"]) == ("inconclusive", 0)
+
+    db = Database(db_path)
+    row = db._all("SELECT * FROM files WHERE path='/music/legacy.mp3'")[0]
+    assert row["status"] == "inconclusive"
+    assert row["estimated_kbps"] is None
+    assert row["compatibility_override"] == 1
+    stored_after = json.loads(row["result_json"])
+    assert stored_after["cutoff_hz"] == 20_123
+    assert stored_after["status"] == "inconclusive"
+    assert "256 kbps source" in applied["interpretation"]
+    assert row["analyzer_revision"] == ANALYZER_REVISION - 1
+    assert row["analyzer_version"] == "old-version"
+    for untouched_path in ("/music/unstable.mp3", "/music/vbr.mp3",
+                           "/music/current.mp3", "/music/incomplete.mp3",
+                           "/music/old-long.mp3", "/music/too-few-valid.mp3",
+                           "/music/low-ratio.mp3", "/music/mismatched-ratio.mp3"):
+        untouched = db._all("SELECT status, compatibility_override FROM files WHERE path=?",
+                            (untouched_path,))[0]
+        assert untouched["status"] == "inconclusive"
+        assert untouched["compatibility_override"] == 0
+    assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 8
+    empty_apply = migrate_database(db_path, apply=True)
+    assert empty_apply["profile_compatible_not_verified"] == 0
+    assert empty_apply["backup"] is None
+
+
+def test_compatibility_marker_leaves_row_outdated_and_allows_individual_reanalysis(client, library):
+    from app.library.scanner import ANALYZER_REVISION
+    path = str(library.root / "A" / "real.mp3")
+    result = {
+        **fake_result(path), "status": "inconclusive", "estimated_kbps": None,
+        "codec": "mp3", "vbr": False, "sample_rate": 44100,
+    }
+    stat = Path(path).stat()
+    library.db.save_result(path, stat.st_size, stat.st_mtime_ns, "old", result,
+                           analyzer_revision=ANALYZER_REVISION - 1)
+    library.db._run("UPDATE files SET compatibility_override=1 WHERE path=?", (path,))
+
+    assert library.db.outdated_count("v1", revision=ANALYZER_REVISION) == 1
+    outdated = library.db.outdated_files("v1", revision=ANALYZER_REVISION)
+    assert any(row["path"] == path for row in outdated)
+    file_id = library.db._all("SELECT id FROM files WHERE path=?", (path,))[0]["id"]
+    assert library.db.accept_file(file_id, "not_a_transcode") is False
+
+    folders = library.db.folder_children(str(library.root) + "/", "v1", ANALYZER_REVISION)
+    folder_a = next(item for item in folders if item["name"] == "A")
+    assert folder_a["suspect"] == 0
+    assert folder_a["outdated_suspect"] == 1
+    assert library.db.albums_needing_review(str(library.root)) == []
+
+    file_id = library.db._all("SELECT id FROM files WHERE path=?", (path,))[0]["id"]
+    items = client.get("/api/library/files").json()["items"]
+    item = next(x for x in items if x["id"] == file_id)
+    assert item["compatibility_override"] is True
+    assert item["outdated"] is True
+
+    queued = client.post(f"/api/library/reanalysis/files/{file_id}")
+    assert queued.status_code == 202, queued.text
+    library.reanalysis._thread.join(10)
+    refreshed = library.db.get(file_id)
+    assert refreshed["compatibility_override"] == 0
+    assert refreshed["analyzer_revision"] == ANALYZER_REVISION
+    detail = client.get(f"/api/library/files/{file_id}").json()
+    assert detail["outdated"] is False
+
+
+def test_legacy_backfill_requires_distributed_sampling_for_long_tracks():
+    from scripts.backfill_legacy_320 import _has_current_sampling_coverage
+
+    assert not _has_current_sampling_coverage({"duration": 600.0})
+    windows = [
+        {"start_seconds": start, "end_seconds": min(600.0, start + 20.0)}
+        for start in (0.0, 116.0, 232.0, 348.0, 464.0, 580.0)
+    ]
+    assert _has_current_sampling_coverage({"duration": 600.0, "sampled_windows": windows})
+    assert not _has_current_sampling_coverage({
+        "duration": 600.0,
+        "sampled_windows": [dict(windows[0]), *windows[1:-1],
+                            {"start_seconds": 500.0, "end_seconds": 520.0}],
+    })
+
+
+def test_backfill_script_supports_direct_docker_invocation():
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts" / "backfill_legacy_320.py"), "--help"],
+        check=False, capture_output=True, text=True,
+    )
+    assert result.returncode == 0
+    assert "--apply" in result.stdout
 
 
 def test_iter_audio_files_skips_synology_hidden_and_non_audio(tmp_path):

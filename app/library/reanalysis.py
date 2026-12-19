@@ -70,8 +70,9 @@ class ReanalysisManager:
                 row = self.db.get(file_id)
                 if not row:
                     raise ScanError("Unknown file id")
-                if (row["status"] == "not_analyzed" or row["analyzer_version"] == version
-                        and row["analyzer_revision"] == ANALYZER_REVISION):
+                if (row["status"] == "not_analyzed"
+                        or (row["analyzer_version"] == version
+                            and row["analyzer_revision"] == ANALYZER_REVISION)):
                     raise ScanError("File does not have an outdated analysis")
                 candidate = Path(row["path"])
                 try:

@@ -24,7 +24,7 @@ Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks f
 - **Whole-library scanning** — scan a mounted music collection from the browser dashboard.
 - **Read-only by design** — music files are never modified, converted, renamed, moved or deleted. Regular library scans and queued reanalysis use no-follow descriptors when invoking the production analyzer.
 - **Incremental rescans** — unchanged files are skipped; changed files and new analyzer versions are re-analysed.
-- **Manual outdated reanalysis** — see how many indexed entries have an outdated or unknown analyzer version, then reanalyse one file, the selected folder or all outdated files. Start it only when no regular scan is running, paused or interrupted. The separate queue can be paused or stopped; paused runs require manual resume, while interrupted runs resume automatically after a container restart when the music mount is available and non-empty. A change to MP3 encoding-mode detection increments the analyzer revision, so existing entries become outdated and can be refreshed through this queue.
+- **Manual outdated reanalysis** — see how many indexed entries have an outdated or unknown analyzer version, then reanalyse one file, the selected folder or all outdated files. Legacy results explicitly backfilled by the narrow 320 kbps compatibility rule retain their original analyzer version and are excluded from this queue until they are freshly analysed. Start it only when no regular scan is running, paused or interrupted. The separate queue can be paused or stopped; paused runs require manual resume, while interrupted runs resume automatically after a container restart when the music mount is available and non-empty. A change to MP3 encoding-mode detection increments the analyzer revision, so existing entries become outdated and can be refreshed through this queue.
 - **Pause and resume** — scanning progress is checkpointed in SQLite. Scans interrupted by a container restart resume automatically when the music mount is available and non-empty at startup; otherwise they remain interrupted until the mount returns and you resume them manually. Scans you deliberately paused stay paused until you resume them.
 - **Folder-based overview** — browse your library with status indicators and review tracks in their folder context.
 - **Manual review decisions** — mark a suspected file or folder as a confirmed transcode or a false positive without changing the automatic assessment.
@@ -162,6 +162,30 @@ services:
 - The GHCR package must be public for unauthenticated image pulls.
 
 After starting the Project, open `http://<your-nas-ip>:8081`, check that the library is visible, and start a scan from the dashboard.
+
+## One-time legacy 320 kbps profile-compatibility backfill
+
+The one-time script can mark some older results as **legacy 320 profile-compatible · not verified** so they no longer occupy the manual review queue. It reuses the current `assess_file()` verdict on stored measurements, but it does **not** change the stored status, estimated bitrate, evidence JSON, or analyzer version/revision. The marker is triage metadata only; it is not a `not_a_transcode` decision and is not proof of an original 320 kbps encode.
+
+There is an important limitation: a 256 kbps source with a sufficiently high low-pass (for example, around 20.1 kHz) can be indistinguishable from a genuine 320 kbps file using this cutoff measurement alone. The marker therefore says only that the stored spectrum is compatible with the 320 profile. It must not be interpreted as evidence of provenance or as a confirmed false-positive decision.
+
+To avoid applying weaker historical sampling to long tracks, the script only accepts tracks up to 120 seconds (which were analysed in full) or longer tracks whose stored metadata proves the six evenly distributed 20-second windows introduced in PR #37. Older long-track results without that coverage are skipped.
+
+Marked rows remain **outdated and eligible for manual reanalysis**. This is intentional: the marker removes them from the manual *review* queue, not from the fresh-analysis queue. A successful fresh analysis clears the marker automatically. `ANALYZER_REVISION` remains 14; this migration does not trigger a full-library rescan.
+
+After updating the container to an image containing this script, open a terminal in the container (or replace the placeholder below with its actual Docker container name) and first run a dry-run:
+
+```bash
+docker exec -it <mp3check-container-name> python /srv/scripts/backfill_legacy_320.py --db /data/mp3check.db
+```
+
+Review the count, sample paths, and interpretation. To apply, run:
+
+```bash
+docker exec -it <mp3check-container-name> python /srv/scripts/backfill_legacy_320.py --db /data/mp3check.db --apply
+```
+
+The script creates a SQLite-consistent backup before writing. It is idempotent and only sets the separate compatibility marker on stale, unreviewed, explicitly CBR 44.1 kHz MP3 results that pass the current compatibility assessment and sampling-coverage requirements. VBR, unknown-mode, manually reviewed, incomplete, unsafe long-track samples, and non-MP3 results are left untouched. The database is the only thing modified; audio files are never opened or changed. The backup is retained alongside the database.
 
 ## Library scanning and data safety
 

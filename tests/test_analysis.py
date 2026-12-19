@@ -452,6 +452,25 @@ def test_real_nas_ulver_preface_with_unstable_cutoff_remains_inconclusive():
     assert "do not provide enough coherent evidence" in result["explanation"]
 
 
+
+def test_high_320_compatibility_predicate_matches_strict_legacy_thresholds():
+    from app.analysis import is_high_320_compatible
+
+    info = {"codec": "mp3", "lossless": False, "vbr": False,
+            "sample_rate": 44100, "claimed_kbps": 320}
+    measurements = {"cutoff_hz": 19_900, "cutoff_stable": True,
+                    "valid_segment_ratio": 0.9, "cutoff_spread_hz": 100}
+    assert is_high_320_compatible(info, measurements)
+    assert is_high_320_compatible(info, {**measurements, "cutoff_hz": 19_850})
+    for change in (
+        {"cutoff_hz": 19_849}, {"cutoff_stable": False},
+        {"valid_segment_ratio": 0.899}, {"cutoff_spread_hz": 101},
+    ):
+        assert not is_high_320_compatible(info, {**measurements, **change})
+    assert not is_high_320_compatible({**info, "vbr": None}, measurements)
+    assert not is_high_320_compatible({**info, "sample_rate": 48000}, measurements)
+
+
 def test_real_nas_vbr_compilation_has_no_cbr_source_estimate():
     # Original NAS observation: Northern Black Metal compilation track,
     # VBR average 204 kbps, cutoff around 18.6 kHz, 6/6 segments, 35 Hz spread.

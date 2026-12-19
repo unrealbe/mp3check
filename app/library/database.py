@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS files(
   mtime_ns INTEGER NOT NULL,
   analyzer_version TEXT,
   analyzer_revision INTEGER,
+  compatibility_override INTEGER NOT NULL DEFAULT 0,
   analyzed_at TEXT,
   status TEXT,
   reported_kbps INTEGER,
@@ -68,7 +69,7 @@ SORTS = {
     "suspicion": "CASE status WHEN 'likely_transcoded' THEN 0 WHEN 'inconclusive' THEN 1 WHEN 'error' THEN 2 ELSE 3 END",
 }
 COLUMNS = ("id, path, size, status, reported_kbps, estimated_kbps, spectral_profile_kbps, cutoff_hz, codec, vbr, "
-           "sample_rate, duration, analyzed_at, error, analyzer_version, analyzer_revision, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
+           "sample_rate, duration, analyzed_at, error, analyzer_version, analyzer_revision, compatibility_override, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
 
 
 def now():
@@ -95,6 +96,8 @@ class Database:
                 self._conn.execute("ALTER TABLE files ADD COLUMN spectral_profile_kbps INTEGER")
             if 'analyzer_revision' not in file_columns:
                 self._conn.execute("ALTER TABLE files ADD COLUMN analyzer_revision INTEGER")
+            if 'compatibility_override' not in file_columns:
+                self._conn.execute("ALTER TABLE files ADD COLUMN compatibility_override INTEGER NOT NULL DEFAULT 0")
             columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
             if 'done' not in columns:
                 self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
@@ -161,14 +164,28 @@ class Database:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                # Revalidate the snapshot while holding the write reservation.
+                # A concurrent database change may have removed or changed a row after
+                # the caller selected it but before this queue was created.
+                eligible = []
+                for row in rows:
+                    current = self._conn.execute(
+                        "SELECT id,path,size,mtime_ns FROM files "
+                        "WHERE id=? AND path=? AND size=? AND mtime_ns=? ",
+                        (row["id"], row["path"], row["size"], row["mtime_ns"]),
+                    ).fetchone()
+                    if current:
+                        eligible.append(current)
+                if not eligible:
+                    raise ValueError("No eligible outdated files remain for reanalysis")
                 cur = self._conn.execute(
                     "INSERT INTO reanalysis_runs(state,version,target,total,started_at) VALUES('running',?,?,?,?)",
-                    (version, target, len(rows), now()),
+                    (version, target, len(eligible), now()),
                 )
                 run_id = cur.lastrowid
                 self._conn.executemany(
                     "INSERT INTO reanalysis_items(run_id,file_id,path,size,mtime_ns) VALUES(?,?,?,?,?)",
-                    [(run_id, r["id"], r["path"], r["size"], r["mtime_ns"]) for r in rows],
+                    [(run_id, r["id"], r["path"], r["size"], r["mtime_ns"]) for r in eligible],
                 )
                 self._conn.commit()
                 return run_id
@@ -235,7 +252,7 @@ class Database:
         values = {"path": path, "size": size, "mtime_ns": mtime_ns, "analyzer_version": version, "analyzer_revision": None,
                   "analyzed_at": now(), "status": None, "reported_kbps": None, "estimated_kbps": None,
                   "spectral_profile_kbps": None, "cutoff_hz": None, "codec": None, "vbr": None, "sample_rate": None, "duration": None,
-                  "error": None, "result_json": None, **cols}
+                  "error": None, "result_json": None, "compatibility_override": 0, **cols}
         names = list(values)
         updates = ", ".join(f"{n}=excluded.{n}" for n in names if n != "path")
         self._run(
@@ -274,11 +291,12 @@ class Database:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 row = self._conn.execute(
-                    "SELECT path,size,mtime_ns,status,codec,vbr FROM files WHERE id=?",
+                    "SELECT path,size,mtime_ns,status,codec,vbr,compatibility_override FROM files WHERE id=?",
                     (file_id,),
                 ).fetchone()
                 if (
                     not row
+                    or bool(row["compatibility_override"])
                     or row["status"] not in ("likely_transcoded", "inconclusive")
                     or str(row["codec"] or "").lower() in ("flac","alac","ape","wavpack","wv","tta","wav")
                     or str(row["codec"] or "").lower().startswith("pcm_")
@@ -316,7 +334,8 @@ class Database:
                     "AND status IN ('likely_transcoded','inconclusive') "
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
-                    "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1)",
+                    "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1) "
+                    "AND COALESCE(compatibility_override,0)=0",
                     (len(prefix),prefix),
                 ).fetchall()
                 accepted_at = now()
@@ -344,7 +363,7 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     "WHERE substr(files.path, 1, ?) = ? "
-                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND reviews.path IS NULL",
+                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
                     (len(prefix), prefix),
                 ).fetchall()
                 accepted_at = now()
@@ -380,6 +399,7 @@ class Database:
                     f"WHERE substr(files.path, 1, ?) = ? AND files.status IN ({placeholders}) "
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') ""AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
+                    "AND COALESCE(files.compatibility_override,0)=0 "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
                 ).fetchall()
@@ -399,7 +419,7 @@ class Database:
 
     def albums_needing_review(self, root):
         prefix = root.rstrip("/") + "/"
-        rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
+        rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override, 0)=0 AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
         albums = {}
         for row in rows:
             parent = str(Path(row["path"]).parent)
@@ -443,6 +463,7 @@ class Database:
                 AND lower(coalesce(codec, '')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav')
                 AND lower(coalesce(codec, '')) NOT LIKE 'pcm_%'
                 AND NOT (lower(coalesce(codec, '')) = 'mp3' AND coalesce(vbr, 0) = 1)
+                AND COALESCE(compatibility_override, 0)=0
                 AND NOT EXISTS (SELECT 1 FROM reviews WHERE reviews.path=files.path
                     AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns))""")
         if status:
@@ -480,7 +501,7 @@ class Database:
         rows = self._all(
             "SELECT files.id, files.path, files.size, files.status, files.reported_kbps, files.estimated_kbps, files.spectral_profile_kbps, "
             "files.cutoff_hz, files.codec, files.vbr, files.sample_rate, files.duration, files.analyzed_at, files.analyzer_version, files.analyzer_revision, "
-            "files.error, 1 AS accepted, reviews.decision AS review_decision" + where
+            "files.error, files.compatibility_override, 1 AS accepted, reviews.decision AS review_decision" + where
             + " ORDER BY reviews.accepted_at DESC, files.path COLLATE NOCASE LIMIT ? OFFSET ?",
             (limit, offset),
         )
@@ -490,13 +511,13 @@ class Database:
         """Aggregate indexed descendants and distinguish pending suspects from confirmed transcodes."""
         rows = self._all(
             "SELECT substr(f.path, length(?) + 1, instr(substr(f.path, length(?) + 1), '/') - 1) AS name, "
-            "f.status, f.analyzer_version, f.analyzer_revision, "
+            "f.status, f.analyzer_version, f.analyzer_revision, f.compatibility_override, "
             "CASE WHEN r.path IS NOT NULL THEN r.decision ELSE NULL END AS review_decision, "
             "COUNT(*) AS n FROM files f LEFT JOIN reviews r "
             "ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns "
             "WHERE f.path >= ? AND f.path < ? "
             "AND instr(substr(f.path, length(?) + 1), '/') > 0 "
-            "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, review_decision",
+            "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, f.compatibility_override, review_decision",
             (prefix, prefix, prefix, prefix[:-1] + "0", prefix),
         )
         folders = {}
@@ -512,7 +533,8 @@ class Database:
             item[key] += row["n"]
             if row["review_decision"] == "indeed_transcode":
                 item["confirmed_transcodes"] += row["n"]
-            elif status == "likely_transcoded" and row["review_decision"] is None:
+            elif (status == "likely_transcoded" and row["review_decision"] is None
+                  and not bool(row["compatibility_override"])):
                 item["suspect"] += row["n"]
             if (status in ("likely_transcoded", "inconclusive")
                     and row["review_decision"] is None and current_version
