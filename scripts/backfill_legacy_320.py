@@ -10,8 +10,12 @@ import argparse
 import json
 import os
 import sqlite3
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+# Direct execution sets sys.path[0] to /srv/scripts, not /srv.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.analysis import assess_file, is_high_320_compatible
 from app.library.scanner import ANALYZER_REVISION, analyzer_version
@@ -35,9 +39,13 @@ def _assessment_from_stored_result(result: dict) -> dict:
         "segment_cutoffs_hz": result.get("segment_cutoffs_hz"),
         "sampled_windows": result.get("sampled_windows"),
     }
-    if not is_high_320_compatible(info, measurements):
+    try:
+        if not is_high_320_compatible(info, measurements):
+            return {}
+        return assess_file(info, measurements)
+    except (TypeError, ValueError, KeyError, OverflowError):
+        # One malformed legacy JSON record must never abort the whole backfill.
         return {}
-    return assess_file(info, measurements)
 
 
 def _backup_database(connection: sqlite3.Connection, db_path: Path) -> Path:
@@ -55,11 +63,47 @@ def _backup_database(connection: sqlite3.Connection, db_path: Path) -> Path:
     return backup
 
 
+def _candidate_rows(connection: sqlite3.Connection, current_version: str):
+    return connection.execute(
+        """
+        SELECT f.id, f.path, f.size, f.mtime_ns, f.analyzer_version,
+               f.analyzer_revision, f.result_json
+        FROM files AS f
+        LEFT JOIN reviews AS r
+          ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns
+        WHERE f.status IN ('likely_transcoded', 'inconclusive')
+          AND lower(coalesce(f.codec, '')) = 'mp3'
+          AND f.vbr = 0
+          AND f.sample_rate = 44100
+          AND f.reported_kbps = 320
+          AND coalesce(f.compatibility_override, 0) = 0
+          AND (f.analyzer_version IS NULL OR f.analyzer_version != ?
+               OR f.analyzer_revision IS NULL OR f.analyzer_revision != ?)
+          AND r.path IS NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM reanalysis_items i
+              JOIN reanalysis_runs rr ON rr.id=i.run_id
+              WHERE i.file_id=f.id AND i.processed=0
+                AND rr.state IN ('running', 'paused', 'interrupted')
+          )
+        ORDER BY f.path COLLATE NOCASE
+        """,
+        (current_version, ANALYZER_REVISION),
+    ).fetchall()
+
+
 def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
     path = Path(db_path)
     if not path.is_file():
         raise FileNotFoundError(f"Database not found: {path}")
-    connection = sqlite3.connect(str(path))
+
+    # Dry-run is genuinely read-only. Apply mode takes a SQLite-consistent
+    # backup, then reserves the writer before selecting any candidate rows.
+    if apply:
+        connection = sqlite3.connect(str(path))
+    else:
+        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     try:
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(files)")}
@@ -70,63 +114,57 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                 "Database schema is missing " + ", ".join(sorted(missing)) +
                 ". Start the updated MP3Check container once before running this script."
             )
+        tables = {row["name"] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        if not {"reviews", "reanalysis_runs", "reanalysis_items"}.issubset(tables):
+            raise RuntimeError("Database is missing review or reanalysis tables; start the updated container first.")
 
         current_version = analyzer_version()
-        rows = connection.execute(
-            """
-            SELECT f.id, f.path, f.size, f.mtime_ns, f.analyzer_revision,
-                   f.result_json
-            FROM files AS f
-            LEFT JOIN reviews AS r
-              ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns
-            WHERE f.status IN ('likely_transcoded', 'inconclusive')
-              AND lower(coalesce(f.codec, '')) = 'mp3'
-              AND f.vbr = 0
-              AND f.sample_rate = 44100
-              AND f.reported_kbps = 320
-              AND coalesce(f.compatibility_override, 0) = 0
-              AND (f.analyzer_version IS NULL OR f.analyzer_version != ?
-                   OR f.analyzer_revision IS NULL OR f.analyzer_revision != ?)
-              AND r.path IS NULL
-            ORDER BY f.path COLLATE NOCASE
-            """,
-            (current_version, ANALYZER_REVISION),
-        ).fetchall()
+        backup = str(_backup_database(connection, path)) if apply else None
+        if apply:
+            connection.execute("BEGIN IMMEDIATE")
 
-        candidates = []
-        skipped_invalid = 0
-        for row in rows:
-            try:
-                stored = json.loads(row["result_json"] or "")
-            except (TypeError, json.JSONDecodeError):
-                skipped_invalid += 1
-                continue
-            if not isinstance(stored, dict):
-                skipped_invalid += 1
-                continue
-            assessment = _assessment_from_stored_result(stored)
-            if assessment:
-                updated = dict(stored)
+        try:
+            rows = _candidate_rows(connection, current_version)
+            candidates = []
+            skipped_invalid = 0
+            for row in rows:
+                try:
+                    stored = json.loads(row["result_json"] or "")
+                except (TypeError, json.JSONDecodeError):
+                    skipped_invalid += 1
+                    continue
+                if not isinstance(stored, dict):
+                    skipped_invalid += 1
+                    continue
+                assessment = _assessment_from_stored_result(stored)
+                if not assessment or assessment.get("status") != "consistent":
+                    skipped_invalid += 1
+                    continue
+                # Remove stale low-confidence/profile fields before merging the
+                # new assessment, since the current assessment may omit them.
+                updated = {
+                    key: value for key, value in stored.items()
+                    if key not in ("estimate_confidence", "spectral_profile_kbps")
+                }
                 updated.update(assessment)
                 updated["message"] = assessment["explanation"]
                 candidates.append((row, updated, assessment))
 
-        report = {
-            "database": str(path),
-            "mode": "apply" if apply else "dry-run",
-            "current_analyzer_version": current_version,
-            "current_analyzer_revision": ANALYZER_REVISION,
-            "eligible_candidates": len(candidates),
-            "skipped_invalid_results": skipped_invalid,
-            "sample_paths": [row["path"] for row, _, _ in candidates[:20]],
-            "backup": None,
-        }
-        if not apply or not candidates:
-            return report
+            report = {
+                "database": str(path),
+                "mode": "apply" if apply else "dry-run",
+                "current_analyzer_version": current_version,
+                "current_analyzer_revision": ANALYZER_REVISION,
+                "eligible_candidates": len(candidates),
+                "skipped_invalid_results": skipped_invalid,
+                "sample_paths": [row["path"] for row, _, _ in candidates[:20]],
+                "backup": backup,
+            }
+            if not apply:
+                return report
 
-        report["backup"] = str(_backup_database(connection, path))
-        connection.execute("BEGIN IMMEDIATE")
-        try:
             changed = 0
             for row, updated, assessment in candidates:
                 cursor = connection.execute(
@@ -149,6 +187,13 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                           WHERE r.path=files.path AND r.size=files.size
                             AND r.mtime_ns=files.mtime_ns
                       )
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM reanalysis_items i
+                          JOIN reanalysis_runs rr ON rr.id=i.run_id
+                          WHERE i.file_id=files.id AND i.processed=0
+                            AND rr.state IN ('running', 'paused', 'interrupted')
+                      )
                     """,
                     (
                         assessment.get("estimated_kbps"),
@@ -160,10 +205,11 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                 changed += cursor.rowcount
             connection.commit()
             report["updated"] = changed
+            return report
         except Exception:
-            connection.rollback()
+            if apply:
+                connection.rollback()
             raise
-        return report
     finally:
         connection.close()
 
