@@ -242,9 +242,10 @@ def _assess_file(info: dict, measurements: dict) -> dict:
         })
 
     if cutoff is None:
-        # A complete 320 kbps CBR sample with no detected cliff is useful
-        # compatibility context, but cannot rule out a gently filtered lower-
-        # bitrate source. Keep the formal assessment inconclusive.
+        # Practical library policy: accept a fully sampled 320 kbps CBR file
+        # with no detectable lower-bitrate signature. This is compatibility,
+        # not proof of provenance; a gently filtered lower-bitrate source
+        # cannot be ruled out.
         sampled_windows = measurements.get("sampled_windows") or []
         skipped_windows = measurements.get("skipped_windows") or []
         complete_320_no_cliff = bool(
@@ -255,6 +256,7 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             and int(info.get("sample_rate") or 0) == 44_100
             and int(measurements.get("total_segment_count") or 0) >= 4
             and int(measurements.get("valid_segment_count") or 0) == 0
+            and len(sampled_windows) >= 4
             and not skipped_windows
             and not measurements.get("decode_interrupted")
             and measurements.get("decode_stopped_at_seconds") is None
@@ -262,16 +264,28 @@ def _assess_file(info: dict, measurements: dict) -> dict:
         if complete_320_no_cliff:
             findings.append({
                 "key": "high_bitrate_no_cliff_compatibility",
-                "label": "320 kbps profile-compatible — no lower-bitrate signature detected",
+                "label": "320 kbps compatible — no lower-bitrate signature detected",
                 "level": "neutral",
                 "detail": (
-                    "The file reports 320 kbps CBR at 44.1 kHz. The complete "
-                    "available spectral analysis found no encoder-style high-frequency "
-                    "cliff. This is compatible with a high-bitrate profile, but a "
-                    "lower-bitrate source with gentle filtering cannot be excluded. "
-                    "This is not proof that the file was never transcoded."
+                    "The file reports 320 kbps CBR at 44.1 kHz. At least four "
+                    "distributed sample windows were decoded successfully and no "
+                    "encoder-style high-frequency cliff was detected. MP3Check "
+                    "treats this as compatible with a 320 kbps profile for practical "
+                    "library review. A lower-bitrate source with gentle filtering "
+                    "cannot be ruled out; this is not proof of original encoding."
                 ),
             })
+            return {
+                "status": "consistent",
+                "estimated_kbps": None,
+                "findings": findings,
+                "explanation": (
+                    "The file reports 320 kbps CBR and the complete sampled analysis "
+                    "found no obvious lower-bitrate spectral signature. It is accepted "
+                    "as 320 kbps profile-compatible for practical library review; "
+                    "this does not prove that it was originally encoded at 320 kbps."
+                ),
+            }
         if info.get("lossless"):
             findings.append({
                 "key": "lossless_interpretation",
