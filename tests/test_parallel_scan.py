@@ -1,0 +1,109 @@
+import json
+import threading
+import time
+from pathlib import Path
+
+from app.library import build_library
+
+
+def _touch(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"test audio placeholder")
+    return path
+
+
+def _result(path):
+    return {
+        "status": "consistent",
+        "claimed_kbps": 320,
+        "estimated_kbps": 320,
+        "cutoff_hz": 20100,
+        "codec": "mp3",
+        "vbr": False,
+        "sample_rate": 44100,
+        "duration": 30.0,
+        "explanation": f"analysed {Path(path).name}",
+        "findings": [],
+    }
+
+
+def test_parallel_scan_runs_multiple_analyzers_but_keeps_database_writes_on_coordinator(
+    monkeypatch, tmp_path
+):
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps({"theme": "system", "advanced_mode": False, "max_workers": 3})
+    )
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+
+    root = tmp_path / "music"
+    for index in range(8):
+        _touch(root / "artist" / f"{index:02d}.mp3")
+
+    active = 0
+    maximum_active = 0
+    lock = threading.Lock()
+    analysis_threads = set()
+    database_threads = []
+
+    def analyze(path):
+        nonlocal active, maximum_active
+        with lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+            analysis_threads.add(threading.current_thread().name)
+        time.sleep(0.06)
+        with lock:
+            active -= 1
+        return _result(path)
+
+    library = build_library(root, tmp_path / "library.db", analyze, lambda path: b"", version="test")
+    original_save = library.db.save_result
+
+    def save_result(*args, **kwargs):
+        database_threads.append(threading.current_thread().name)
+        return original_save(*args, **kwargs)
+
+    library.db.save_result = save_result
+    library.manager.start()
+    library.manager.join(10)
+
+    status = library.manager.status()
+    assert status["state"] == "done"
+    assert status["analyzed"] == 8
+    assert maximum_active >= 2
+    assert maximum_active <= 3
+    assert len(analysis_threads) >= 2
+    assert database_threads
+    assert all(not name.startswith("mp3check-analysis") for name in database_threads)
+    assert len(library.db.list_files()[0]) == 8
+
+
+def test_scan_defaults_to_one_worker_when_setting_is_missing(monkeypatch, tmp_path):
+    monkeypatch.delenv("MP3CHECK_SETTINGS", raising=False)
+    monkeypatch.setenv("MP3CHECK_DB", str(tmp_path / "mp3check.db"))
+
+    root = tmp_path / "music"
+    for index in range(4):
+        _touch(root / f"{index:02d}.mp3")
+
+    active = 0
+    maximum_active = 0
+    lock = threading.Lock()
+
+    def analyze(path):
+        nonlocal active, maximum_active
+        with lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+        time.sleep(0.02)
+        with lock:
+            active -= 1
+        return _result(path)
+
+    library = build_library(root, tmp_path / "library.db", analyze, lambda path: b"", version="test")
+    library.manager.start()
+    library.manager.join(10)
+
+    assert library.manager.status()["state"] == "done"
+    assert maximum_active == 1
