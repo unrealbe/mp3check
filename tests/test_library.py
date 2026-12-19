@@ -1705,14 +1705,23 @@ def test_scan_batches_progress_checkpoints_and_flushes_final_partial_batch(libra
 
     monkeypatch.setattr(library.db, "checkpoint_scan_batch", record_batch)
 
+    progress_before_cleanup = []
+    original_remove = library.db.remove_missing_for_scan
+
+    def record_cleanup(scan_id, under):
+        progress_before_cleanup.append(library.db.progress_count(scan_id))
+        return original_remove(scan_id, under)
+
+    monkeypatch.setattr(library.db, "remove_missing_for_scan", record_cleanup)
+
     result = scan(library)
 
     assert result["state"] == "done"
     assert [len(paths) for paths, _ in batches] == [2, 1]
     assert sum(len(paths) for paths, _ in batches) == 3
     assert batches[-1][1]["done"] == 3
-    # The final partial batch must be visible to missing-file reconciliation.
-    assert library.db.progress_count(library.manager._scan_id) == 3
+    # The final partial batch must be visible before missing-file reconciliation.
+    assert progress_before_cleanup == [3]
     assert len(library.db._all("SELECT path FROM files")) == 3
 
 
