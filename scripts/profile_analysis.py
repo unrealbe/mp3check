@@ -29,6 +29,19 @@ def timed_call(function, *args, **kwargs):
     return result, (time.perf_counter() - started) * 1000.0
 
 
+def format_summary(result: dict) -> str:
+    """Format the file metadata shown in human-readable profile output."""
+    claimed = result["claimed_bitrate_kbps"]
+    vbr = result["vbr"]
+    return (
+        f"{result['codec']} · {result['sample_rate_hz']} Hz · "
+        f"{result['duration_seconds']} s · "
+        f"{result['file_size_bytes']:,} bytes · "
+        f"claimed {claimed if claimed is not None else 'unknown'} kbps · "
+        f"VBR {vbr if vbr is not None else 'unknown'}"
+    )
+
+
 def profile(path: Path) -> dict:
     from app import main as pipeline
 
@@ -152,13 +165,7 @@ def main() -> int:
         return 0
 
     print(f"MP3Check single-file profile: {result['file']}")
-    print(
-        f"{result['codec']} · {result['sample_rate_hz']} Hz · "
-        f"{result['duration_seconds']} s · "
-        f"{result['file_size_bytes']:,} bytes · "
-        f"claimed {result['claimed_bitrate_kbps'] or 'unknown'} kbps · "
-        f"VBR {result['vbr'] if result['vbr'] is not None else 'unknown'}"
-    )
+    print(format_summary(result))
     print(
         f"Decoded {result['decoded_audio_seconds']} s into "
         f"{result['decoded_samples']:,} samples; "
