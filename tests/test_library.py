@@ -1356,3 +1356,34 @@ def test_database_migrates_pre_revision_files_table(tmp_path):
     assert "analyzer_revision" in columns
     row = db._all("SELECT analyzer_revision FROM files WHERE path=?", ("/music/legacy.mp3",))[0]
     assert row["analyzer_revision"] is None
+
+
+def test_save_error_persists_current_analyzer_revision_and_is_not_outdated(tmp_path):
+    from app.library.database import Database
+    from app.library.scanner import ANALYZER_REVISION
+
+    db = Database(tmp_path / "errors.db")
+    db.save_error(
+        "/music/tool-failure.mp3", 123, 456, "fingerprint-v1",
+        "FFmpeg executable unavailable", ANALYZER_REVISION,
+    )
+    row = db._all(
+        "SELECT analyzer_revision, status, error FROM files WHERE path=?",
+        ("/music/tool-failure.mp3",),
+    )[0]
+    assert row["analyzer_revision"] == ANALYZER_REVISION
+    assert row["status"] == "error"
+    assert db.outdated_count("fingerprint-v1", revision=ANALYZER_REVISION) == 0
+
+
+def test_folder_children_uses_path_index_for_prefix_range(tmp_path):
+    from app.library.database import Database
+
+    db = Database(tmp_path / "folders.db")
+    plan = db._all(
+        "EXPLAIN QUERY PLAN SELECT path FROM files WHERE path >= ? AND path < ?",
+        ("/music/artist/", "/music/artist0"),
+    )
+    details = " ".join(row["detail"] for row in plan)
+    assert "INDEX" in details.upper()
+    assert "path" in details.lower()
