@@ -166,14 +166,29 @@ class Database:
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                # Revalidate the snapshot while holding the write reservation.
+                # A legacy compatibility backfill may have marked a row after the
+                # caller selected it but before this queue was created.
+                eligible = []
+                for row in rows:
+                    current = self._conn.execute(
+                        "SELECT id,path,size,mtime_ns FROM files "
+                        "WHERE id=? AND path=? AND size=? AND mtime_ns=? "
+                        "AND COALESCE(compatibility_override, 0)=0",
+                        (row["id"], row["path"], row["size"], row["mtime_ns"]),
+                    ).fetchone()
+                    if current:
+                        eligible.append(current)
+                if not eligible:
+                    raise ValueError("No eligible outdated files remain for reanalysis")
                 cur = self._conn.execute(
                     "INSERT INTO reanalysis_runs(state,version,target,total,started_at) VALUES('running',?,?,?,?)",
-                    (version, target, len(rows), now()),
+                    (version, target, len(eligible), now()),
                 )
                 run_id = cur.lastrowid
                 self._conn.executemany(
                     "INSERT INTO reanalysis_items(run_id,file_id,path,size,mtime_ns) VALUES(?,?,?,?,?)",
-                    [(run_id, r["id"], r["path"], r["size"], r["mtime_ns"]) for r in rows],
+                    [(run_id, r["id"], r["path"], r["size"], r["mtime_ns"]) for r in eligible],
                 )
                 self._conn.commit()
                 return run_id
@@ -495,13 +510,13 @@ class Database:
         """Aggregate indexed descendants and distinguish pending suspects from confirmed transcodes."""
         rows = self._all(
             "SELECT substr(f.path, length(?) + 1, instr(substr(f.path, length(?) + 1), '/') - 1) AS name, "
-            "f.status, f.analyzer_version, f.analyzer_revision, "
+            "f.status, f.analyzer_version, f.analyzer_revision, f.compatibility_override, "
             "CASE WHEN r.path IS NOT NULL THEN r.decision ELSE NULL END AS review_decision, "
             "COUNT(*) AS n FROM files f LEFT JOIN reviews r "
             "ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns "
             "WHERE f.path >= ? AND f.path < ? "
             "AND instr(substr(f.path, length(?) + 1), '/') > 0 "
-            "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, review_decision",
+            "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, f.compatibility_override, review_decision",
             (prefix, prefix, prefix, prefix[:-1] + "0", prefix),
         )
         folders = {}
@@ -520,7 +535,7 @@ class Database:
             elif status == "likely_transcoded" and row["review_decision"] is None:
                 item["suspect"] += row["n"]
             if (status in ("likely_transcoded", "inconclusive")
-                    and row["review_decision"] is None and current_version
+                    and row["review_decision"] is None and not bool(row["compatibility_override"]) and current_version
                     and (row["analyzer_version"] != current_version
                          or row["analyzer_revision"] is None
                          or (current_revision is not None and row["analyzer_revision"] != current_revision))):
