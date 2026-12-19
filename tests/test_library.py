@@ -1711,3 +1711,29 @@ def test_scan_batches_progress_checkpoints_and_flushes_final_partial_batch(libra
     assert [len(paths) for paths, _ in batches] == [2, 1]
     assert sum(len(paths) for paths, _ in batches) == 3
     assert batches[-1][1]["done"] == 3
+    # The final partial batch must be visible to missing-file reconciliation.
+    assert lib.db.progress_count(lib.manager._scan_id) == 3
+    assert len(lib.db._all("SELECT path FROM files")) == 3
+
+
+def test_checkpoint_flush_failure_preserves_pause_and_existing_error(library, monkeypatch):
+    lib = library
+    original_analyze = lib.manager.analyze_fn
+
+    def pause_after_analysis(path):
+        result = original_analyze(path)
+        lib.manager._set(error="Original scan issue")
+        lib.manager.pause()
+        return result
+
+    lib.manager.analyze_fn = pause_after_analysis
+
+    def fail_checkpoint(*args, **kwargs):
+        raise OSError("checkpoint disk failure")
+
+    monkeypatch.setattr(lib.db, "checkpoint_scan_batch", fail_checkpoint)
+    result = scan(lib)
+
+    assert result["state"] == "paused"
+    assert "Original scan issue" in result["error"]
+    assert "checkpoint disk failure" in result["error"]
