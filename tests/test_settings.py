@@ -62,6 +62,14 @@ def test_production_app_registers_settings_api(monkeypatch, tmp_path):
 def test_settings_api_rejects_worker_count_outside_safe_bounds(monkeypatch, tmp_path):
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
     client = settings_client()
+    for workers in (1, 4):
+        response = client.put(
+            "/api/settings",
+            json={"theme": "system", "advanced_mode": False, "max_workers": workers},
+        )
+        assert response.status_code == 200
+        assert response.json()["max_workers"] == workers
+
     for workers in (0, 5, -1, 1.5):
         response = client.put(
             "/api/settings",
