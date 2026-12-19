@@ -24,9 +24,9 @@ def _run_ui_helpers(payload):
         if any(line.strip().startswith(f"const {name}=") for name in HELPERS)
     ]
     assert len(helpers) == len(HELPERS)
-    program = "\\n".join(helpers)
-    program += "\\nconst input=" + json.dumps(payload) + ";"
-    program += "\\nconsole.log(JSON.stringify({"
+    program = "\n".join(helpers)
+    program += "\nconst input=" + json.dumps(payload) + ";"
+    program += "\nconsole.log(JSON.stringify({"
     program += "codec:libEncoding(input.noProfile),"
     program += "noProfile:libSourceEstimate(input.noProfile),"
     program += "noCliff:libSourceEstimate(input.noCliff),"
