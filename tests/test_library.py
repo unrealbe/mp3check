@@ -1264,3 +1264,16 @@ def test_folder_and_file_results_show_outdated_analyzer_for_suspects(client, lib
     assert stale["outdated"] is True
     folders = {item["name"]: item for item in client.get("/api/library/folders").json()["items"]}
     assert folders["A"]["outdated_suspect"] == 1
+    assert folders["A"]["suspect"] == 1
+    assert folders["A"]["confirmed_transcodes"] == 0
+
+    assert library.db.accept_file(suspect["id"], "indeed_transcode")
+    folders = {item["name"]: item for item in client.get("/api/library/folders").json()["items"]}
+    assert folders["A"]["suspect"] == 0
+    assert folders["A"]["confirmed_transcodes"] == 1
+    assert folders["A"]["outdated_suspect"] == 0
+
+    assert library.db.accept_file(suspect["id"], "not_a_transcode")
+    folders = {item["name"]: item for item in client.get("/api/library/folders").json()["items"]}
+    assert folders["A"]["suspect"] == 0
+    assert folders["A"]["confirmed_transcodes"] == 0
