@@ -168,6 +168,12 @@ def test_unknown_mp3_mode_shows_stable_lame_reference_profile_without_verdict():
     assert "128 kbps" in profile["label"]
     assert "not proof of a transcode" in profile["detail"]
     assert "not a source-bitrate estimate" in result["explanation"]
+    profile_findings = [
+        item for item in result["findings"]
+        if item["key"] in ("unknown_mode_spectral_profile", "spectral_profile_indication")
+    ]
+    assert len(profile_findings) == 1
+    assert profile_findings[0]["level"] == "neutral"
 
 
 def test_unknown_mode_320_with_stable_20khz_cliff_is_consistent_without_bitrate_estimate():
@@ -567,3 +573,16 @@ def test_spectral_profile_confidence_is_high_only_for_repeatable_full_coverage()
     )
     assert result["spectral_profile_kbps"] == 192
     assert result["spectral_profile_confidence"] == "high"
+
+    medium_measurements = _mp3_measurements(18_750)
+    medium_measurements.update({
+        "valid_segment_count": 4,
+        "total_segment_count": 6,
+        "valid_segment_ratio": 4 / 6,
+        "cutoff_spread_hz": 250,
+    })
+    medium = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        medium_measurements,
+    )
+    assert medium["spectral_profile_confidence"] == "medium"
