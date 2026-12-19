@@ -1,3 +1,5 @@
+import subprocess
+
 import numpy as np
 import pytest
 from fastapi import HTTPException
