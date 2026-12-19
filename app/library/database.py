@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS files(
   mtime_ns INTEGER NOT NULL,
   analyzer_version TEXT,
   analyzer_revision INTEGER,
+  compatibility_override INTEGER NOT NULL DEFAULT 0,
   analyzed_at TEXT,
   status TEXT,
   reported_kbps INTEGER,
@@ -68,7 +69,7 @@ SORTS = {
     "suspicion": "CASE status WHEN 'likely_transcoded' THEN 0 WHEN 'inconclusive' THEN 1 WHEN 'error' THEN 2 ELSE 3 END",
 }
 COLUMNS = ("id, path, size, status, reported_kbps, estimated_kbps, spectral_profile_kbps, cutoff_hz, codec, vbr, "
-           "sample_rate, duration, analyzed_at, error, analyzer_version, analyzer_revision, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
+           "sample_rate, duration, analyzed_at, error, analyzer_version, analyzer_revision, compatibility_override, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
 
 
 def now():
@@ -95,6 +96,8 @@ class Database:
                 self._conn.execute("ALTER TABLE files ADD COLUMN spectral_profile_kbps INTEGER")
             if 'analyzer_revision' not in file_columns:
                 self._conn.execute("ALTER TABLE files ADD COLUMN analyzer_revision INTEGER")
+            if 'compatibility_override' not in file_columns:
+                self._conn.execute("ALTER TABLE files ADD COLUMN compatibility_override INTEGER NOT NULL DEFAULT 0")
             columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
             if 'done' not in columns:
                 self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
@@ -124,6 +127,7 @@ class Database:
     def outdated_count(self, version, target=None, revision=None):
         where = [
             "(status IS NULL OR status != 'not_analyzed')",
+            "COALESCE(compatibility_override, 0) = 0",
             "(analyzer_version IS NULL OR analyzer_version != ? OR analyzer_revision IS NULL)",
         ]
         args = [version]
@@ -235,7 +239,7 @@ class Database:
         values = {"path": path, "size": size, "mtime_ns": mtime_ns, "analyzer_version": version, "analyzer_revision": None,
                   "analyzed_at": now(), "status": None, "reported_kbps": None, "estimated_kbps": None,
                   "spectral_profile_kbps": None, "cutoff_hz": None, "codec": None, "vbr": None, "sample_rate": None, "duration": None,
-                  "error": None, "result_json": None, **cols}
+                  "error": None, "result_json": None, "compatibility_override": 0, **cols}
         names = list(values)
         updates = ", ".join(f"{n}=excluded.{n}" for n in names if n != "path")
         self._run(
@@ -480,7 +484,7 @@ class Database:
         rows = self._all(
             "SELECT files.id, files.path, files.size, files.status, files.reported_kbps, files.estimated_kbps, files.spectral_profile_kbps, "
             "files.cutoff_hz, files.codec, files.vbr, files.sample_rate, files.duration, files.analyzed_at, files.analyzer_version, files.analyzer_revision, "
-            "files.error, 1 AS accepted, reviews.decision AS review_decision" + where
+            "files.error, files.compatibility_override, 1 AS accepted, reviews.decision AS review_decision" + where
             + " ORDER BY reviews.accepted_at DESC, files.path COLLATE NOCASE LIMIT ? OFFSET ?",
             (limit, offset),
         )
