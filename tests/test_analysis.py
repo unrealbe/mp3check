@@ -586,3 +586,15 @@ def test_spectral_profile_confidence_is_high_only_for_repeatable_full_coverage()
         medium_measurements,
     )
     assert medium["spectral_profile_confidence"] == "medium"
+
+    short_measurements = _mp3_measurements(18_750)
+    short_measurements.update({
+        "valid_segment_count": 1,
+        "total_segment_count": 1,
+        "valid_segment_ratio": 1.0,
+    })
+    short_clip = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        short_measurements,
+    )
+    assert short_clip["spectral_profile_confidence"] == "medium"
