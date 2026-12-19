@@ -285,7 +285,7 @@ class ScanManager:
                                 else "Skipped non-regular file; only regular audio files can be analyzed."
                             )
                             self.db.save_error(
-                                key, entry_stat.st_size, entry_stat.st_mtime_ns, version, reason,
+                                key, entry_stat.st_size, entry_stat.st_mtime_ns, version, reason, ANALYZER_REVISION,
                             )
                             self._inc("errors")
                             if not already:
@@ -298,7 +298,7 @@ class ScanManager:
                     if not stat.S_ISREG(st.st_mode):
                         self.db.save_error(
                             key, st.st_size, st.st_mtime_ns, version,
-                            "Skipped non-regular file; only regular audio files can be analyzed.",
+                            "Skipped non-regular file; only regular audio files can be analyzed.", ANALYZER_REVISION,
                         )
                         self._inc("errors")
                         if not already:
@@ -339,10 +339,10 @@ class ScanManager:
                             )
                             if not same_file or not unchanged_fd:
                                 self.db.save_error(key, st.st_size, st.st_mtime_ns, version,
-                                                   "File changed during analysis; retry on next scan.")
+                                                   "File changed during analysis; retry on next scan.", ANALYZER_REVISION)
                                 self._inc("errors")
                             else:
-                                self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result)
+                                self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result, ANALYZER_REVISION)
                                 self._inc("analyzed")
                         except FileNotFoundError as exc:
                             # A missing analyzer executable also raises FileNotFoundError.
@@ -357,11 +357,11 @@ class ScanManager:
                                 continue
                             self.db.save_error(
                                 key, current_stat.st_size, current_stat.st_mtime_ns,
-                                version, _message(exc),
+                                version, _message(exc), ANALYZER_REVISION,
                             )
                             self._inc("errors")
                         except Exception as exc:
-                            self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc))
+                            self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc), ANALYZER_REVISION)
                             self._inc("errors")
                 except FileNotFoundError as exc:
                     # Distinguish a vanished input from a missing tool or other
@@ -376,7 +376,7 @@ class ScanManager:
                         continue
                     self.db.save_error(
                         key, current_stat.st_size, current_stat.st_mtime_ns,
-                        version, _message(exc),
+                        version, _message(exc), ANALYZER_REVISION,
                     )
                     self._inc("errors")
                 except OSError as exc:

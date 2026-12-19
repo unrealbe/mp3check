@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import threading
 from pathlib import Path
 
@@ -420,6 +421,7 @@ def test_folder_browser_aggregates_status_and_lists_direct_files(client, library
     assert by_name["A"]["total"] == 2
     assert by_name["A"]["likely_transcoded"] == 1
     assert by_name["A"]["assessment"] == "red"
+    assert by_name["A"]["outdated_suspect"] == 0
     assert by_name["B"]["total"] == 1
     assert by_name["B"]["unknown"] == 1
     assert by_name["B"]["assessment"] == "orange"
@@ -1244,3 +1246,144 @@ def test_spectral_indication_sort_uses_reference_profile_before_source_estimate(
         "/music/source-estimate.mp3",
         "/music/higher-reference.mp3",
     ]
+
+
+def test_folder_and_file_results_show_outdated_analyzer_for_suspects(client, library):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files").json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    assert suspect["analyzer_revision"] == 14
+    assert suspect["outdated"] is False
+
+    library.db._run(
+        "UPDATE files SET analyzer_version=?, analyzer_revision=? WHERE id=?",
+        ("old-fingerprint", 13, suspect["id"]),
+    )
+    stale = client.get(f"/api/library/files/{suspect['id']}").json()
+    assert stale["analyzer_revision"] == 13
+    assert stale["outdated"] is True
+    folders = {item["name"]: item for item in client.get("/api/library/folders").json()["items"]}
+    assert folders["A"]["outdated_suspect"] == 1
+    assert folders["A"]["suspect"] == 1
+    assert folders["A"]["confirmed_transcodes"] == 0
+
+    assert library.db.accept_file(suspect["id"], "indeed_transcode")
+    folders = {item["name"]: item for item in client.get("/api/library/folders").json()["items"]}
+    assert folders["A"]["suspect"] == 0
+    assert folders["A"]["confirmed_transcodes"] == 1
+    assert folders["A"]["outdated_suspect"] == 0
+
+    assert library.db.accept_file(suspect["id"], "not_a_transcode")
+    folders = {item["name"]: item for item in client.get("/api/library/folders").json()["items"]}
+    assert folders["A"]["suspect"] == 0
+    assert folders["A"]["confirmed_transcodes"] == 0
+
+
+def test_legacy_analyzed_row_without_revision_is_outdated_and_reanalysable(library, client):
+    from app.library.scanner import ANALYZER_REVISION
+
+    uncertain = touch(library.root / "A" / "uncertain.mp3")
+    scan(library)
+    rows, _ = library.db.list_files(status="inconclusive")
+    row = next(item for item in rows if item["path"] == str(uncertain))
+    library.db._run("UPDATE files SET analyzer_revision=NULL WHERE id=?", (row["id"],))
+
+    detail = client.get(f"/api/library/files/{row['id']}").json()
+    assert detail["analyzer_revision"] is None
+    assert detail["outdated"] is True
+    assert library.db.outdated_count("v1", revision=ANALYZER_REVISION) >= 1
+
+    queued = client.post(f"/api/library/reanalysis/files/{row['id']}")
+    assert queued.status_code == 202
+    library.reanalysis._thread.join(10)
+    refreshed = library.db.get(row["id"])
+    assert refreshed["analyzer_revision"] == ANALYZER_REVISION
+
+
+def test_folder_children_includes_lowercase_and_non_bmp_folder_names(library):
+    from app.library.scanner import ANALYZER_REVISION
+
+    folder_name = "lower_𐀀"
+    track = library.root / folder_name / "Album" / "track.mp3"
+    touch(track)
+    stat = track.stat()
+    library.db.save_result(
+        str(track), stat.st_size, stat.st_mtime_ns, "v1",
+        {"status": "consistent", "claimed_kbps": 320, "estimated_kbps": 320,
+         "codec": "mp3", "vbr": False, "findings": []},
+        ANALYZER_REVISION,
+    )
+    items = library.db.folder_children(
+        str(library.root) + "/", "v1", ANALYZER_REVISION,
+    )
+    assert folder_name in {item["name"] for item in items}
+
+
+def test_verified_transcode_listing_includes_analyzer_revision(library, client):
+    from app.library.scanner import ANALYZER_REVISION
+
+    scan(library)
+    fake = next(row for row in library.db.list_files()[0] if row["path"].endswith("fake.mp3"))
+    assert library.db.accept_file(fake["id"], "indeed_transcode")
+    response = client.get("/api/library/reviews/transcodes")
+    assert response.status_code == 200
+    item = next(x for x in response.json()["items"] if x["id"] == fake["id"])
+    assert item["analyzer_revision"] == ANALYZER_REVISION
+
+
+def test_database_migrates_pre_revision_files_table(tmp_path):
+    path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(path)
+    conn.execute(
+        """CREATE TABLE files(
+            id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, size INTEGER NOT NULL,
+            mtime_ns INTEGER NOT NULL, analyzer_version TEXT, analyzed_at TEXT,
+            status TEXT, reported_kbps INTEGER, estimated_kbps INTEGER, cutoff_hz INTEGER,
+            codec TEXT, vbr INTEGER, sample_rate INTEGER, duration REAL, error TEXT,
+            result_json TEXT
+        )"""
+    )
+    conn.execute(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status) VALUES(?,?,?,?,?)",
+        ("/music/legacy.mp3", 100, 200, "legacy-fingerprint", "inconclusive"),
+    )
+    conn.commit()
+    conn.close()
+
+    db = Database(path)
+    columns = {row[1] for row in db._all("PRAGMA table_info(files)")}
+    assert "analyzer_revision" in columns
+    row = db._all("SELECT analyzer_revision FROM files WHERE path=?", ("/music/legacy.mp3",))[0]
+    assert row["analyzer_revision"] is None
+
+
+def test_save_error_persists_current_analyzer_revision_and_is_not_outdated(tmp_path):
+    from app.library.database import Database
+    from app.library.scanner import ANALYZER_REVISION
+
+    db = Database(tmp_path / "errors.db")
+    db.save_error(
+        "/music/tool-failure.mp3", 123, 456, "fingerprint-v1",
+        "FFmpeg executable unavailable", ANALYZER_REVISION,
+    )
+    row = db._all(
+        "SELECT analyzer_revision, status, error FROM files WHERE path=?",
+        ("/music/tool-failure.mp3",),
+    )[0]
+    assert row["analyzer_revision"] == ANALYZER_REVISION
+    assert row["status"] == "error"
+    assert db.outdated_count("fingerprint-v1", revision=ANALYZER_REVISION) == 0
+
+
+def test_folder_children_uses_path_index_for_prefix_range(tmp_path):
+    from app.library.database import Database
+
+    db = Database(tmp_path / "folders.db")
+    plan = db._all(
+        "EXPLAIN QUERY PLAN SELECT path FROM files WHERE path >= ? AND path < ?",
+        ("/music/artist/", "/music/artist0"),
+    )
+    details = " ".join(row["detail"] for row in plan)
+    assert "INDEX" in details.upper()
+    assert "path" in details.lower()

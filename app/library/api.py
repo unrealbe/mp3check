@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.library.scanner import ScanBusy, ScanError, analyzer_version
+from app.library.scanner import ANALYZER_REVISION, ScanBusy, ScanError, analyzer_version
 
 EXPORT_FIELDS = ["path", "status", "reported_bitrate_kbps", "estimated_source_bitrate_kbps", "spectral_profile_kbps", "cutoff_hz",
                  "codec", "vbr", "sample_rate", "duration_s", "analyzed_at", "explanation", "error"]
@@ -126,7 +126,7 @@ def _item(lib, row):
         "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
         "vbr": None if row["vbr"] is None else bool(row["vbr"]),
         "sample_rate": row["sample_rate"], "duration_s": row["duration"],
-        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"], "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version())),
+        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"], "analyzer_revision": row["analyzer_revision"], "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version()) or row["analyzer_revision"] is None or row["analyzer_revision"] != ANALYZER_REVISION),
     }
 
 
@@ -149,8 +149,8 @@ def make_router(get_library):
                 folder = lib.manager._resolve(path)
             except (ScanError, OSError, ValueError) as exc:
                 raise HTTPException(400, str(exc))
-        return {"outdated": lib.db.outdated_count(version),
-                "folder_outdated": lib.db.outdated_count(version, str(folder)) if folder else 0,
+        return {"outdated": lib.db.outdated_count(version, revision=ANALYZER_REVISION),
+                "folder_outdated": lib.db.outdated_count(version, str(folder), ANALYZER_REVISION) if folder else 0,
                 "queue": lib.reanalysis.status()}
 
     @router.post("/reanalysis", status_code=202)
@@ -162,7 +162,7 @@ def make_router(get_library):
             raise HTTPException(409, str(exc))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
-        return {"queue": queue, "outdated": lib.db.outdated_count(lib.manager.version or analyzer_version())}
+        return {"queue": queue, "outdated": lib.db.outdated_count(lib.manager.version or analyzer_version(), revision=ANALYZER_REVISION)}
 
     @router.post("/reanalysis/files/{file_id}", status_code=202)
     def reanalyse_file(file_id: int):
@@ -173,7 +173,8 @@ def make_router(get_library):
         if not row:
             raise HTTPException(404, "Unknown file id")
         version = lib.manager.version or analyzer_version()
-        if row["status"] == "not_analyzed" or row["analyzer_version"] == version:
+        if (row["status"] == "not_analyzed" or row["analyzer_version"] == version
+                and row["analyzer_revision"] == ANALYZER_REVISION):
             raise HTTPException(409, "File does not have an outdated analysis")
         try:
             queue = lib.reanalysis.start(file_id=file_id)
@@ -267,7 +268,7 @@ def make_router(get_library):
                 raise RuntimeError("File changed during retry; no result was saved")
             lib.db.save_result(str(resolved), stat.st_size, stat.st_mtime_ns,
                                lib.manager.version or __import__("app.library.scanner", fromlist=["analyzer_version"]).analyzer_version(),
-                               result)
+                               result, ANALYZER_REVISION)
             return {"id": file_id, "path": str(resolved.relative_to(root)), "success": True, "error": None}
         except Exception as exc:
             detail = getattr(exc, "detail", None)
@@ -277,8 +278,7 @@ def make_router(get_library):
                 raw = str(exc)
                 message = raw[:2000] if raw.startswith(("FFmpeg", "FFprobe", "Could not", "File changed during retry")) else f"Retry failed ({type(exc).__name__})"
             lib.db.save_error(str(resolved), stat.st_size, stat.st_mtime_ns,
-                              lib.manager.version or __import__("app.library.scanner", fromlist=["analyzer_version"]).analyzer_version(),
-                              message)
+                              lib.manager.version or analyzer_version(), message, ANALYZER_REVISION)
             return {"id": file_id, "path": str(resolved.relative_to(root)), "success": False, "error": message}
 
     @router.post("/files/{file_id}/retry")
@@ -339,14 +339,14 @@ def make_router(get_library):
                 target_relative = "" if target_path == root else target_path.relative_to(root).as_posix()
             except (OSError, ValueError):
                 target_relative = None
-        items = lib.db.folder_children(prefix)
+        items = lib.db.folder_children(prefix, lib.manager.version or analyzer_version(), ANALYZER_REVISION)
         for item in items:
             item["path"] = "/".join(part for part in (relative, item["name"]) if part)
             covered = target_relative == "" or (
                 target_relative is not None and
                 (item["path"] == target_relative or item["path"].startswith(target_relative + "/"))
             )
-            if item["likely_transcoded"]:
+            if item["suspect"] or item["confirmed_transcodes"]:
                 item["assessment"] = "red"
             elif scan_state in ("running", "paused", "interrupted"):
                 item["assessment"] = "orange"
