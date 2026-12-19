@@ -9,7 +9,7 @@ import pytest
 HTML = Path(__file__).resolve().parents[1] / "app" / "static" / "index.html"
 HELPERS = (
     "kHz", "libKbps", "LOSSLESS_CODEC", "libNoProfile",
-    "mmss", "segmentCutoffText", "libSourceEstimate",
+    "mmss", "segmentCutoffText", "libSourceEstimate", "libEncoding",
 )
 
 
@@ -27,12 +27,15 @@ def _run_ui_helpers(payload):
     program = "\n".join(helpers)
     program += "\nconst input=" + json.dumps(payload) + ";"
     program += "\nconsole.log(JSON.stringify({"
+    program += "codec:libEncoding(input.noProfile),"
     program += "noProfile:libSourceEstimate(input.noProfile),"
     program += "noCliff:libSourceEstimate(input.noCliff),"
     program += "lossless:libSourceEstimate(input.lossless),"
     program += "error:libSourceEstimate(input.error),"
     program += "estimate:libSourceEstimate(input.estimate),"
     program += "vbr:libSourceEstimate(input.vbr),"
+    program += "cbr:libSourceEstimate(input.cbr),"
+    program += "cbrCutoff:libSourceEstimate(input.cbrCutoff),"
     program += "sampled:segmentCutoffText(input.sampled),"
     program += "fallback:segmentCutoffText(input.fallback),"
     program += "partial:segmentCutoffText(input.partial),"
@@ -53,6 +56,8 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
         "error": {"codec": "mp3", "error": "FFprobe failed"},
         "estimate": {"codec": "mp3", "estimated_source_bitrate_kbps": 192},
         "vbr": {"codec": "mp3", "vbr": True, "reported_bitrate_kbps": 204},
+        "cbr": {"codec": "mp3", "vbr": False, "reported_bitrate_kbps": 320},
+        "cbrCutoff": {"codec": "mp3", "vbr": False, "reported_bitrate_kbps": 320, "cutoff_hz": 16000},
         "sampled": {
             "segment_cutoffs_hz": [16000, None],
             "sampled_windows": [
@@ -65,15 +70,18 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
     }
     result = _run_ui_helpers(payload)
     assert result == {
-        "noProfile": "no bitrate profile · cutoff 16.0 kHz",
-        "noCliff": "no bitrate profile · no clear cutoff",
-        "lossless": "lossless · cutoff 16.0 kHz",
+        "codec": "MP3",
+        "noProfile": "No bitrate estimate · cutoff 16.0 kHz",
+        "noCliff": "No clear cutoff · no obvious low-bitrate signature",
+        "lossless": "lossless · cutoff 16.0 kHz · source history unknown",
         "error": "not analysed",
         "estimate": "~192 kbps estimate",
         "vbr": "204 kbps avg (VBR)",
+        "cbr": "No clear cutoff · no obvious low-bitrate signature · 320 kbps (CBR)",
+        "cbrCutoff": "No bitrate estimate · cutoff 16.0 kHz · 320 kbps (CBR)",
         "sampled": "0:00 — 16.0 kHz · 1:16 — no cliff",
         "fallback": "0:00 — 16.0 kHz · 0:20 — no cliff",
         "partial": "1:40 — 16.0 kHz · position unknown — no cliff",
-        "wavpack": "lossless · no clear cutoff",
+        "wavpack": "lossless · source history unknown",
         "reference": "~256 kbps LAME CBR reference",
     }
