@@ -1,5 +1,7 @@
 import os
 import sqlite3
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -94,6 +96,13 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     applied = migrate_database(db_path, apply=True)
     assert applied["updated"] == 1
     assert Path(applied["backup"]).is_file()
+    backup = sqlite3.connect(applied["backup"])
+    backup.row_factory = sqlite3.Row
+    backup_row = backup.execute(
+        "SELECT status, compatibility_override FROM files WHERE path='/music/legacy.mp3'"
+    ).fetchone()
+    backup.close()
+    assert (backup_row["status"], backup_row["compatibility_override"]) == ("inconclusive", 0)
 
     db = Database(db_path)
     row = db._all("SELECT * FROM files WHERE path='/music/legacy.mp3'")[0]
@@ -113,12 +122,28 @@ def test_compatibility_override_is_excluded_from_outdated_reanalysis_and_api(cli
         "codec": "mp3", "vbr": False, "sample_rate": 44100,
     }
     library.db.save_result(path, 1, 1, "old", result, analyzer_revision=ANALYZER_REVISION - 1)
+    queued_snapshot = library.db.outdated_files("v1", revision=ANALYZER_REVISION)
     library.db._run("UPDATE files SET compatibility_override=1 WHERE path=?", (path,))
     assert library.db.outdated_count("v1", revision=ANALYZER_REVISION) == 0
+    assert all(row["path"] != path for row in library.db.outdated_files("v1", revision=ANALYZER_REVISION))
+    folders = library.db.folder_children(str(library.root) + "/", "v1", ANALYZER_REVISION)
+    folder_a = next(item for item in folders if item["name"] == "A")
+    assert folder_a["outdated_suspect"] == 0
+    with pytest.raises(ValueError, match="No eligible outdated files"):
+        library.db.start_reanalysis("v1", str(library.root), [row for row in queued_snapshot if row["path"] == path])
     file_id = library.db._all("SELECT id FROM files WHERE path=?", (path,))[0]["id"]
     items = client.get("/api/library/files").json()["items"]
     assert any(x["id"] == file_id and x["compatibility_override"] for x in items)
     assert client.post(f"/api/library/reanalysis/files/{file_id}").status_code == 409
+
+
+def test_backfill_script_supports_direct_docker_invocation():
+    result = subprocess.run(
+        [sys.executable, "scripts/backfill_legacy_320.py", "--help"],
+        check=False, capture_output=True, text=True,
+    )
+    assert result.returncode == 0
+    assert "--apply" in result.stdout
 
 
 def test_iter_audio_files_skips_synology_hidden_and_non_audio(tmp_path):
