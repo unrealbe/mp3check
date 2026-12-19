@@ -89,5 +89,5 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
         "fallback": "0:00 — 16.0 kHz · 0:20 — no cliff",
         "partial": "1:40 — 16.0 kHz · position unknown — no cliff",
         "wavpack": "lossless · source history unknown",
-        "reference": "~256 kbps CBR-equivalent spectral indication",
+        "reference": "~256 kbps CBR-equivalent spectral indication · confidence unknown",
     }
