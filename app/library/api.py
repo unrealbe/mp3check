@@ -173,8 +173,10 @@ def make_router(get_library):
         if not row:
             raise HTTPException(404, "Unknown file id")
         version = lib.manager.version or analyzer_version()
-        if (row["status"] == "not_analyzed" or bool(row["compatibility_override"]) or row["analyzer_version"] == version
-                and row["analyzer_revision"] == ANALYZER_REVISION):
+        if (row["status"] == "not_analyzed" or (
+                row["analyzer_version"] == version
+                and row["analyzer_revision"] == ANALYZER_REVISION
+        )):
             raise HTTPException(409, "File does not have an outdated analysis")
         try:
             queue = lib.reanalysis.start(file_id=file_id)
