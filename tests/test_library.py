@@ -906,7 +906,7 @@ def test_retry_scan_error_endpoint_updates_result_and_preserves_new_error_detail
     assert data["attempted"] == 1
     assert data["succeeded"] == 0
     assert data["failed"] == 1
-    assert "detailed retry failure" in data["results"][0]["error"]
+    assert data["results"][0]["error"] == "Retry failed; see Scan errors for diagnostic details."
     errors = client.get("/api/library/scan/errors").json()
     assert errors["total"] == 1
     assert "detailed retry failure" in errors["items"][0]["error"]
@@ -936,7 +936,7 @@ def test_retry_does_not_save_success_if_file_changes_during_analysis(library, cl
     response = client.post(f"/api/library/files/{file_id}/retry")
     assert response.status_code == 200
     assert response.json()["success"] is False
-    assert "File changed during retry" in response.json()["error"]
+    assert response.json()["error"] == "Retry failed; see Scan errors for diagnostic details."
     row = client.get(f"/api/library/files/{file_id}").json()
     assert row["status"] == "error"
     assert "File changed during retry" in row["error"]

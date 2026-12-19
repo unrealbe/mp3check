@@ -279,7 +279,10 @@ def make_router(get_library):
                 message = raw[:2000] if raw.startswith(("FFmpeg", "FFprobe", "Could not", "File changed during retry")) else f"Retry failed ({type(exc).__name__})"
             lib.db.save_error(str(resolved), stat.st_size, stat.st_mtime_ns,
                               lib.manager.version or analyzer_version(), message, ANALYZER_REVISION)
-            return {"id": file_id, "path": str(resolved.relative_to(root)), "success": False, "error": message}
+            # Keep detailed diagnostics in the server-side scan-error record.
+            # Do not echo exception text in the retry response.
+            return {"id": file_id, "path": str(resolved.relative_to(root)), "success": False,
+                    "error": "Retry failed; see Scan errors for diagnostic details."}
 
     @router.post("/files/{file_id}/retry")
     def retry_file(file_id: int):
@@ -302,9 +305,10 @@ def make_router(get_library):
                 for row in rows:
                     try:
                         results.append(retry_one(row["id"]))
-                    except HTTPException as exc:
+                    except HTTPException:
                         results.append({"id": row["id"], "path": _item(lib, row)["path"],
-                                        "success": False, "error": str(exc.detail)})
+                                        "success": False,
+                                        "error": "Retry failed; see Scan errors for diagnostic details."})
                 next_after_id = rows[-1]["id"] if len(rows) == limit else None
                 return {"attempted": len(results), "succeeded": sum(x["success"] for x in results),
                         "failed": sum(not x["success"] for x in results), "remaining": remaining,
