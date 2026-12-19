@@ -93,7 +93,7 @@ def test_mp3_metadata_mismatch_is_flagged_with_explanation():
     assert "does not prove" in result["explanation"]
 
 
-def test_complete_320_cbr_without_cliff_remains_inconclusive_with_compatibility_note():
+def test_complete_320_cbr_without_cliff_is_consistent_for_practical_library_review():
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
         {
@@ -110,11 +110,12 @@ def test_complete_320_cbr_without_cliff_remains_inconclusive_with_compatibility_
             "skipped_windows": [],
         },
     )
-    assert result["status"] == "inconclusive"
+    assert result["status"] == "consistent"
     assert result["estimated_kbps"] is None
     finding = next(f for f in result["findings"] if f["key"] == "high_bitrate_no_cliff_compatibility")
     assert finding["level"] == "neutral"
-    assert "cannot be excluded" in finding["detail"]
+    assert "cannot be ruled out" in finding["detail"]
+    assert "does not prove" in result["explanation"]
 
 
 @pytest.mark.parametrize("change", [
@@ -132,6 +133,23 @@ def test_no_cliff_compatibility_does_not_apply_outside_320_cbr_44100(change):
             "valid_segment_count": 0,
             "total_segment_count": 6,
             "sampled_windows": [{"start_seconds": i * 20, "end_seconds": (i + 1) * 20} for i in range(6)],
+            "skipped_windows": [],
+        },
+    )
+    assert result["status"] == "inconclusive"
+
+
+
+
+
+def test_no_cliff_320_cbr_with_too_few_sample_windows_stays_inconclusive():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        {
+            "cutoff_hz": None,
+            "valid_segment_count": 0,
+            "total_segment_count": 6,
+            "sampled_windows": [{"start_seconds": 0, "end_seconds": 20}],
             "skipped_windows": [],
         },
     )
