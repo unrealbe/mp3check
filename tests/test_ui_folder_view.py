@@ -30,7 +30,12 @@ def test_folder_view_never_hides_review_queue_files():
     )
     # Only the library-wide list (no folder, queue not requested) hides the queue.
     assert json.loads(out.stdout) == [True, False, False, False]
-    assert (
-        "libExcludesReviewQueue(includeReviewQueue,libFolderPath)"
-        in HTML.read_text(encoding="utf-8")
+    source = HTML.read_text(encoding="utf-8")
+    # Verify the helper is wired to the query parameter inside libLoadFiles.
+    import re
+
+    assert re.search(
+        r"if\s*\(\s*libExcludesReviewQueue\(includeReviewQueue,\s*libFolderPath\)\s*\)\s*"
+        r"q\.set\('exclude_review_queue',\s*'true'\)",
+        source,
     )
