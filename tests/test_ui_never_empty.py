@@ -27,7 +27,8 @@ def _run_ui_helpers(payload):
     program = "\n".join(helpers)
     program += "\nconst input=" + json.dumps(payload) + ";"
     program += "\nconsole.log(JSON.stringify({"
-    program += "codec:libEncoding(input.noProfile),"\n    program += "noProfile:libSourceEstimate(input.noProfile),"
+    program += "codec:libEncoding(input.noProfile),"
+    program += "noProfile:libSourceEstimate(input.noProfile),"
     program += "noCliff:libSourceEstimate(input.noCliff),"
     program += "lossless:libSourceEstimate(input.lossless),"
     program += "error:libSourceEstimate(input.error),"
