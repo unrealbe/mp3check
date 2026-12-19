@@ -24,7 +24,7 @@ Unlike a simple bitrate checker, MP3Check examines the decoded audio and looks f
 - **Whole-library scanning** — scan a mounted music collection from the browser dashboard.
 - **Read-only by design** — music files are never modified, converted, renamed, moved or deleted. Regular library scans and queued reanalysis use no-follow descriptors when invoking the production analyzer.
 - **Incremental rescans** — unchanged files are skipped; changed files and new analyzer versions are re-analysed.
-- **Manual outdated reanalysis** — see how many indexed entries have an outdated or unknown analyzer version, then reanalyse one file, the selected folder or all outdated files. Start it only when no regular scan is running, paused or interrupted. The separate queue can be paused or stopped; paused runs require manual resume, while interrupted runs resume automatically after a container restart when the music mount is available and non-empty. A change to MP3 encoding-mode detection increments the analyzer revision, so existing entries become outdated and can be refreshed through this queue.
+- **Manual outdated reanalysis** — see how many indexed entries have an outdated or unknown analyzer version, then reanalyse one file, the selected folder or all outdated files. Legacy results explicitly backfilled by the narrow 320 kbps compatibility rule retain their original analyzer version and are excluded from this queue until they are freshly analysed. Start it only when no regular scan is running, paused or interrupted. The separate queue can be paused or stopped; paused runs require manual resume, while interrupted runs resume automatically after a container restart when the music mount is available and non-empty. A change to MP3 encoding-mode detection increments the analyzer revision, so existing entries become outdated and can be refreshed through this queue.
 - **Pause and resume** — scanning progress is checkpointed in SQLite. Scans interrupted by a container restart resume automatically when the music mount is available and non-empty at startup; otherwise they remain interrupted until the mount returns and you resume them manually. Scans you deliberately paused stay paused until you resume them.
 - **Folder-based overview** — browse your library with status indicators and review tracks in their folder context.
 - **Manual review decisions** — mark a suspected file or folder as a confirmed transcode or a false positive without changing the automatic assessment.
@@ -162,6 +162,24 @@ services:
 - The GHCR package must be public for unauthenticated image pulls.
 
 After starting the Project, open `http://<your-nas-ip>:8081`, check that the library is visible, and start a scan from the dashboard.
+
+## One-time legacy 320 kbps compatibility backfill
+
+If an existing database contains older CBR MP3 results that were previously marked likely-transcoded or inconclusive, the migration script can re-evaluate the **stored measurements only** against the same exceptionally stable 320 kbps compatibility rule used by the current analyzer. It does not read or modify audio files, and it does not change manual review decisions or pretend that old files were freshly analysed. The original analyzer version/revision remains intact; a separate database marker records the compatibility backfill and suppresses those rows from outdated reanalysis until a later fresh analysis replaces the result.
+
+After updating the container to an image containing this script, first run a dry-run:
+
+```bash
+docker exec -it mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db
+```
+
+Review the candidate count and sample paths. To apply, run:
+
+```bash
+docker exec -it mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db --apply
+```
+
+The script creates a SQLite-consistent backup before writing. It is idempotent; running it again will not reprocess rows already marked. Only stale, unreviewed, explicitly CBR 44.1 kHz MP3 results with reported 320 kbps and stored measurements meeting every current compatibility threshold are eligible. VBR, unknown-mode, manually reviewed, incomplete and non-MP3 results are left untouched.
 
 ## Library scanning and data safety
 
