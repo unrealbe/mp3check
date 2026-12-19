@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.library.scanner import ScanBusy, ScanError, analyzer_version
+from app.library.scanner import ANALYZER_REVISION, ScanBusy, ScanError, analyzer_version
 
 EXPORT_FIELDS = ["path", "status", "reported_bitrate_kbps", "estimated_source_bitrate_kbps", "spectral_profile_kbps", "cutoff_hz",
                  "codec", "vbr", "sample_rate", "duration_s", "analyzed_at", "explanation", "error"]
@@ -126,7 +126,7 @@ def _item(lib, row):
         "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
         "vbr": None if row["vbr"] is None else bool(row["vbr"]),
         "sample_rate": row["sample_rate"], "duration_s": row["duration"],
-        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"], "analyzer_revision": row["analyzer_revision"] or (14 if row["analyzer_version"] == (lib.manager.version or analyzer_version()) else None), "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version())),
+        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"], "analyzer_revision": row["analyzer_revision"] or (ANALYZER_REVISION if row["analyzer_version"] == (lib.manager.version or analyzer_version()) else None), "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version())),
     }
 
 
