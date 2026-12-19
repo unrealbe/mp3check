@@ -126,7 +126,7 @@ def _item(lib, row):
         "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
         "vbr": None if row["vbr"] is None else bool(row["vbr"]),
         "sample_rate": row["sample_rate"], "duration_s": row["duration"],
-        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"], "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version())),
+        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"], "analyzer_revision": row["analyzer_revision"] or (14 if row["analyzer_version"] == (lib.manager.version or analyzer_version()) else None), "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version())),
     }
 
 
@@ -339,7 +339,7 @@ def make_router(get_library):
                 target_relative = "" if target_path == root else target_path.relative_to(root).as_posix()
             except (OSError, ValueError):
                 target_relative = None
-        items = lib.db.folder_children(prefix)
+        items = lib.db.folder_children(prefix, lib.manager.version or analyzer_version())
         for item in items:
             item["path"] = "/".join(part for part in (relative, item["name"]) if part)
             covered = target_relative == "" or (
