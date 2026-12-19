@@ -139,8 +139,8 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                         result_json=?
                     WHERE id=? AND path=? AND size=? AND mtime_ns=?
                       AND coalesce(compatibility_override, 0)=0
-                      AND (analyzer_version IS NULL OR analyzer_version != ?)
-                      AND (analyzer_revision IS NULL OR analyzer_revision != ?)
+                      AND (analyzer_version IS NULL OR analyzer_version != ?
+                           OR analyzer_revision IS NULL OR analyzer_revision != ?)
                       AND status IN ('likely_transcoded', 'inconclusive')
                       AND lower(coalesce(codec, ''))='mp3' AND vbr=0
                       AND sample_rate=44100 AND reported_kbps=320
