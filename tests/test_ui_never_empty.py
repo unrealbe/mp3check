@@ -79,4 +79,3 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
         "wavpack": "lossless · source history unknown",
         "reference": "~256 kbps LAME CBR reference",
     }
-}
