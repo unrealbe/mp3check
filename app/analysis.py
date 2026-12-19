@@ -704,7 +704,7 @@ def assess_file(info: dict, measurements: dict) -> dict:
     spread = measurements.get("cutoff_spread_hz")
     if stable and ratio >= 0.9 and spread is not None and spread <= 300:
         confidence = "high"
-    elif stable:
+    elif stable and spread is not None and spread <= 300:
         confidence = "medium"
     else:
         confidence = "low"
