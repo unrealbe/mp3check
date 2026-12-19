@@ -324,10 +324,9 @@ class ScanManager:
                         _message(exc), ANALYZER_REVISION,
                     )
                     self._inc("errors")
-                if not deferred_analysis:
-                    if not already:
-                        self._inc("done")
-                    checkpoint(key)
+                if not already:
+                    self._inc("done")
+                checkpoint(key)
             finally:
                 os.close(fd)
 
@@ -472,15 +471,18 @@ class ScanManager:
                 finally:
                     if fd is not None:
                         os.close(fd)
-                if not already:
-                    self._inc("done")
-                checkpoint(key)
+                if not deferred_analysis:
+                    if not already:
+                        self._inc("done")
+                    checkpoint(key)
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
                 if self._pause.is_set():
                     final = "paused"
                     break
+            # Complete all in-flight analyses before final state transitions.
+            drain_analyses()
             self._set(session_done=iterated)
             if final == "done":
                 if self._cancel.is_set():
