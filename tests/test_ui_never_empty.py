@@ -9,7 +9,7 @@ import pytest
 HTML = Path(__file__).resolve().parents[1] / "app" / "static" / "index.html"
 HELPERS = (
     "kHz", "libKbps", "LOSSLESS_CODEC", "libNoProfile",
-    "mmss", "segmentCutoffText", "libSourceEstimate",
+    "mmss", "segmentCutoffText", "libSourceEstimate", "libEncoding",
 )
 
 
@@ -27,7 +27,7 @@ def _run_ui_helpers(payload):
     program = "\n".join(helpers)
     program += "\nconst input=" + json.dumps(payload) + ";"
     program += "\nconsole.log(JSON.stringify({"
-    program += "noProfile:libSourceEstimate(input.noProfile),"
+    program += "codec:libEncoding(input.noProfile),"+\n    "noProfile:libSourceEstimate(input.noProfile),"
     program += "noCliff:libSourceEstimate(input.noCliff),"
     program += "lossless:libSourceEstimate(input.lossless),"
     program += "error:libSourceEstimate(input.error),"
@@ -65,7 +65,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
     }
     result = _run_ui_helpers(payload)
     assert result == {
-        "noProfile": "no bitrate profile · cutoff 16.0 kHz",
+        "codec": "MP3",\n        "noProfile": "no bitrate profile · cutoff 16.0 kHz",
         "noCliff": "No clear cutoff · best guess: no obvious low-bitrate signature",
         "lossless": "lossless · cutoff 16.0 kHz",
         "error": "not analysed",
