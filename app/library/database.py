@@ -171,7 +171,7 @@ class Database:
                 for row in rows:
                     current = self._conn.execute(
                         "SELECT id,path,size,mtime_ns FROM files "
-                        "WHERE id=? AND path=? AND size=? AND mtime_ns=? "
+                        "WHERE id=? AND path=? AND size=? AND mtime_ns=? ",
                         (row["id"], row["path"], row["size"], row["mtime_ns"]),
                     ).fetchone()
                     if current:
