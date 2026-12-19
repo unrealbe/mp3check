@@ -497,6 +497,23 @@ def test_decode_rejects_missing_or_invalid_duration():
 
 
 
+def test_mp3_frame_sync_validation_stays_inside_64k_search_area(tmp_path):
+    from app.main import _mp3_frame_bitrates
+
+    path = tmp_path / "late-sync.mp3"
+    data = bytearray(70_000)
+    first_offset = 65_530
+    first = _mpeg1_layer3_frame(9)
+    second_offset = first_offset + len(first)
+    data[first_offset:first_offset + len(first)] = first
+    data[second_offset:second_offset + len(first)] = first
+    path.write_bytes(data)
+
+    # The second valid frame is present in the enlarged read buffer, but it
+    # lies beyond the original 64 KiB sync-validation boundary.
+    assert _mp3_frame_bitrates(str(path), max_frames=32) == []
+
+
 def test_mp3_frame_sampling_reads_each_window_in_one_batch(tmp_path, monkeypatch):
     import builtins
     from app.main import _mp3_frame_bitrates
