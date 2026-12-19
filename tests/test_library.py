@@ -50,6 +50,76 @@ def scan(lib, sub=None):
     return lib.manager.status()
 
 
+
+def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
+    from scripts.backfill_legacy_320 import migrate_database
+    from app.library.scanner import ANALYZER_REVISION
+
+    db_path = tmp_path / "mp3check.db"
+    db = Database(db_path)
+    eligible = {
+        "codec": "mp3", "lossless": False, "vbr": False, "sample_rate": 44100,
+        "claimed_kbps": 320, "cutoff_hz": 19_900, "cutoff_stable": True,
+        "valid_segment_ratio": 1.0, "cutoff_spread_hz": 46,
+        "valid_segment_count": 6, "total_segment_count": 6,
+        "findings": [], "explanation": "Old inconclusive result",
+    }
+    db.save_result("/music/legacy.mp3", 1000, 123, "old-version", {
+        **eligible, "status": "inconclusive", "estimated_kbps": None,
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/unstable.mp3", 1000, 123, "old-version", {
+        **eligible, "cutoff_spread_hz": 101, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.save_result("/music/current.mp3", 1000, 123, "current-version", {
+        **eligible, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION)
+    db.save_result("/music/vbr.mp3", 1000, 123, "old-version", {
+        **eligible, "vbr": True, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
+    db.accept_file(db.get(1)["id"], "not_a_transcode")
+    db._conn.close()
+
+    dry = migrate_database(db_path, apply=False)
+    assert dry["eligible_candidates"] == 0  # manual decision is protected
+    assert dry["backup"] is None
+
+    db = Database(db_path)
+    db._run("DELETE FROM reviews WHERE path='/music/legacy.mp3'")
+    db._conn.close()
+    dry = migrate_database(db_path, apply=False)
+    assert dry["eligible_candidates"] == 1
+    assert dry["backup"] is None
+
+    applied = migrate_database(db_path, apply=True)
+    assert applied["updated"] == 1
+    assert Path(applied["backup"]).is_file()
+
+    db = Database(db_path)
+    row = db._all("SELECT * FROM files WHERE path='/music/legacy.mp3'")[0]
+    assert row["status"] == "consistent"
+    assert row["estimated_kbps"] == 320
+    assert row["compatibility_override"] == 1
+    assert row["analyzer_revision"] == ANALYZER_REVISION - 1
+    assert db.outdated_count("current-version", revision=ANALYZER_REVISION) == 2
+    assert migrate_database(db_path, apply=True)["eligible_candidates"] == 0
+
+
+def test_compatibility_override_is_excluded_from_outdated_reanalysis_and_api(client, library):
+    from app.library.scanner import ANALYZER_REVISION
+    path = str(library.root / "A" / "real.mp3")
+    result = {
+        **fake_result(path), "status": "consistent", "estimated_kbps": 320,
+        "codec": "mp3", "vbr": False, "sample_rate": 44100,
+    }
+    library.db.save_result(path, 1, 1, "old", result, analyzer_revision=ANALYZER_REVISION - 1)
+    library.db._run("UPDATE files SET compatibility_override=1 WHERE path=?", (path,))
+    assert library.db.outdated_count("v1", revision=ANALYZER_REVISION) == 0
+    file_id = library.db._all("SELECT id FROM files WHERE path=?", (path,))[0]["id"]
+    items = client.get("/api/library/files").json()["items"]
+    assert any(x["id"] == file_id and x["compatibility_override"] for x in items)
+    assert client.post(f"/api/library/reanalysis/files/{file_id}").status_code == 409
+
+
 def test_iter_audio_files_skips_synology_hidden_and_non_audio(tmp_path):
     for rel in ["#tag.mp3", "@live.mp3", "a.mp3", "sub/b.FLAC", "@eaDir/thumb.mp3", "#recycle/old.mp3", ".hidden/c.mp3",
                 "sub/.d.mp3", "cover.jpg", "notes.txt"]:
