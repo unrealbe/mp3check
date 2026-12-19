@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS files(
   result_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_files_status ON files(status);
+CREATE TABLE IF NOT EXISTS schema_migrations(name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reviews(path TEXT PRIMARY KEY,size INTEGER NOT NULL,mtime_ns INTEGER NOT NULL,accepted_at TEXT NOT NULL,decision TEXT NOT NULL DEFAULT 'reviewed');
 CREATE TABLE IF NOT EXISTS scans(
   id INTEGER PRIMARY KEY,
@@ -99,6 +100,42 @@ class Database:
                 self._conn.execute("ALTER TABLE files ADD COLUMN analyzer_revision INTEGER")
             if 'compatibility_override' not in file_columns:
                 self._conn.execute("ALTER TABLE files ADD COLUMN compatibility_override INTEGER NOT NULL DEFAULT 0")
+            # Earlier builds may have stored the spectral reference in result_json
+            # before the dedicated column was populated. Run this compatibility
+            # backfill once; a migration marker avoids rescanning JSON on every
+            # container restart. Fetch in bounded batches to cap memory use.
+            migration_name = "backfill_spectral_profile_kbps_v1"
+            migration = self._conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE name=?", (migration_name,)
+            ).fetchone()
+            if migration is None:
+                cursor = self._conn.execute(
+                    "SELECT id, result_json FROM files "
+                    "WHERE spectral_profile_kbps IS NULL AND result_json LIKE '%spectral_profile_kbps%'"
+                )
+                while True:
+                    batch = cursor.fetchmany(250)
+                    if not batch:
+                        break
+                    for row in batch:
+                        try:
+                            stored_result = json.loads(row["result_json"])
+                        except (TypeError, ValueError):
+                            continue
+                        profile = (
+                            stored_result.get("spectral_profile_kbps")
+                            if isinstance(stored_result, dict) else None
+                        )
+                        if isinstance(profile, int) and not isinstance(profile, bool) and 0 < profile < 2**63:
+                            self._conn.execute(
+                                "UPDATE files SET spectral_profile_kbps=? "
+                                "WHERE id=? AND spectral_profile_kbps IS NULL",
+                                (profile, row["id"]),
+                            )
+                self._conn.execute(
+                    "INSERT INTO schema_migrations(name, applied_at) VALUES(?, ?)",
+                    (migration_name, now()),
+                )
             columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
             if 'done' not in columns:
                 self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
