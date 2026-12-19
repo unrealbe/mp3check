@@ -209,7 +209,7 @@ $('settings-open').addEventListener('click',async()=>{try{await settingsLoad();$
 $('settings-close').addEventListener('click',()=>$('settings-dialog').close());
 $('settings-dialog').addEventListener('click',event=>{if(event.target===$('settings-dialog'))$('settings-dialog').close()});
 $('settings-advanced').addEventListener('change',()=>{$('settings-advanced-info').hidden=!$('settings-advanced').checked});
-$('settings-theme').addEventListener('change',()=>settingsApplyTheme($('settings-theme').value));
+
 $('settings-save').addEventListener('click',async()=>{
  const button=$('settings-save');button.disabled=true;
  try{
