@@ -93,9 +93,9 @@ def main_cli(dirs):
                 f"{'ERROR':18}{message[:160]}"
             )
     if failures or errors:
-        print(f"\\n{failures} check(s) failed; {errors} file(s) errored")
+        print(f"\n{failures} check(s) failed; {errors} file(s) errored")
     else:
-        print("\\nall checks passed")
+        print("\nall checks passed")
     return 1 if failures or errors else 0
 
 
