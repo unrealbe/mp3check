@@ -1387,3 +1387,71 @@ def test_folder_children_uses_path_index_for_prefix_range(tmp_path):
     details = " ".join(row["detail"] for row in plan)
     assert "INDEX" in details.upper()
     assert "path" in details.lower()
+
+def test_resumed_scan_does_not_use_checkpoint_replay_for_analysis_eta(library, monkeypatch):
+    monkeypatch.setattr("app.library.scanner.time.monotonic", lambda: 1100.0)
+    library.manager._state.update(
+        state="running", total=100, done=40, replayed=10, session_analyzed=0,
+        phase="Replaying saved checkpoints",
+    )
+    library.manager._eta_started = 100.0
+    status = library.manager.status()
+    assert status["percent"] == 40.0
+    assert status["files_per_second"] is None
+    assert status["eta_seconds"] is None
+    assert status["phase"] == "Replaying saved checkpoints"
+
+    library.manager._state.update(done=45, session_analyzed=5, phase="Analyzing new or changed files")
+    status = library.manager.status()
+    assert status["percent"] == 45.0
+    assert status["files_per_second"] == 0.005
+    assert status["eta_seconds"] == 11000
+    assert status["phase"] == "Analyzing new or changed files"
+
+
+def test_scan_eta_preserves_low_throughput_precision(library, monkeypatch):
+    monkeypatch.setattr("app.library.scanner.time.monotonic", lambda: 1100.0)
+    library.manager._state.update(state="running", total=100, done=2, session_analyzed=2)
+    library.manager._eta_started = 100.0
+    status = library.manager.status()
+    assert status["files_per_second"] == 0.002
+    assert status["eta_seconds"] == 49000
+
+
+def test_scan_progress_does_not_reach_100_percent_before_last_file_checkpoint(library):
+    library.manager._state.update(
+        state="running", total=100, done=99, session_analyzed=0,
+    )
+    status = library.manager.status()
+    assert status["percent"] == 99.0
+    assert status["eta_seconds"] is None
+
+
+def test_resumed_scan_switches_phase_before_first_new_analysis(tmp_path):
+    root = tmp_path / "music"
+    first_track = touch(root / "artist" / "01-first.mp3")
+    second_track = touch(root / "artist" / "02-second.mp3")
+    manager_box = {}
+    observed = []
+
+    def analyze(path):
+        manager = manager_box["manager"]
+        if Path(path).name == first_track.name:
+            manager.pause()
+        else:
+            observed.append(manager.status()["phase"])
+        return fake_result(path)
+
+    lib = build_library(root, ":memory:", analyze, lambda p: b"", version="v1")
+    manager_box["manager"] = lib.manager
+    lib.manager.start()
+    lib.manager.join(10)
+    assert lib.manager.status()["state"] == "paused"
+    assert lib.manager.status()["done"] == 1
+
+    lib.manager.resume()
+    lib.manager.join(10)
+    assert lib.manager.status()["state"] == "done"
+    assert observed == ["Analyzing new or changed files"]
+
+
