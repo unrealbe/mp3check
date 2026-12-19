@@ -111,7 +111,7 @@ class Database:
             if migration is None:
                 cursor = self._conn.execute(
                     "SELECT id, result_json FROM files "
-                    "WHERE spectral_profile_kbps IS NULL AND result_json LIKE '%\\"spectral_profile_kbps\\"%'"
+                    "WHERE spectral_profile_kbps IS NULL AND result_json LIKE '%spectral_profile_kbps%'"
                 )
                 while True:
                     batch = cursor.fetchmany(250)
