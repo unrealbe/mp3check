@@ -99,6 +99,10 @@ class Database:
                 self._conn.execute("ALTER TABLE files ADD COLUMN spectral_profile_kbps INTEGER")
             if 'spectral_profile_confidence' not in file_columns:
                 self._conn.execute("ALTER TABLE files ADD COLUMN spectral_profile_confidence TEXT")
+                self._conn.execute(
+                    "UPDATE files SET spectral_profile_confidence='unknown' "
+                    "WHERE spectral_profile_kbps IS NOT NULL"
+                )
             if 'analyzer_revision' not in file_columns:
                 self._conn.execute("ALTER TABLE files ADD COLUMN analyzer_revision INTEGER")
             if 'compatibility_override' not in file_columns:
