@@ -53,8 +53,9 @@ def scan(lib, sub=None):
 
 def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     from scripts.backfill_legacy_320 import migrate_database
-    from app.library.scanner import ANALYZER_REVISION
+    from app.library.scanner import ANALYZER_REVISION, analyzer_version
 
+    current_version = analyzer_version()
     db_path = tmp_path / "mp3check.db"
     db = Database(db_path)
     eligible = {
@@ -70,7 +71,7 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     db.save_result("/music/unstable.mp3", 1000, 123, "old-version", {
         **eligible, "cutoff_spread_hz": 101, "status": "inconclusive",
     }, analyzer_revision=ANALYZER_REVISION - 1)
-    db.save_result("/music/current.mp3", 1000, 123, "current-version", {
+    db.save_result("/music/current.mp3", 1000, 123, current_version, {
         **eligible, "status": "inconclusive",
     }, analyzer_revision=ANALYZER_REVISION)
     db.save_result("/music/vbr.mp3", 1000, 123, "old-version", {
@@ -100,7 +101,7 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     assert row["estimated_kbps"] == 320
     assert row["compatibility_override"] == 1
     assert row["analyzer_revision"] == ANALYZER_REVISION - 1
-    assert db.outdated_count("current-version", revision=ANALYZER_REVISION) == 2
+    assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 2
     assert migrate_database(db_path, apply=True)["eligible_candidates"] == 0
 
 
