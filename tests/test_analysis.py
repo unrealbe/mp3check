@@ -505,3 +505,42 @@ def test_distributed_sampling_coverage_is_explained_in_assessment():
     assert coverage["label"] == "Distributed samples across the full track"
     assert "analysed 6 windows" in coverage["detail"]
     assert "382.3–402.3s" in coverage["detail"]
+
+
+
+def test_vectorized_segment_cutoff_matches_original_reference():
+    from app.analysis import (
+        CLIFF_DB, CLIFF_WINDOW_HZ, MAX_CLIFF_HZ, MIN_SUSTAIN_HZ,
+        SEARCH_START_HZ, SUSTAIN_CHECK_HZ, _segment_cutoff, _smooth,
+    )
+
+    def reference(segment):
+        if segment.size == 0:
+            return None
+        profile = _smooth(np.percentile(segment, 95, axis=0), 9)
+        freqs = np.fft.rfftfreq(N_FFT, 1.0 / SAMPLE_RATE)
+        bin_hz = SAMPLE_RATE / N_FFT
+        window = max(1, int(round(CLIFF_WINDOW_HZ / bin_hz)))
+        sustain = max(1, int(round(SUSTAIN_CHECK_HZ / bin_hz)))
+        min_sustain = max(1, int(round(MIN_SUSTAIN_HZ / bin_hz)))
+        for i in np.where((freqs >= SEARCH_START_HZ) & (freqs < MAX_CLIFF_HZ))[0]:
+            if i + window >= len(profile):
+                break
+            if profile[i] - profile[i + window] < CLIFF_DB:
+                continue
+            tail = profile[i + window : i + window + sustain]
+            if len(tail) < min_sustain or np.any(tail > profile[i] - 0.8 * CLIFF_DB):
+                continue
+            midpoint = (profile[i] + profile[i + window]) / 2
+            j = i + int(np.argmax(profile[i : i + window + 1] <= midpoint))
+            return float(freqs[j]) if freqs[j] < MAX_CLIFF_HZ else None
+        return None
+
+    rng = np.random.default_rng(20261219)
+    for _ in range(40):
+        segment = rng.normal(-35.0, 18.0, size=(rng.integers(1, 900), N_FFT // 2 + 1))
+        if rng.random() < 0.7:
+            cutoff = int(rng.integers(1_400, 1_950))
+            segment[:, cutoff:] -= 45.0
+        segment = segment.astype(np.float32)
+        assert _segment_cutoff(segment, SAMPLE_RATE, N_FFT) == reference(segment)
