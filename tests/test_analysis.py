@@ -93,7 +93,7 @@ def test_mp3_metadata_mismatch_is_flagged_with_explanation():
     assert "does not prove" in result["explanation"]
 
 
-def test_complete_320_cbr_without_cliff_is_compatible():
+def test_complete_320_cbr_without_cliff_remains_inconclusive_with_compatibility_note():
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
         {
@@ -110,9 +110,11 @@ def test_complete_320_cbr_without_cliff_is_compatible():
             "skipped_windows": [],
         },
     )
-    assert result["status"] == "consistent"
+    assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
-    assert any(f["key"] == "high_bitrate_no_cliff_compatibility" for f in result["findings"])
+    finding = next(f for f in result["findings"] if f["key"] == "high_bitrate_no_cliff_compatibility")
+    assert finding["level"] == "neutral"
+    assert "cannot be excluded" in finding["detail"]
 
 
 @pytest.mark.parametrize("change", [
