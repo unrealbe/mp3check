@@ -1,6 +1,8 @@
 """Read-only library scanner with incremental, pause/resume checkpoints."""
 import errno
 import hashlib
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import os
 import stat
@@ -248,6 +250,15 @@ class ScanManager:
         final = "done"
         iterated = 0
         pending_checkpoints = []
+        try:
+            from app.settings import read_settings
+            worker_count = max(1, min(4, int(read_settings().get("max_workers", 1))))
+        except Exception:
+            worker_count = 1
+        executor = ThreadPoolExecutor(
+            max_workers=worker_count, thread_name_prefix="mp3check-analysis"
+        )
+        pending_analyses = deque()
         # Counters must describe only paths durably represented in scan_progress.
         # If a pause/cancel checkpoint fails, resume will replay the pending paths.
         durable_stats = {
@@ -266,6 +277,64 @@ class ScanManager:
             pending_checkpoints.append(path)
             flush_checkpoints()
 
+        def finish_analysis(item):
+            future, path, key, fd, st, item_version, already = item
+            try:
+                try:
+                    result = future.result()
+                    after_fd = os.fstat(fd)
+                    after_path = path.lstat()
+                    same_file = (after_path.st_dev, after_path.st_ino) == (st.st_dev, st.st_ino)
+                    unchanged_fd = (
+                        after_fd.st_size == st.st_size
+                        and after_fd.st_mtime_ns == st.st_mtime_ns
+                    )
+                    if not same_file or not unchanged_fd:
+                        self.db.save_error(
+                            key, st.st_size, st.st_mtime_ns, item_version,
+                            "File changed during analysis; retry on next scan.", ANALYZER_REVISION,
+                        )
+                        self._inc("errors")
+                    else:
+                        # Only the scan coordinator writes results to SQLite.
+                        self.db.save_result(
+                            key, st.st_size, st.st_mtime_ns, item_version, result, ANALYZER_REVISION,
+                        )
+                        self._inc("analyzed")
+                        self._inc("session_analyzed")
+                except FileNotFoundError as exc:
+                    # A missing analyzer executable also raises FileNotFoundError.
+                    # Only prune the indexed track when the input path is actually gone.
+                    try:
+                        current_stat = path.lstat()
+                    except FileNotFoundError:
+                        self.db.remove_missing_file(key)
+                        if not already:
+                            self._inc("skipped")
+                            self._inc("done")
+                        return
+                    self.db.save_error(
+                        key, current_stat.st_size, current_stat.st_mtime_ns,
+                        item_version, _message(exc), ANALYZER_REVISION,
+                    )
+                    self._inc("errors")
+                except Exception as exc:
+                    self.db.save_error(
+                        key, st.st_size, st.st_mtime_ns, item_version,
+                        _message(exc), ANALYZER_REVISION,
+                    )
+                    self._inc("errors")
+                if not deferred_analysis:
+                    if not already:
+                        self._inc("done")
+                    checkpoint(key)
+            finally:
+                os.close(fd)
+
+        def drain_analyses():
+            while pending_analyses:
+                finish_analysis(pending_analyses.popleft())
+
         try:
             # Count in the worker, not in the HTTP request, so the dashboard can
             # immediately expose pause/stop even for very large NAS libraries.
@@ -282,7 +351,9 @@ class ScanManager:
                 # Publish the number of fully traversed files before starting
                 # the next one. This advances progress during checkpoint replay
                 # without counting the file currently being analyzed.
-                self._set(session_done=iterated)
+                # Finish submitted work before pausing, stopping, or reconciling files.
+            drain_analyses()
+            self._set(session_done=iterated)
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
@@ -300,6 +371,7 @@ class ScanManager:
                 if already:
                     self._inc("replayed")
                 fd = None
+                deferred_analysis = False
                 try:
                     try:
                         fd = os.open(
@@ -362,47 +434,20 @@ class ScanManager:
                         self._inc("skipped") if not already else None
                     else:
                         self._set(phase="Analyzing new or changed files")
-                        try:
-                            analysis_path = (
-                                f"/proc/{os.getpid()}/fd/{fd}"
-                                if getattr(self.analyze_fn, "supports_open_fd", False)
-                                else key
-                            )
-                            result = self.analyze_fn(analysis_path)
-                            after_fd = os.fstat(fd)
-                            after_path = path.lstat()
-                            same_file = (after_path.st_dev, after_path.st_ino) == (st.st_dev, st.st_ino)
-                            unchanged_fd = (
-                                after_fd.st_size == st.st_size
-                                and after_fd.st_mtime_ns == st.st_mtime_ns
-                            )
-                            if not same_file or not unchanged_fd:
-                                self.db.save_error(key, st.st_size, st.st_mtime_ns, version,
-                                                   "File changed during analysis; retry on next scan.", ANALYZER_REVISION)
-                                self._inc("errors")
-                            else:
-                                self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result, ANALYZER_REVISION)
-                                self._inc("analyzed")
-                                self._inc("session_analyzed")
-                        except FileNotFoundError as exc:
-                            # A missing analyzer executable also raises FileNotFoundError.
-                            # Only prune the indexed track when the input path is actually gone.
-                            try:
-                                current_stat = path.lstat()
-                            except FileNotFoundError:
-                                self.db.remove_missing_file(key)
-                                if not already:
-                                    self._inc("skipped")
-                                    self._inc("done")
-                                continue
-                            self.db.save_error(
-                                key, current_stat.st_size, current_stat.st_mtime_ns,
-                                version, _message(exc), ANALYZER_REVISION,
-                            )
-                            self._inc("errors")
-                        except Exception as exc:
-                            self.db.save_error(key, st.st_size, st.st_mtime_ns, version, _message(exc), ANALYZER_REVISION)
-                            self._inc("errors")
+                        analysis_path = (
+                            f"/proc/{os.getpid()}/fd/{fd}"
+                            if getattr(self.analyze_fn, "supports_open_fd", False)
+                            else key
+                        )
+                        future = executor.submit(self.analyze_fn, analysis_path)
+                        pending_analyses.append((future, path, key, fd, st, version, already))
+                        # The descriptor stays open until the main thread has
+                        # collected the worker result and verified file identity.
+                        fd = None
+                        deferred_analysis = True
+                        if len(pending_analyses) >= worker_count:
+                            finish_analysis(pending_analyses.popleft())
+
                 except FileNotFoundError as exc:
                     # Distinguish a vanished input from a missing tool or other
                     # FileNotFoundError raised while the input still exists.
@@ -455,6 +500,12 @@ class ScanManager:
             final = "error"
             self._set(error=_message(exc))
         finally:
+            try:
+                drain_analyses()
+            except Exception as exc:
+                final = "error"
+                self._set(error=_message(exc))
+            executor.shutdown(wait=True)
             try:
                 flush_checkpoints(force=True)
             except Exception as exc:
