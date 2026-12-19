@@ -86,7 +86,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 #lib-folders{margin-top:0;border:1px solid var(--line);border-radius:16px;padding:14px;background:var(--surface-2)}
 #lib-breadcrumb{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:12px;font-size:13px}
 #lib-breadcrumb button{border:0;background:transparent;padding:3px 5px;color:var(--acc);font-weight:650}
-#lib-folder-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}#lib-folder-actions .scope{font-size:12px;color:var(--mut);margin-right:auto;overflow-wrap:anywhere}#lib-folder-actions #lib-bulk-transcodes{background:var(--bad-bg);border:1px solid color-mix(in srgb,var(--bad) 35%,var(--line));color:var(--bad);font-weight:700}#lib-folder-actions #lib-bulk-false-positives{background:var(--ok-bg);border:1px solid color-mix(in srgb,var(--ok) 35%,var(--line));color:var(--ok);font-weight:700}#lib-folder-actions button:disabled{opacity:.55}.lib-review-queue-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.lib-review-queue-controls label{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--mut)}.lib-review-queue-controls button{margin-left:auto}
+#lib-folder-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}#lib-folder-actions[hidden],#lib-review-navigation-controls[hidden]{display:none!important}#lib-folder-actions .scope{font-size:12px;color:var(--mut);margin-right:auto;overflow-wrap:anywhere}#lib-folder-actions #lib-bulk-transcodes{background:var(--bad-bg);border:1px solid color-mix(in srgb,var(--bad) 35%,var(--line));color:var(--bad);font-weight:700}#lib-folder-actions #lib-bulk-false-positives{background:var(--ok-bg);border:1px solid color-mix(in srgb,var(--ok) 35%,var(--line));color:var(--ok);font-weight:700}#lib-folder-actions button:disabled{opacity:.55}.lib-review-queue-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.lib-review-queue-controls label{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--mut)}.lib-review-queue-controls button{margin-left:auto}
 .lib-folder-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:10px}
 .lib-folder{display:grid;grid-template-columns:10px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;column-gap:10px;row-gap:3px;text-align:left;padding:13px 14px;min-width:0;min-height:66px;background:var(--surface);border:1px solid var(--line);border-radius:13px}
 .lib-folder .lib-dot{grid-column:1;grid-row:1 / span 2;align-self:center}
@@ -500,7 +500,7 @@ $('lib-folder-actions').addEventListener('click',async e=>{
  if(!libFolderPath){libShowError(new Error('Select a folder first; whole-library bulk review is disabled.'));return}
  const decision=transcodes?'indeed_transcode':'not_a_transcode',queueBefore=libReviewQueue.slice();
  $('lib-message').textContent=transcodes?'Confirming unreviewed likely-transcoded and inconclusive tracks in '+libFolderPath+'…':'Marking unreviewed tracks as not a transcode in '+libFolderPath+'…';
- const controls=$('lib-folder-actions').querySelectorAll('button');controls.forEach(b=>b.disabled=true);
+ const controls=document.querySelectorAll('#lib-folder-actions button, #lib-review-navigation-controls button');controls.forEach(b=>b.disabled=true);
  try{
   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:libFolderPath,decision})});
   libRecordDecision(libFolderPath,decision,false,result);
@@ -508,7 +508,7 @@ $('lib-folder-actions').addEventListener('click',async e=>{
   await libLoadOverview();await libLoadFolders();await libLoadFiles();await libLoadAlbums();if($('lib-verified').open)await libLoadVerifiedTranscodes();
   libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath,queueBefore);
  }catch(err){libShowError(err)}
- finally{controls.forEach(b=>b.disabled=!libFolderPath)}
+ finally{controls.forEach(b=>b.disabled=b.id==='lib-bulk-transcodes'||b.id==='lib-bulk-false-positives'?!libFolderPath:false)}
 });
 $('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
