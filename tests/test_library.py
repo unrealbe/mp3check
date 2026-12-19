@@ -1418,7 +1418,7 @@ def test_folder_and_file_results_show_outdated_analyzer_for_suspects(client, lib
     library.manager.join(10)
     rows = client.get("/api/library/files").json()["items"]
     suspect = next(row for row in rows if row["status"] == "likely_transcoded")
-    assert suspect["analyzer_revision"] == 14
+    assert suspect["analyzer_revision"] == 15
     assert suspect["outdated"] is False
 
     library.db._run(
