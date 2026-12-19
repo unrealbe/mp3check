@@ -467,7 +467,7 @@ class Database:
         total = self._all("SELECT COUNT(*) AS n" + where)[0]["n"]
         rows = self._all(
             "SELECT files.id, files.path, files.size, files.status, files.reported_kbps, files.estimated_kbps, files.spectral_profile_kbps, "
-            "files.cutoff_hz, files.codec, files.vbr, files.sample_rate, files.duration, files.analyzed_at, files.analyzer_version, "
+            "files.cutoff_hz, files.codec, files.vbr, files.sample_rate, files.duration, files.analyzed_at, files.analyzer_version, files.analyzer_revision, "
             "files.error, 1 AS accepted, reviews.decision AS review_decision" + where
             + " ORDER BY reviews.accepted_at DESC, files.path COLLATE NOCASE LIMIT ? OFFSET ?",
             (limit, offset),
