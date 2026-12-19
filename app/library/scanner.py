@@ -85,22 +85,29 @@ class ScanManager:
     @staticmethod
     def _fresh(state):
         return {"state": state, "target": None, "total": 0, "done": 0, "analyzed": 0, "skipped": 0,
-                "errors": 0, "removed": 0, "current": None, "error": None,
+                "errors": 0, "removed": 0, "replayed": 0, "session_analyzed": 0, "current": None, "phase": None, "error": None,
                 "started_at": None, "finished_at": None}
 
     def status(self):
         with self._lock:
             state = dict(self._state)
             session_elapsed = max(0.0, time.monotonic() - self._eta_started)
-            session_progressed = max(0, int(state.get('done', 0)) - self._eta_start_done)
-            rate = session_progressed / session_elapsed if session_elapsed >= 2.0 and session_progressed else 0.0
-            # Measure only this active run/resume session. Do not divide the
-            # cumulative file count by wall-clock time since the original start:
-            # that interval can include long pauses or container downtime.
-            state['percent'] = round(min(100.0, state['done'] / state['total'] * 100), 1) if state['total'] else 0.0
-            state['files_per_second'] = round(rate, 3) if rate > 0 else None
-            remaining = max(0, state['total'] - state['done'])
-            state['eta_seconds'] = int(remaining / rate) if rate > 0.001 and remaining else (0 if remaining == 0 and state['total'] else None)
+            # Checkpoint replay is cheap traversal, not representative of the
+            # remaining analysis work. Only successful analyses in this active
+            # session contribute to the displayed analysis rate and ETA.
+            session_analyzed = max(0, int(state.get("session_analyzed", 0)))
+            rate = session_analyzed / session_elapsed if session_elapsed >= 2.0 and session_analyzed else 0.0
+            completed = max(0, int(state.get("done", 0)))
+            state["percent"] = round(min(100.0, completed / state["total"] * 100), 1) if state["total"] else 0.0
+            state["files_per_second"] = round(rate, 3) if rate > 0 else None
+            remaining = max(0, state["total"] - completed)
+            if state["state"] == "done" and remaining == 0 and state["total"]:
+                state["eta_seconds"] = 0
+            elif state["state"] == "running" and remaining and rate > 0.001:
+                state["eta_seconds"] = max(1, int(remaining / rate))
+            else:
+                state["eta_seconds"] = None
+            state["phase"] = state.get("phase") if state["state"] == "running" else None
             return state
 
     def _set(self, **kw):
@@ -259,9 +266,14 @@ class ScanManager:
                     final = "paused"
                     break
                 key = str(path)
-                self._set(current=str(path.relative_to(self.root.resolve()))
-                           if self.root.resolve() in path.parents else path.name)
                 already = self.db.is_processed(scan_id, key)
+                self._set(
+                    current=str(path.relative_to(self.root.resolve()))
+                    if self.root.resolve() in path.parents else path.name,
+                    phase="Replaying saved checkpoints" if already else "Checking new or changed file",
+                )
+                if already:
+                    self._inc("replayed")
                 fd = None
                 try:
                     try:
@@ -319,10 +331,12 @@ class ScanManager:
                                      and prev["analyzer_version"] == version and prev["error"] is None
                                      and prev["status"] != "not_analyzed")
                     if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
-                        pass
+                        self._set(phase="Indexing lossless file")
                     elif unchanged:
+                        self._set(phase="Reusing unchanged result")
                         self._inc("skipped") if not already else None
                     else:
+                        self._set(phase="Analyzing new or changed files")
                         try:
                             analysis_path = (
                                 f"/proc/{os.getpid()}/fd/{fd}"
@@ -344,6 +358,7 @@ class ScanManager:
                             else:
                                 self.db.save_result(key, st.st_size, st.st_mtime_ns, version, result, ANALYZER_REVISION)
                                 self._inc("analyzed")
+                                self._inc("session_analyzed")
                         except FileNotFoundError as exc:
                             # A missing analyzer executable also raises FileNotFoundError.
                             # Only prune the indexed track when the input path is actually gone.
