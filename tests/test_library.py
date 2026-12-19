@@ -1712,8 +1712,8 @@ def test_scan_batches_progress_checkpoints_and_flushes_final_partial_batch(libra
     assert sum(len(paths) for paths, _ in batches) == 3
     assert batches[-1][1]["done"] == 3
     # The final partial batch must be visible to missing-file reconciliation.
-    assert lib.db.progress_count(lib.manager._scan_id) == 3
-    assert len(lib.db._all("SELECT path FROM files")) == 3
+    assert library.db.progress_count(library.manager._scan_id) == 3
+    assert len(library.db._all("SELECT path FROM files")) == 3
 
 
 def test_checkpoint_flush_failure_preserves_pause_and_existing_error(library, monkeypatch):
