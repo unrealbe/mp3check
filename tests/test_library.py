@@ -143,7 +143,7 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
                             (untouched_path,))[0]
         assert untouched["status"] == "inconclusive"
         assert untouched["compatibility_override"] == 0
-    assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 5
+    assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 8
     empty_apply = migrate_database(db_path, apply=True)
     assert empty_apply["profile_compatible_not_verified"] == 0
     assert empty_apply["backup"] is None
