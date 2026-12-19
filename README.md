@@ -170,16 +170,16 @@ If an existing database contains older CBR MP3 results that were previously mark
 After updating the container to an image containing this script, first run a dry-run:
 
 ```bash
-docker exec -it mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db
+docker compose exec mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db
 ```
 
 Review the candidate count and sample paths. To apply, run:
 
 ```bash
-docker exec -it mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db --apply
+docker compose exec mp3check python scripts/backfill_legacy_320.py --db /data/mp3check.db --apply
 ```
 
-The script creates a SQLite-consistent backup before writing. It is idempotent; running it again will not reprocess rows already marked. Only stale, unreviewed, explicitly CBR 44.1 kHz MP3 results with reported 320 kbps and stored measurements meeting every current compatibility threshold are eligible. VBR, unknown-mode, manually reviewed, incomplete and non-MP3 results are left untouched.
+The script creates a SQLite-consistent backup before writing. It is idempotent; running it again will not reprocess rows already marked. Only stale, unreviewed, explicitly CBR 44.1 kHz MP3 results with reported 320 kbps and stored measurements meeting every current compatibility threshold are eligible. VBR, unknown-mode, manually reviewed, incomplete and non-MP3 results are left untouched. Eligible rows change to `consistent`, their spectral-profile indication is cleared, and their displayed 320 kbps compatibility result is marked as a legacy override. Their original analyzer version/revision remains unchanged; they are not counted as freshly analysed. The backup is retained alongside the database.
 
 ## Library scanning and data safety
 
