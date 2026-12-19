@@ -211,7 +211,7 @@ def assess_file(info: dict, measurements: dict) -> dict:
             "detail": (
                 f"{len(skipped_windows)} of {len(skipped_windows) + len(sampled_windows)} planned windows "
                 f"could not be decoded and were left out ({positions}). The analysis covers only "
-                "the windows listed above; the file may be partly damaged."
+                "the successfully decoded windows; the file may be partly damaged."
             ),
         })
     decoded_seconds = measurements.get("decoded_duration_seconds")
@@ -227,15 +227,18 @@ def assess_file(info: dict, measurements: dict) -> dict:
             ),
         })
     stopped_at = measurements.get("decode_stopped_at_seconds")
-    if stopped_at is not None:
+    if stopped_at is not None or measurements.get("decode_interrupted"):
+        detail = (
+            f"FFmpeg stopped decoding near {float(stopped_at):.0f} s. This is not necessarily "
+            "the end of the audio; MP3Check also attempted the planned sample windows separately."
+            if stopped_at is not None else
+            "FFmpeg reported decode errors, but MP3Check recovered usable audio. The analysis may not cover the entire file."
+        )
         findings.append({
             "key": "decode_interrupted",
             "label": "Decoding stopped at a damaged or unreadable section",
             "level": "neutral",
-            "detail": (
-                f"FFmpeg stopped decoding near {float(stopped_at):.0f} s. This is not necessarily "
-                "the end of the audio; MP3Check also attempted the planned sample windows separately."
-            ),
+            "detail": detail,
         })
 
     if cutoff is None:
