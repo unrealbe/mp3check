@@ -30,6 +30,15 @@ class ScanBusy(RuntimeError):
     """A scan is already running."""
 
 
+def configured_worker_count():
+    """Read the bounded worker setting once when a scan is started."""
+    try:
+        from app.settings import read_settings
+        return max(1, min(4, int(read_settings().get("max_workers", 1))))
+    except Exception:
+        return 1
+
+
 def analyzer_version():
     from app import analysis, main
     payload = repr([
@@ -72,6 +81,7 @@ class ScanManager:
         self._cancel = threading.Event()
         self._thread = None
         self._scan_id = None
+        self._worker_count = configured_worker_count()
         self._eta_started = time.monotonic()
         self._eta_start_done = 0
         self._state = self._fresh("idle")
@@ -164,7 +174,10 @@ class ScanManager:
             self._state.update(target=str(target), total=0, started_at=now(), mode=mode)
             self._eta_started = time.monotonic()
             self._eta_start_done = 0
-            self._thread = threading.Thread(target=self._run, args=(target, scan_id, mode), daemon=True)
+            self._worker_count = configured_worker_count()
+            self._thread = threading.Thread(
+                target=self._run, args=(target, scan_id, mode, self._worker_count), daemon=True
+            )
             self._thread.start()
 
     def resume(self):
@@ -215,7 +228,11 @@ class ScanManager:
             self._eta_started = time.monotonic()
             self._eta_start_done = int(saved["done"] or 0)
             self.db.resume_scan(scan_id)
-            self._thread = threading.Thread(target=self._run, args=(target, scan_id, saved.get("mode", "standard")), daemon=True)
+            self._thread = threading.Thread(
+                target=self._run,
+                args=(target, scan_id, saved.get("mode", "standard"), self._worker_count),
+                daemon=True,
+            )
             self._thread.start()
 
     @contextmanager
@@ -245,16 +262,12 @@ class ScanManager:
         if self._thread:
             self._thread.join(timeout)
 
-    def _run(self, target, scan_id, mode="standard"):
+    def _run(self, target, scan_id, mode="standard", worker_count=1):
         version = self.version or analyzer_version()
         final = "done"
         iterated = 0
         pending_checkpoints = []
-        try:
-            from app.settings import read_settings
-            worker_count = max(1, min(4, int(read_settings().get("max_workers", 1))))
-        except Exception:
-            worker_count = 1
+        worker_count = max(1, min(4, int(worker_count)))
         executor = ThreadPoolExecutor(
             max_workers=worker_count, thread_name_prefix="mp3check-analysis"
         )
