@@ -35,6 +35,7 @@ def _run_ui_helpers(payload):
     program += "estimate:libSourceEstimate(input.estimate),"
     program += "vbr:libSourceEstimate(input.vbr),"
     program += "cbr:libSourceEstimate(input.cbr),"
+    program += "cbrCutoff:libSourceEstimate(input.cbrCutoff),"
     program += "sampled:segmentCutoffText(input.sampled),"
     program += "fallback:segmentCutoffText(input.fallback),"
     program += "partial:segmentCutoffText(input.partial),"
