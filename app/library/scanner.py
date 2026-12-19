@@ -433,6 +433,9 @@ class ScanManager:
                     final = "error"
                     self._set(error="Library became empty during scanning; refusing to remove indexed records.")
                 elif mode == "standard" and (total > 0 or target != self.root.resolve()):
+                    # The missing-file reconciliation uses scan_progress as its
+                    # authoritative seen set, so persist the final partial batch first.
+                    flush_checkpoints(force=True)
                     self._set(removed=self.db.remove_missing_for_scan(scan_id, str(target)))
         except Exception as exc:
             final = "error"
