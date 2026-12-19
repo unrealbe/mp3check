@@ -155,14 +155,18 @@ def test_vbr_mp3_gets_no_cbr_estimate_or_transcode_verdict():
     assert any(f["key"] == "vbr_not_calibrated" for f in result["findings"])
 
 
-def test_unknown_mp3_encoding_mode_gets_no_cbr_estimate_or_verdict():
+def test_unknown_mp3_mode_shows_stable_lame_reference_profile_without_verdict():
     result = assess_file(
-        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
-        _mp3_measurements(),
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": None, "sample_rate": 44_100},
+        _mp3_measurements(16_000),
     )
     assert result["status"] == "inconclusive"
-    assert result["estimated_kbps"] is None
+    assert result["estimated_kbps"] == 128
     assert any(f["key"] == "encoding_mode_unknown" for f in result["findings"])
+    profile = next(f for f in result["findings"] if f["key"] == "unknown_mode_spectral_profile")
+    assert "128 kbps" in profile["label"]
+    assert "not proof of a transcode" in profile["detail"]
+    assert "not a source-bitrate estimate" in result["explanation"]
 
 
 def test_unknown_mode_320_with_stable_20khz_cliff_is_consistent_without_bitrate_estimate():
@@ -182,13 +186,24 @@ def test_unknown_mode_320_with_lower_cutoff_remains_inconclusive():
         _mp3_measurements(19_700),
     )
     assert result["status"] == "inconclusive"
-    assert result["estimated_kbps"] is None
+    assert result["estimated_kbps"] == 256
 
 
 def test_unknown_mode_non_320_does_not_get_high_bitrate_compatibility_pass():
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": None, "sample_rate": 44_100},
         _mp3_measurements(20_000),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] == 320
+
+
+def test_unknown_mode_unstable_cliff_gets_no_reference_profile():
+    measurements = _mp3_measurements(16_000)
+    measurements["cutoff_spread_hz"] = 301
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": None, "sample_rate": 44_100},
+        measurements,
     )
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
