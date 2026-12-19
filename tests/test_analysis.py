@@ -201,7 +201,7 @@ def test_unknown_mode_non_320_does_not_get_high_bitrate_compatibility_pass():
     assert result["spectral_profile_kbps"] == 320
 
 
-def test_unknown_mode_unstable_cliff_gets_no_reference_profile():
+def test_unknown_mode_unstable_cliff_gets_low_confidence_reference_profile():
     measurements = _mp3_measurements(16_000)
     measurements["cutoff_spread_hz"] = 301
     result = assess_file(
@@ -210,7 +210,8 @@ def test_unknown_mode_unstable_cliff_gets_no_reference_profile():
     )
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
-    assert result.get("spectral_profile_kbps") is None
+    assert result["spectral_profile_kbps"] == 128
+    assert result["spectral_profile_confidence"] == "low"
 
 
 def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
@@ -369,6 +370,8 @@ def test_reported_lower_bitrate_with_wide_cutoff_spread_has_no_profile_estimate(
     )
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 320
+    assert result["spectral_profile_confidence"] == "low"
     assert any(f["key"] == "spectral_profile_unstable" for f in result["findings"])
     assert "not evidence of a transcode" in result["explanation"]
 
