@@ -17,11 +17,40 @@ from pathlib import Path
 # Direct execution sets sys.path[0] to /srv/scripts, not /srv.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.analysis import assess_file, is_high_320_compatible
+from app.analysis import assess_file
 from app.library.scanner import ANALYZER_REVISION, analyzer_version
 
 
+def _has_current_sampling_coverage(result: dict) -> bool:
+    """Accept fully analysed short tracks or PR #37's distributed long-track windows."""
+    try:
+        duration = float(result.get("duration"))
+    except (TypeError, ValueError):
+        return False
+    if not (duration > 0):
+        return False
+    # Short tracks were analysed in full before the distributed-window change.
+    if duration <= 120.0:
+        return True
+    windows = result.get("sampled_windows")
+    if not isinstance(windows, list) or len(windows) != 6:
+        return False
+    window_seconds = 20.0
+    last_start = duration - window_seconds
+    for index, window in enumerate(windows):
+        try:
+            expected_start = last_start * index / 5
+            expected_end = min(duration, expected_start + window_seconds)
+            if (abs(float(window["start_seconds"]) - expected_start) > 0.5
+                    or abs(float(window["end_seconds"]) - expected_end) > 0.5):
+                return False
+        except (KeyError, TypeError, ValueError):
+            return False
+    return True
+
+
 def _assessment_from_stored_result(result: dict) -> dict:
+    """Reapply current assessment to stored measurements; never claim provenance."""
     info = {
         "codec": result.get("codec"),
         "lossless": bool(result.get("lossless", False)),
@@ -43,18 +72,19 @@ def _assessment_from_stored_result(result: dict) -> dict:
         valid_count = result.get("valid_segment_count")
         total_count = result.get("total_segment_count")
         ratio = result.get("valid_segment_ratio")
-        # Require the segment accounting written by the analyzer. A legacy
-        # row with only a median cutoff/stability flag is not enough evidence
-        # to safely apply the compatibility override.
         if (type(valid_count) is not int or type(total_count) is not int
                 or total_count <= 0 or valid_count < min(4, total_count)
                 or valid_count > total_count or ratio is None
                 or float(ratio) < 0.9
-                or abs(float(ratio) - round(valid_count / total_count, 3)) > 0.001):
+                or abs(float(ratio) - round(valid_count / total_count, 3)) > 0.001
+                or not _has_current_sampling_coverage(result)):
             return {}
-        if not is_high_320_compatible(info, measurements):
+        assessment = assess_file(info, measurements)
+        if (assessment.get("status") != "consistent"
+                or not any(item.get("key") == "high_bitrate_spectral_compatibility"
+                           for item in assessment.get("findings", []))):
             return {}
-        return assess_file(info, measurements)
+        return assessment
     except (TypeError, ValueError, KeyError, OverflowError):
         # One malformed legacy JSON record must never abort the whole backfill.
         return {}
@@ -154,39 +184,33 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                 if not assessment or assessment.get("status") != "consistent":
                     skipped_invalid += 1
                     continue
-                # Remove stale low-confidence/profile fields before merging the
-                # new assessment, since the current assessment may omit them.
-                updated = {
-                    key: value for key, value in stored.items()
-                    if key not in ("estimate_confidence", "spectral_profile_kbps")
-                }
-                updated.update(assessment)
-                updated["message"] = assessment["explanation"]
-                candidates.append((row, updated, assessment))
+                # This is only a triage marker. Do not rewrite the old verdict,
+                # estimate, evidence JSON, or analyzer provenance.
+                candidates.append((row, assessment))
 
             report = {
                 "database": str(path),
                 "mode": "apply" if apply else "dry-run",
                 "current_analyzer_version": current_version,
                 "current_analyzer_revision": ANALYZER_REVISION,
-                "eligible_candidates": len(candidates),
-                "skipped_invalid_results": skipped_invalid,
-                "sample_paths": [row["path"] for row, _, _ in candidates[:20]],
+                "profile_compatible_not_verified": len(candidates),
+                "skipped_incomplete_or_unsafe": skipped_invalid,
+                "sample_paths": [row["path"] for row, _ in candidates[:20]],
+                "interpretation": (
+                    "Compatibility only, not proof of an original 320 kbps encode. "
+                    "A 256 kbps source with a sufficiently high low-pass can look similar."
+                ),
                 "backup": backup,
             }
             if not apply:
                 return report
 
             changed = 0
-            for row, updated, assessment in candidates:
+            for row, assessment in candidates:
                 cursor = connection.execute(
                     """
                     UPDATE files
-                    SET status='consistent',
-                        estimated_kbps=?,
-                        spectral_profile_kbps=NULL,
-                        compatibility_override=1,
-                        result_json=?
+                    SET compatibility_override=1
                     WHERE id=? AND path=? AND size=? AND mtime_ns=?
                       AND coalesce(compatibility_override, 0)=0
                       AND (analyzer_version IS NULL OR analyzer_version != ?
@@ -208,15 +232,13 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                       )
                     """,
                     (
-                        assessment.get("estimated_kbps"),
-                        json.dumps(updated, ensure_ascii=False, default=str),
                         row["id"], row["path"], row["size"], row["mtime_ns"],
                         current_version, ANALYZER_REVISION,
                     ),
                 )
                 changed += cursor.rowcount
             connection.commit()
-            report["updated"] = changed
+            report["marked_profile_compatible_not_verified"] = changed
             return report
         except Exception:
             if apply:
