@@ -44,6 +44,7 @@ Public availability of this source code on GitHub does not mean that a deployed 
 - **Verified transcodes** — keep a separate, folder-grouped overview of manually confirmed transcodes.
 - **Lossless workflow** — run a separate analysis pass for FLAC, WAV and other supported lossless formats. This is a separate workflow, not proof of lossy-source provenance.
 - **Scan diagnostics and progress** — inspect file-level errors and decoder diagnostics, plus scan throughput and ETA.
+- **Bounded parallel analysis** — optionally analyse up to four files concurrently; the default remains one worker. The scan coordinator alone updates SQLite and scan checkpoints.
 - **EAC log support** — inspect available Exact Audio Copy log verification information alongside folder contents.
 - **On-demand spectrograms** — inspect a file's spectral characteristics when reviewing its assessment.
 - **Search, filter, sort and export** — explore results and export CSV or JSON.
@@ -211,6 +212,10 @@ The scanner is designed for large collections:
 - File symlinks are skipped to prevent scanning outside the configured library root.
 
 The SQLite database should be stored on a local filesystem volume rather than an NFS/SMB network share, where SQLite locking may be unreliable.
+
+### Scan performance
+
+The Settings dialog lets you choose 1–4 parallel analysis workers for the next library scan. The default is **1 (sequential)**. Start with 2 workers and increase only if the host has spare CPU and memory. Each worker analyses a file independently; the scan coordinator remains the sole owner of progress, pause/resume/stop state, durable checkpoints and SQLite writes. Changing this setting does not affect a scan already in progress. Parallelism is bounded to four workers to avoid unbounded resource use.
 
 ## API
 
