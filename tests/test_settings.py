@@ -1,6 +1,14 @@
 import json
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+
+
+def settings_client():
+    from app.settings import make_router
+    app = FastAPI()
+    app.include_router(make_router())
+    return TestClient(app)
 
 
 def test_settings_default_and_persist(monkeypatch, tmp_path):
@@ -17,9 +25,7 @@ def test_settings_default_and_persist(monkeypatch, tmp_path):
 
 def test_settings_api_validates_and_persists(monkeypatch, tmp_path):
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
-    from app.main import app
-
-    client = TestClient(app)
+    client = settings_client()
     assert client.get("/api/settings").json() == {"theme": "system", "advanced_mode": False}
     response = client.put("/api/settings", json={"theme": "light", "advanced_mode": True})
     assert response.status_code == 200
@@ -29,9 +35,7 @@ def test_settings_api_validates_and_persists(monkeypatch, tmp_path):
 
 def test_settings_api_rejects_unknown_theme(monkeypatch, tmp_path):
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
-    from app.main import app
-
-    response = TestClient(app).put(
+    response = settings_client().put(
         "/api/settings", json={"theme": "neon", "advanced_mode": False}
     )
     assert response.status_code == 422
