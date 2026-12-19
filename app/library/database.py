@@ -656,8 +656,18 @@ class Database:
         return bool(self._all('SELECT 1 FROM scan_progress WHERE scan_id=? AND path=?', (scan_id, path)))
 
     def checkpoint_scan(self, scan_id, path, stats):
+        """Persist one processed path (kept for callers that need an immediate checkpoint)."""
+        self.checkpoint_scan_batch(scan_id, [path], stats)
+
+    def checkpoint_scan_batch(self, scan_id, paths, stats):
+        """Persist a bounded group of processed paths and scan counters in one commit."""
+        if not paths:
+            return
         with self._lock:
-            self._conn.execute('INSERT OR IGNORE INTO scan_progress(scan_id,path) VALUES(?,?)', (scan_id, path))
+            self._conn.executemany(
+                'INSERT OR IGNORE INTO scan_progress(scan_id,path) VALUES(?,?)',
+                [(scan_id, path) for path in paths],
+            )
             self._conn.execute('UPDATE scans SET done=?, analyzed=?, skipped=?, errors=? WHERE id=?',
                                (stats.get('done', 0), stats.get('analyzed', 0), stats.get('skipped', 0),
                                 stats.get('errors', 0), scan_id))

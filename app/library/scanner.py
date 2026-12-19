@@ -11,6 +11,7 @@ from pathlib import Path
 from app.library.database import now
 
 ANALYZER_REVISION = 14
+_CHECKPOINT_BATCH_SIZE = 25
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wv", ".ape", ".tta"}
 SKIP_PREFIXES = (".", "@", "#")
 LOSSLESS_EXT = {".flac", ".alac", ".ape", ".wv", ".tta", ".wav"}
@@ -245,6 +246,17 @@ class ScanManager:
         version = self.version or analyzer_version()
         final = "done"
         iterated = 0
+        pending_checkpoints = []
+
+        def flush_checkpoints(force=False):
+            if pending_checkpoints and (force or len(pending_checkpoints) >= _CHECKPOINT_BATCH_SIZE):
+                self.db.checkpoint_scan_batch(scan_id, pending_checkpoints, self.status())
+                pending_checkpoints.clear()
+
+        def checkpoint(path):
+            pending_checkpoints.append(path)
+            flush_checkpoints()
+
         try:
             # Count in the worker, not in the HTTP request, so the dashboard can
             # immediately expose pause/stop even for very large NAS libraries.
@@ -302,7 +314,7 @@ class ScanManager:
                             self._inc("errors")
                             if not already:
                                 self._inc("done")
-                            self.db.checkpoint_scan(scan_id, key, self.status())
+                            checkpoint(key)
                             continue
                         raise
 
@@ -315,7 +327,7 @@ class ScanManager:
                         self._inc("errors")
                         if not already:
                             self._inc("done")
-                        self.db.checkpoint_scan(scan_id, key, self.status())
+                        checkpoint(key)
                         continue
                     prev = self.db.stamp(key)
                     if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
@@ -404,7 +416,7 @@ class ScanManager:
                         os.close(fd)
                 if not already:
                     self._inc("done")
-                self.db.checkpoint_scan(scan_id, key, self.status())
+                checkpoint(key)
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
@@ -421,11 +433,19 @@ class ScanManager:
                     final = "error"
                     self._set(error="Library became empty during scanning; refusing to remove indexed records.")
                 elif mode == "standard" and (total > 0 or target != self.root.resolve()):
+                    # The missing-file reconciliation uses scan_progress as its
+                    # authoritative seen set, so persist the final partial batch first.
+                    flush_checkpoints(force=True)
                     self._set(removed=self.db.remove_missing_for_scan(scan_id, str(target)))
         except Exception as exc:
             final = "error"
             self._set(error=_message(exc))
         finally:
+            try:
+                flush_checkpoints(force=True)
+            except Exception as exc:
+                final = "error"
+                self._set(error=f"Could not save scan checkpoint: {_message(exc)}")
             if final == "paused":
                 self.db.finish_scan(scan_id, "paused", self.status())
             else:
