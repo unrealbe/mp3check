@@ -35,6 +35,7 @@ def _run_ui_helpers(payload):
     program += "estimate:libSourceEstimate(input.estimate),"
     program += "vbr:libSourceEstimate(input.vbr),"
     program += "cbr:libSourceEstimate(input.cbr),"
+    program += "cbrProfile:libSourceEstimate(input.cbrProfile),"
     program += "cbrCutoff:libSourceEstimate(input.cbrCutoff),"
     program += "sampled:segmentCutoffText(input.sampled),"
     program += "fallback:segmentCutoffText(input.fallback),"
@@ -57,6 +58,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
         "estimate": {"codec": "mp3", "estimated_source_bitrate_kbps": 192},
         "vbr": {"codec": "mp3", "vbr": True, "reported_bitrate_kbps": 204, "spectral_profile_kbps": 192, "spectral_profile_confidence": "high"},
         "cbr": {"codec": "mp3", "vbr": False, "reported_bitrate_kbps": 320},
+        "cbrProfile": {"codec": "mp3", "vbr": False, "spectral_profile_kbps": 320, "spectral_profile_confidence": "high"},
         "cbrCutoff": {"codec": "mp3", "vbr": False, "reported_bitrate_kbps": 320, "cutoff_hz": 16000},
         "sampled": {
             "segment_cutoffs_hz": [16000, None],
@@ -78,6 +80,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
         "estimate": "~192 kbps estimate",
         "vbr": "~192 kbps CBR-equivalent spectral indication · high confidence",
         "cbr": "No clear cutoff · no obvious low-bitrate signature",
+        "cbrProfile": "~320 kbps LAME CBR-equivalent spectral indication · high confidence",
         "cbrCutoff": "No bitrate estimate · cutoff 16.0 kHz",
         "sampled": "0:00 — 16.0 kHz · 1:16 — no cliff",
         "fallback": "0:00 — 16.0 kHz · 0:20 — no cliff",
