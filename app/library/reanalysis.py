@@ -70,7 +70,7 @@ class ReanalysisManager:
                 row = self.db.get(file_id)
                 if not row:
                     raise ScanError("Unknown file id")
-                if (row["status"] == "not_analyzed" or bool(row.get("compatibility_override"))
+                if (row["status"] == "not_analyzed" or bool(row["compatibility_override"])
                         or (row["analyzer_version"] == version
                             and row["analyzer_revision"] == ANALYZER_REVISION)):
                     raise ScanError("File does not have an outdated analysis")
