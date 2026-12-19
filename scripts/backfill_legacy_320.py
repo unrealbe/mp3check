@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.analysis import assess_file, is_high_320_compatible
-from app.library.scanner import ANALYZER_REVISION
+from app.library.scanner import ANALYZER_REVISION, analyzer_version
 
 
 def _assessment_from_stored_result(result: dict) -> dict:
@@ -71,6 +71,7 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                 ". Start the updated MP3Check container once before running this script."
             )
 
+        current_version = analyzer_version()
         rows = connection.execute(
             """
             SELECT f.id, f.path, f.size, f.mtime_ns, f.analyzer_revision,
@@ -84,11 +85,12 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
               AND f.sample_rate = 44100
               AND f.reported_kbps = 320
               AND coalesce(f.compatibility_override, 0) = 0
-              AND (f.analyzer_revision IS NULL OR f.analyzer_revision != ?)
+              AND (f.analyzer_version IS NULL OR f.analyzer_version != ?
+                   OR f.analyzer_revision IS NULL OR f.analyzer_revision != ?)
               AND r.path IS NULL
             ORDER BY f.path COLLATE NOCASE
             """,
-            (ANALYZER_REVISION,),
+            (current_version, ANALYZER_REVISION),
         ).fetchall()
 
         candidates = []
@@ -112,6 +114,7 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
         report = {
             "database": str(path),
             "mode": "apply" if apply else "dry-run",
+            "current_analyzer_version": current_version,
             "current_analyzer_revision": ANALYZER_REVISION,
             "eligible_candidates": len(candidates),
             "skipped_invalid_results": skipped_invalid,
@@ -136,11 +139,22 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                         result_json=?
                     WHERE id=? AND path=? AND size=? AND mtime_ns=?
                       AND coalesce(compatibility_override, 0)=0
+                      AND (analyzer_version IS NULL OR analyzer_version != ?)
+                      AND (analyzer_revision IS NULL OR analyzer_revision != ?)
+                      AND status IN ('likely_transcoded', 'inconclusive')
+                      AND lower(coalesce(codec, ''))='mp3' AND vbr=0
+                      AND sample_rate=44100 AND reported_kbps=320
+                      AND NOT EXISTS (
+                          SELECT 1 FROM reviews r
+                          WHERE r.path=files.path AND r.size=files.size
+                            AND r.mtime_ns=files.mtime_ns
+                      )
                     """,
                     (
                         assessment.get("estimated_kbps"),
                         json.dumps(updated, ensure_ascii=False, default=str),
                         row["id"], row["path"], row["size"], row["mtime_ns"],
+                        current_version, ANALYZER_REVISION,
                     ),
                 )
                 changed += cursor.rowcount
