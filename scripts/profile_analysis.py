@@ -155,7 +155,9 @@ def main() -> int:
     print(
         f"{result['codec']} · {result['sample_rate_hz']} Hz · "
         f"{result['duration_seconds']} s · "
-        f"{result['file_size_bytes']:,} bytes"
+        f"{result['file_size_bytes']:,} bytes · "
+        f"claimed {result['claimed_bitrate_kbps'] or 'unknown'} kbps · "
+        f"VBR {result['vbr'] if result['vbr'] is not None else 'unknown'}"
     )
     print(
         f"Decoded {result['decoded_audio_seconds']} s into "
