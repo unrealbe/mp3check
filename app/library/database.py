@@ -475,24 +475,36 @@ class Database:
         return rows, total
 
     def folder_children(self, prefix, current_version=None):
-        """Aggregate indexed descendants and count stale suspect assessments."""
-        upper = prefix + "\uffff"
+        """Aggregate indexed descendants and distinguish pending suspects from confirmed transcodes."""
+        upper = prefix + "\\uffff"
         rows = self._all(
-            "SELECT substr(path, length(?) + 1, instr(substr(path, length(?) + 1), '/') - 1) AS name, "
-            "status, analyzer_version, COUNT(*) AS n FROM files WHERE path >= ? AND path < ? "
-            "AND instr(substr(path, length(?) + 1), '/') > 0 GROUP BY name, status, analyzer_version",
+            "SELECT substr(f.path, length(?) + 1, instr(substr(f.path, length(?) + 1), '/') - 1) AS name, "
+            "f.status, f.analyzer_version, "
+            "CASE WHEN r.path IS NOT NULL THEN r.decision ELSE NULL END AS review_decision, "
+            "COUNT(*) AS n FROM files f LEFT JOIN reviews r "
+            "ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns "
+            "WHERE f.path >= ? AND f.path < ? "
+            "AND instr(substr(f.path, length(?) + 1), '/') > 0 "
+            "GROUP BY name, f.status, f.analyzer_version, review_decision",
             (prefix, prefix, prefix, upper, prefix),
         )
         folders = {}
         for row in rows:
-            item = folders.setdefault(row["name"], {"name": row["name"], "total": 0,
-                                                     "likely_transcoded": 0, "inconclusive": 0,
-                                                     "consistent": 0, "error": 0, "unknown": 0, "outdated_suspect": 0})
+            item = folders.setdefault(row["name"], {
+                "name": row["name"], "total": 0, "likely_transcoded": 0,
+                "suspect": 0, "confirmed_transcodes": 0, "inconclusive": 0,
+                "consistent": 0, "error": 0, "unknown": 0, "outdated_suspect": 0,
+            })
             status = row["status"] or "unknown"
             key = status if status in ("likely_transcoded", "inconclusive", "consistent", "error") else "unknown"
             item["total"] += row["n"]
             item[key] += row["n"]
-            if (status in ("likely_transcoded", "inconclusive") and current_version
+            if row["review_decision"] == "indeed_transcode":
+                item["confirmed_transcodes"] += row["n"]
+            elif status == "likely_transcoded" and row["review_decision"] is None:
+                item["suspect"] += row["n"]
+            if (status in ("likely_transcoded", "inconclusive")
+                    and row["review_decision"] is None and current_version
                     and row["analyzer_version"] != current_version):
                 item["outdated_suspect"] += row["n"]
         return sorted(folders.values(), key=lambda item: item["name"].casefold())
