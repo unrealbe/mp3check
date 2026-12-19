@@ -361,10 +361,14 @@ class Database:
                 raise
         return len(rows)
 
-    def review_folder_unreviewed(self, folder, decision, direct_only=False):
-        """Apply a bulk decision to all unreviewed possible transcodes in this folder tree."""
+    def review_folder_unreviewed(self, folder, decision, direct_only=False, return_batch=False):
+        """Apply a bulk decision to all unreviewed possible transcodes in this folder tree.
+
+        With return_batch=True the result is (count, batch), where batch is the
+        accepted_at stamp written to every row, so the decision can be undone.
+        """
         if decision not in ("indeed_transcode", "not_a_transcode"):
-            return 0
+            return (0, None) if return_batch else 0
         prefix = folder.rstrip("/") + "/"
         statuses = ("likely_transcoded", "inconclusive")
         placeholders = ",".join("?" for _ in statuses)
@@ -378,12 +382,15 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     f"WHERE substr(files.path, 1, ?) = ? AND files.status IN ({placeholders}) "
-                    "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') ""AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
+                    "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
+                    "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
                 ).fetchall()
-                accepted_at = now()
+                # Microsecond precision keeps this batch distinguishable from other
+                # reviews made in the same second, so an undo cannot remove them.
+                accepted_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
                 self._conn.executemany(
                     "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?) "
                     "ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime_ns=excluded.mtime_ns,"
@@ -395,7 +402,35 @@ class Database:
             except Exception:
                 self._conn.rollback()
                 raise
+        if return_batch:
+            return len(rows), (accepted_at if rows else None)
         return len(rows)
+
+    def undo_folder_review(self, folder, decision, batch, direct_only=False):
+        """Remove the decisions written by one bulk review (see review_folder_unreviewed).
+
+        Only rows with the same decision and the same accepted_at stamp inside
+        the same folder scope are removed, so reviews made at other moments are
+        never touched. Returns the number of reviews removed.
+        """
+        if decision not in ("indeed_transcode", "not_a_transcode") or not batch:
+            return 0
+        prefix = folder.rstrip("/") + "/"
+        direct_clause = " AND instr(substr(path, ?), '/') = 0" if direct_only else ""
+        args = (len(prefix), prefix, decision, batch, *((len(prefix) + 1,) if direct_only else ()))
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = self._conn.execute(
+                    "DELETE FROM reviews WHERE substr(path, 1, ?) = ? "
+                    "AND decision = ? AND accepted_at = ?" + direct_clause,
+                    args,
+                )
+                self._conn.commit()
+                return cursor.rowcount
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def albums_needing_review(self, root):
         prefix = root.rstrip("/") + "/"
