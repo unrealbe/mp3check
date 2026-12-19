@@ -161,7 +161,8 @@ def test_unknown_mp3_mode_shows_stable_lame_reference_profile_without_verdict():
         _mp3_measurements(16_000),
     )
     assert result["status"] == "inconclusive"
-    assert result["estimated_kbps"] == 128
+    assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 128
     assert any(f["key"] == "encoding_mode_unknown" for f in result["findings"])
     profile = next(f for f in result["findings"] if f["key"] == "unknown_mode_spectral_profile")
     assert "128 kbps" in profile["label"]
@@ -186,7 +187,8 @@ def test_unknown_mode_320_with_lower_cutoff_remains_inconclusive():
         _mp3_measurements(19_700),
     )
     assert result["status"] == "inconclusive"
-    assert result["estimated_kbps"] == 256
+    assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 256
 
 
 def test_unknown_mode_non_320_does_not_get_high_bitrate_compatibility_pass():
@@ -195,7 +197,8 @@ def test_unknown_mode_non_320_does_not_get_high_bitrate_compatibility_pass():
         _mp3_measurements(20_000),
     )
     assert result["status"] == "inconclusive"
-    assert result["estimated_kbps"] == 320
+    assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 320
 
 
 def test_unknown_mode_unstable_cliff_gets_no_reference_profile():
@@ -207,6 +210,7 @@ def test_unknown_mode_unstable_cliff_gets_no_reference_profile():
     )
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
+    assert result.get("spectral_profile_kbps") is None
 
 
 def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
