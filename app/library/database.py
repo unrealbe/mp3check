@@ -145,6 +145,7 @@ class Database:
     def outdated_files(self, version, target=None, limit=None, revision=None):
         where = [
             "(status IS NULL OR status != 'not_analyzed')",
+            "COALESCE(compatibility_override, 0) = 0",
             "(analyzer_version IS NULL OR analyzer_version != ? OR analyzer_revision IS NULL)",
         ]
         args = [version]
