@@ -174,7 +174,7 @@ def is_high_320_compatible(info: dict, measurements: dict) -> bool:
     )
 
 
-def assess_file(info: dict, measurements: dict) -> dict:
+def _assess_file(info: dict, measurements: dict) -> dict:
     """Turn measurements into a cautious assessment with explicit evidence."""
     codec = str(info.get("codec", "")).lower()
     cutoff = measurements.get("cutoff_hz")
@@ -242,6 +242,50 @@ def assess_file(info: dict, measurements: dict) -> dict:
         })
 
     if cutoff is None:
+        # Practical library policy: accept a fully sampled 320 kbps CBR file
+        # with no detectable lower-bitrate signature. This is compatibility,
+        # not proof of provenance; a gently filtered lower-bitrate source
+        # cannot be ruled out.
+        sampled_windows = measurements.get("sampled_windows") or []
+        skipped_windows = measurements.get("skipped_windows") or []
+        complete_320_no_cliff = bool(
+            codec == "mp3"
+            and not info.get("lossless", False)
+            and info.get("vbr") is False
+            and claimed == 320
+            and int(info.get("sample_rate") or 0) == 44_100
+            and int(measurements.get("total_segment_count") or 0) >= 4
+            and int(measurements.get("valid_segment_count") or 0) == 0
+            and len(sampled_windows) >= 4
+            and not skipped_windows
+            and not measurements.get("decode_interrupted")
+            and measurements.get("decode_stopped_at_seconds") is None
+        )
+        if complete_320_no_cliff:
+            findings.append({
+                "key": "high_bitrate_no_cliff_compatibility",
+                "label": "320 kbps compatible — no lower-bitrate signature detected",
+                "level": "neutral",
+                "detail": (
+                    "The file reports 320 kbps CBR at 44.1 kHz. At least four "
+                    "distributed sample windows were decoded successfully and no "
+                    "encoder-style high-frequency cliff was detected. MP3Check "
+                    "treats this as compatible with a 320 kbps profile for practical "
+                    "library review. A lower-bitrate source with gentle filtering "
+                    "cannot be ruled out; this is not proof of original encoding."
+                ),
+            })
+            return {
+                "status": "consistent",
+                "estimated_kbps": None,
+                "findings": findings,
+                "explanation": (
+                    "The file reports 320 kbps CBR and the complete sampled analysis "
+                    "found no obvious lower-bitrate spectral signature. It is accepted "
+                    "as 320 kbps profile-compatible for practical library review; "
+                    "this does not prove that it was originally encoded at 320 kbps."
+                ),
+            }
         if info.get("lossless"):
             findings.append({
                 "key": "lossless_interpretation",
@@ -672,3 +716,98 @@ def assess_file(info: dict, measurements: dict) -> dict:
         "findings": findings,
         "explanation": f"The observed cliff is stable and broadly compatible with a common LAME CBR profile near {estimated} kbps. This is not proof that the file is an original encode.",
     }
+
+
+
+def assess_file(info: dict, measurements: dict) -> dict:
+    """Assess a file and expose a qualified MP3 spectral tier when measurable.
+
+    The spectral profile is a CBR-equivalent reference indication, not a
+    recovered source bitrate. It remains separate from estimated_kbps, which
+    is still governed by the existing stricter assessment and verdict rules.
+    """
+    result = _assess_file(info, measurements)
+    if str(info.get("codec", "")).lower() != "mp3":
+        return result
+
+    sample_rate = int(info.get("sample_rate") or 0)
+    cutoff = measurements.get("cutoff_hz")
+    if sample_rate not in CALIBRATED_SAMPLE_RATES or cutoff is None:
+        result.setdefault("spectral_profile_kbps", None)
+        result.setdefault("spectral_profile_confidence", None)
+        return result
+
+    profile = estimate_mp3_bitrate(cutoff)
+    if profile is None:
+        result.setdefault("spectral_profile_kbps", None)
+        result.setdefault("spectral_profile_confidence", None)
+        return result
+
+    stable = bool(measurements.get("cutoff_stable"))
+    valid_segments = int(measurements.get("valid_segment_count") or 0)
+    total_segments = int(measurements.get("total_segment_count") or 0)
+    ratio = float(measurements.get("valid_segment_ratio") or 0.0)
+    spread = measurements.get("cutoff_spread_hz")
+    if (
+        stable
+        and valid_segments >= 4
+        and total_segments >= 4
+        and ratio >= 0.9
+        and spread is not None
+        and spread <= 300
+    ):
+        confidence = "high"
+    elif stable and spread is not None and spread <= 300:
+        confidence = "medium"
+    else:
+        confidence = "low"
+
+    result["spectral_profile_kbps"] = profile
+    result["spectral_profile_confidence"] = confidence
+    result.setdefault("findings", [])
+    mode = info.get("vbr")
+    if mode is True:
+        detail = (
+            f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
+            f"{profile} kbps LAME CBR reference. This is a CBR-equivalent "
+            "spectral indication only; VBR preset bitrate cannot be inferred."
+        )
+    elif mode is None:
+        detail = (
+            f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
+            f"{profile} kbps LAME CBR reference. Encoding mode is unknown; "
+            "this is a reference indication, not a recovered source bitrate and not proof of a transcode."
+        )
+    else:
+        detail = (
+            f"The measured {cutoff / 1000:.1f} kHz cutoff is closest to the "
+            f"{profile} kbps LAME CBR reference. This is an approximate "
+            "spectral indication, not proof of the original encoder setting."
+        )
+
+    # The conservative inner assessment may already have emitted a profile
+    # finding for stable unknown-mode MP3s. Enrich that finding rather than
+    # displaying the same spectral tier twice.
+    existing_profile = next(
+        (
+            item for item in result["findings"]
+            if item.get("key") in ("spectral_profile_indication", "unknown_mode_spectral_profile")
+        ),
+        None,
+    )
+    level = (
+        "neutral" if mode is not False
+        else "supporting" if confidence == "high"
+        else "uncertain"
+    )
+    label = f"MP3Check spectral indication: approximately {profile} kbps ({confidence} confidence)"
+    if existing_profile is not None:
+        existing_profile.update({"label": label, "level": level, "detail": detail})
+    else:
+        result["findings"].append({
+            "key": "spectral_profile_indication",
+            "label": label,
+            "level": level,
+            "detail": detail,
+        })
+    return result

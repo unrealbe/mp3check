@@ -1418,7 +1418,7 @@ def test_folder_and_file_results_show_outdated_analyzer_for_suspects(client, lib
     library.manager.join(10)
     rows = client.get("/api/library/files").json()["items"]
     suspect = next(row for row in rows if row["status"] == "likely_transcoded")
-    assert suspect["analyzer_revision"] == 14
+    assert suspect["analyzer_revision"] == 15
     assert suspect["outdated"] is False
 
     library.db._run(
@@ -1765,3 +1765,63 @@ def test_checkpoint_flush_failure_preserves_pause_and_existing_error(library, mo
     resumed = lib.manager.status()
     assert resumed["state"] == "done"
     assert resumed["done"] == resumed["total"] == 3
+
+
+
+def test_spectral_profile_confidence_is_persisted_and_returned_in_library_rows(tmp_path):
+    from app.library.database import Database
+
+    db = Database(tmp_path / "library.db")
+    db.save_result(
+        "/music/partial.mp3", 1234, 5678, "v1",
+        {
+            "status": "inconclusive",
+            "claimed_kbps": 192,
+            "estimated_kbps": None,
+            "spectral_profile_kbps": 320,
+            "spectral_profile_confidence": "low",
+            "cutoff_hz": 20_200,
+            "codec": "mp3",
+            "vbr": None,
+            "sample_rate": 44_100,
+            "duration": 97.9,
+            "findings": [],
+        },
+    )
+    row = db.get(1)
+    assert row["spectral_profile_kbps"] == 320
+    assert row["spectral_profile_confidence"] == "low"
+    listed, total = db.list_files(with_result=True)
+    assert total == 1
+    assert listed[0]["spectral_profile_confidence"] == "low"
+
+
+
+def test_migration_marks_existing_spectral_profiles_as_confidence_unknown(tmp_path):
+    from app.library.database import Database
+
+    path = tmp_path / "legacy.db"
+    db = Database(path)
+    db.save_result(
+        "/music/legacy.mp3", 1234, 5678, "v1",
+        {
+            "status": "inconclusive",
+            "claimed_kbps": 256,
+            "estimated_kbps": None,
+            "spectral_profile_kbps": 256,
+            "spectral_profile_confidence": "high",
+            "cutoff_hz": 19_400,
+            "codec": "mp3",
+            "vbr": None,
+            "sample_rate": 44_100,
+            "duration": 97.9,
+            "findings": [],
+        },
+    )
+    db._conn.execute("ALTER TABLE files DROP COLUMN spectral_profile_confidence")
+    db._conn.commit()
+    db._conn.close()
+
+    migrated = Database(path)
+    assert migrated.get(1)["spectral_profile_kbps"] == 256
+    assert migrated.get(1)["spectral_profile_confidence"] == "unknown"
