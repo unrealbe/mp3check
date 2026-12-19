@@ -40,6 +40,18 @@ def _assessment_from_stored_result(result: dict) -> dict:
         "sampled_windows": result.get("sampled_windows"),
     }
     try:
+        valid_count = result.get("valid_segment_count")
+        total_count = result.get("total_segment_count")
+        ratio = result.get("valid_segment_ratio")
+        # Require the segment accounting written by the analyzer. A legacy
+        # row with only a median cutoff/stability flag is not enough evidence
+        # to safely apply the compatibility override.
+        if (type(valid_count) is not int or type(total_count) is not int
+                or total_count <= 0 or valid_count < min(4, total_count)
+                or valid_count > total_count or ratio is None
+                or float(ratio) < 0.9
+                or abs(float(ratio) - round(valid_count / total_count, 3)) > 0.001):
+            return {}
         if not is_high_320_compatible(info, measurements):
             return {}
         return assess_file(info, measurements)
