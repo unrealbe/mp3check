@@ -1210,3 +1210,37 @@ def test_spectral_profile_is_persisted_separately_from_source_estimate(tmp_path)
     assert total == 1
     assert listed[0]["estimated_kbps"] is None
     assert listed[0]["spectral_profile_kbps"] == 128
+
+
+
+def test_spectral_indication_sort_uses_reference_profile_before_source_estimate(tmp_path):
+    from app.library.database import Database
+
+    db = Database(tmp_path / "library.db")
+    for name, estimate, profile in (
+        ("lower-reference.mp3", 320, 128),
+        ("higher-reference.mp3", None, 256),
+        ("source-estimate.mp3", 192, None),
+    ):
+        db.save_result(
+            f"/music/{name}", 1000, 2000, "v1",
+            {
+                "status": "inconclusive",
+                "claimed_kbps": 320,
+                "estimated_kbps": estimate,
+                "spectral_profile_kbps": profile,
+                "cutoff_hz": 16000,
+                "codec": "mp3",
+                "vbr": None,
+                "sample_rate": 44100,
+                "duration": 90,
+                "findings": [],
+            },
+        )
+
+    rows, _ = db.list_files(sort="estimated_kbps", order="asc")
+    assert [row["path"] for row in rows] == [
+        "/music/lower-reference.mp3",
+        "/music/source-estimate.mp3",
+        "/music/higher-reference.mp3",
+    ]
