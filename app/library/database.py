@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS files(
   reported_kbps INTEGER,
   estimated_kbps INTEGER,
   spectral_profile_kbps INTEGER,
+  spectral_profile_confidence TEXT,
   cutoff_hz INTEGER,
   codec TEXT,
   vbr INTEGER,
@@ -96,6 +97,8 @@ class Database:
             file_columns = {r[1] for r in self._conn.execute('PRAGMA table_info(files)')}
             if 'spectral_profile_kbps' not in file_columns:
                 self._conn.execute("ALTER TABLE files ADD COLUMN spectral_profile_kbps INTEGER")
+            if 'spectral_profile_confidence' not in file_columns:
+                self._conn.execute("ALTER TABLE files ADD COLUMN spectral_profile_confidence TEXT")
             if 'analyzer_revision' not in file_columns:
                 self._conn.execute("ALTER TABLE files ADD COLUMN analyzer_revision INTEGER")
             if 'compatibility_override' not in file_columns:
@@ -289,7 +292,7 @@ class Database:
     def _upsert(self, path, size, mtime_ns, version, **cols):
         values = {"path": path, "size": size, "mtime_ns": mtime_ns, "analyzer_version": version, "analyzer_revision": None,
                   "analyzed_at": now(), "status": None, "reported_kbps": None, "estimated_kbps": None,
-                  "spectral_profile_kbps": None, "cutoff_hz": None, "codec": None, "vbr": None, "sample_rate": None, "duration": None,
+                  "spectral_profile_kbps": None, "spectral_profile_confidence": None, "cutoff_hz": None, "codec": None, "vbr": None, "sample_rate": None, "duration": None,
                   "error": None, "result_json": None, "compatibility_override": 0, **cols}
         names = list(values)
         updates = ", ".join(f"{n}=excluded.{n}" for n in names if n != "path")
@@ -306,6 +309,7 @@ class Database:
             status=result.get("status"), reported_kbps=result.get("claimed_kbps"),
             estimated_kbps=result.get("estimated_kbps"),
             spectral_profile_kbps=result.get("spectral_profile_kbps"),
+            spectral_profile_confidence=result.get("spectral_profile_confidence"),
             cutoff_hz=result.get("cutoff_hz"),
             codec=result.get("codec"), vbr=None if vbr is None else int(bool(vbr)),
             sample_rate=result.get("sample_rate"), duration=result.get("duration"),
