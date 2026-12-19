@@ -265,8 +265,9 @@ def assess_file(info: dict, measurements: dict) -> dict:
                 "The cutoff lookup was measured on constant-bitrate (CBR) LAME encodes. "
                 "VBR presets have their own low-pass points and a reported average bitrate."
                 if is_vbr else
-                "No recognized Xing/Info frame marker established CBR encoding. The CBR tier "
-                "lookup is not applied when the encoding mode is unknown."
+                "No recognized Xing/Info marker or sufficiently complete frame sample established "
+                "CBR encoding. A stable cutoff may be compared with LAME CBR reference profiles "
+                "for context, but that comparison is not used as a bitrate estimate or verdict."
             ),
         })
         # A stable cliff near 20 kHz is strong compatibility evidence for a
@@ -331,7 +332,8 @@ def assess_file(info: dict, measurements: dict) -> dict:
                 })
                 return {
                     "status": "inconclusive",
-                    "estimated_kbps": profile,
+                    "estimated_kbps": None,
+                    "spectral_profile_kbps": profile,
                     "findings": findings,
                     "explanation": (
                         f"A stable spectral cliff near {cutoff / 1000:.1f} kHz matches most "
@@ -350,8 +352,9 @@ def assess_file(info: dict, measurements: dict) -> dict:
                 "VBR profile, so it makes no bitrate estimate or transcode verdict."
                 if is_vbr else
                 f"A spectral cliff near {cutoff / 1000:.1f} kHz was detected, but the MP3 "
-                "encoding mode could not be established and the profile is not stable enough "
-                "for a reliable LAME CBR reference comparison."
+                "encoding mode could not be established, so MP3Check cannot provide a reliable "
+                "LAME CBR reference comparison for this sample rate, cutoff range or spectral "
+                "stability."
             ),
         }
 
