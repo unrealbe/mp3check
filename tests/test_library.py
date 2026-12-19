@@ -420,6 +420,7 @@ def test_folder_browser_aggregates_status_and_lists_direct_files(client, library
     assert by_name["A"]["total"] == 2
     assert by_name["A"]["likely_transcoded"] == 1
     assert by_name["A"]["assessment"] == "red"
+    assert by_name["A"]["outdated_suspect"] == 0
     assert by_name["B"]["total"] == 1
     assert by_name["B"]["unknown"] == 1
     assert by_name["B"]["assessment"] == "orange"
@@ -1244,3 +1245,22 @@ def test_spectral_indication_sort_uses_reference_profile_before_source_estimate(
         "/music/source-estimate.mp3",
         "/music/higher-reference.mp3",
     ]
+
+
+def test_folder_and_file_results_show_outdated_analyzer_for_suspects(client, library):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files").json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    assert suspect["analyzer_revision"] == 14
+    assert suspect["outdated"] is False
+
+    library.db._run(
+        "UPDATE files SET analyzer_version=?, analyzer_revision=? WHERE id=?",
+        ("old-fingerprint", 13, suspect["id"]),
+    )
+    stale = client.get(f"/api/library/files/{suspect['id']}").json()
+    assert stale["analyzer_revision"] == 13
+    assert stale["outdated"] is True
+    folders = {item["name"]: item for item in client.get("/api/library/folders").json()["items"]}
+    assert folders["A"]["outdated_suspect"] == 1
