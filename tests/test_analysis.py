@@ -461,6 +461,7 @@ def test_high_320_compatibility_predicate_matches_strict_legacy_thresholds():
     measurements = {"cutoff_hz": 19_900, "cutoff_stable": True,
                     "valid_segment_ratio": 0.9, "cutoff_spread_hz": 100}
     assert is_high_320_compatible(info, measurements)
+    assert is_high_320_compatible(info, {**measurements, "cutoff_hz": 19_850})
     for change in (
         {"cutoff_hz": 19_849}, {"cutoff_stable": False},
         {"valid_segment_ratio": 0.899}, {"cutoff_spread_hz": 101},
