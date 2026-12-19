@@ -67,8 +67,10 @@ def test_hidden_folder_bars_stay_hidden_despite_flex_layout():
 
 def test_bulk_review_disables_navigation_controls_while_request_is_running():
     html = HTML.read_text(encoding="utf-8")
-    assert "document.querySelectorAll('#lib-folder-actions button, #lib-review-navigation-controls button')" in html
-    assert "b.disabled=b.id==='lib-bulk-transcodes'||b.id==='lib-bulk-false-positives'?!libFolderPath:false" in html
+    assert "libSetReviewActionBusy(true);" in html
+    assert "for(const id of ['lib-prev-review-folder-nav','lib-next-review-folder-nav','lib-undo-review-decision'])$(id).disabled=busy;" in html
+    assert "for(const id of ['lib-bulk-transcodes','lib-bulk-false-positives'])$(id).disabled=busy||!libFolderPath;" in html
+    assert "finally{libSetReviewActionBusy(false)}" in html
 
 
 
