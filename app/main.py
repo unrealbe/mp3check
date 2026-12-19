@@ -5,10 +5,12 @@ import json
 import math
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import threading
+from typing import NamedTuple, Optional
 
 import matplotlib
 matplotlib.use("Agg")
@@ -438,11 +440,207 @@ def render(S, sr, cutoff, sampled_windows=None):
     return base64.b64encode(buf.getvalue()).decode()
 
 
+
+MIN_USABLE_WINDOWS = 4
+MIN_FALLBACK_SECONDS = MIN_USABLE_WINDOWS * SAMPLE_WINDOW_SECONDS
+FFMPEG_EXIT_ERROR_RATE = 69
+
+
+class DurationMeasurement(NamedTuple):
+    seconds: float
+    complete: bool
+
+
+class Decoded(NamedTuple):
+    samples: np.ndarray
+    windows: list
+    decoded_seconds: Optional[float] = None
+    skipped_windows: tuple = ()
+    stopped_at_seconds: Optional[float] = None
+    decode_interrupted: bool = False
+
+
+def decoded_duration(path):
+    """Measure FFmpeg's last decoded position and whether it reached EOF cleanly."""
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-stats", "-i", path, "-f", "null", "-"],
+            capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            504, f"FFmpeg duration probe timed out after {FFMPEG_TIMEOUT_SECONDS:g} seconds"
+        ) from exc
+    complete = r.returncode == 0
+    if r.returncode and not (
+        r.returncode == FFMPEG_EXIT_ERROR_RATE and b"Decode error rate" in r.stderr
+    ):
+        return None
+    times = re.findall(rb"time=(\d+):(\d+):(\d+(?:\.\d+)?)", r.stderr.replace(b"\r", b"\n"))
+    if not times:
+        return None
+    hours, minutes, seconds = times[-1]
+    measured = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    return DurationMeasurement(measured, complete) if measured > 0 else None
+
+
+def _decode_window(path, sr, start, seconds):
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}", "-i", path,
+             "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+            capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            504, f"FFmpeg sample-window decode timed out after {FFMPEG_TIMEOUT_SECONDS:g} seconds"
+        ) from exc
+    if r.returncode:
+        return None
+    return np.frombuffer(r.stdout, dtype=np.float32)
+
+
+def _decode_windows_individually(path, sr, windows, stopped_at=None):
+    parts, used, skipped = [], [], []
+    for start, end in windows:
+        seconds = end - start
+        x = _decode_window(path, sr, start, seconds)
+        if x is not None and len(x) >= 0.9 * seconds * sr:
+            parts.append(x)
+            used.append((start, end))
+        else:
+            skipped.append((start, end))
+    if len(used) < MIN_USABLE_WINDOWS:
+        return None
+    return Decoded(np.concatenate(parts), used, None, tuple(skipped), stopped_at)
+
+
+def _decode_prefix_tolerantly(path, sr):
+    """Recover a useful short prefix while tolerating damaged frames.
+
+    This deliberately does not claim that the measured stopping position is EOF.
+    It only accepts at least 80 seconds of actual decoded samples.
+    """
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-v", "error", "-max_error_rate", "1", "-t", str(MAX_SECONDS),
+             "-i", path, "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+            capture_output=True, timeout=FFMPEG_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            504, f"FFmpeg tolerant decode timed out after {FFMPEG_TIMEOUT_SECONDS:g} seconds"
+        ) from exc
+    if r.returncode:
+        return None
+    x = np.frombuffer(r.stdout, dtype=np.float32)
+    if len(x) < MIN_FALLBACK_SECONDS * sr or len(x) < N_FFT * 4:
+        return None
+    return Decoded(x, [], None)
+
+
+def _decode_for_analysis(path, info):
+    sr = info["sample_rate"]
+    duration = info.get("duration")
+    windows = sample_windows(duration)
+    failure = None
+    x = None
+    try:
+        x = decode(path, sr, duration)
+    except HTTPException as exc:
+        if exc.status_code == 504:
+            raise
+        failure = exc
+    if not windows:
+        if failure is not None:
+            # For short files, a tolerant prefix can survive isolated damaged frames.
+            fallback = _decode_prefix_tolerantly(path, sr) if duration and duration >= MIN_FALLBACK_SECONDS else None
+            if fallback is not None:
+                return fallback._replace(decode_interrupted=True)
+            raise failure
+        return Decoded(x, windows)
+
+    requested = sum(end - start for start, end in windows) * sr
+    if x is not None and len(x) >= 0.9 * requested:
+        return Decoded(x, windows)
+
+    measured = decoded_duration(path)
+    if measured is None:
+        measured_seconds, complete = None, False
+    else:
+        measured_seconds, complete = measured
+    # Reposition only when FFmpeg reached EOF successfully. A timestamp from
+    # exit 69 is merely where decoding stopped, not the actual end of the track.
+    if complete and measured_seconds < float(duration) - 1.0:
+        corrected = sample_windows(measured_seconds)
+        if corrected:
+            try:
+                retry = decode(path, sr, measured_seconds)
+                corrected_requested = sum(end - start for start, end in corrected) * sr
+                if len(retry) >= 0.9 * corrected_requested:
+                    return Decoded(retry, corrected, measured_seconds)
+            except HTTPException as exc:
+                if exc.status_code == 504:
+                    raise
+                failure = failure or exc
+            result = _decode_windows_individually(path, sr, corrected)
+            if result is not None:
+                return result._replace(decoded_seconds=measured_seconds)
+        else:
+            # The confirmed decodable duration is now a short track. Decode
+            # that complete prefix normally; the 80-second damaged-prefix
+            # fallback is not appropriate for a clean, shorter EOF.
+            try:
+                retry = decode(path, sr, measured_seconds)
+            except HTTPException as exc:
+                if exc.status_code == 504:
+                    raise
+                failure = failure or exc
+            else:
+                expected = min(float(measured_seconds), MAX_SECONDS) * sr
+                if len(retry) >= max(N_FFT * 4, 0.9 * expected):
+                    return Decoded(retry, [], measured_seconds)
+            fallback = _decode_prefix_tolerantly(path, sr)
+            if fallback is not None:
+                return fallback._replace(decoded_seconds=measured_seconds)
+
+    # Incomplete decode: preserve the original full-track sample positions.
+    # This allows windows after a damaged stretch to be inspected as well.
+    result = _decode_windows_individually(
+        path, sr, windows, stopped_at=measured_seconds if measured and not complete else None
+    )
+    if result is not None:
+        return result
+
+    # Short, damaged tracks may not have four 20-second windows. Decode a
+    # bounded prefix while tolerating errors, without claiming it is the full file.
+    if measured_seconds is not None and measured_seconds < MAX_SECONDS:
+        fallback = _decode_prefix_tolerantly(path, sr)
+        if fallback is not None:
+            return fallback._replace(
+                stopped_at_seconds=measured_seconds if not complete else None,
+                decode_interrupted=not complete,
+            )
+
+    if failure is not None:
+        raise failure
+    got = len(x) if x is not None else 0
+    raise HTTPException(400, f"The sample windows returned too little audio ({got / requested:.0%}) and could not be repaired")
+
 def _analyze_core(path):
     info = probe(path)
-    windows = sample_windows(info.get("duration"))
-    S = stft_db(decode(path, info["sample_rate"], info.get("duration")))
+    decoded = _decode_for_analysis(path, info)
+    windows = decoded.windows
+    S = stft_db(decoded.samples)
     measurements = analyze_segments(S, info["sample_rate"], HOP, N_FFT)
+    if decoded.decoded_seconds is not None:
+        measurements["decoded_duration_seconds"] = round(decoded.decoded_seconds, 1)
+    if decoded.stopped_at_seconds is not None:
+        measurements["decode_stopped_at_seconds"] = round(decoded.stopped_at_seconds, 1)
+    if decoded.decode_interrupted:
+        measurements["decode_interrupted"] = True
+    if decoded.skipped_windows:
+        measurements["skipped_windows"] = [
+            {"start_seconds": round(start, 3), "end_seconds": round(end, 3)}
+            for start, end in decoded.skipped_windows
+        ]
     if windows:
         measurements["sampled_windows"] = [
             {"start_seconds": round(start, 3), "end_seconds": round(end, 3)}

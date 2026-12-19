@@ -198,6 +198,49 @@ def assess_file(info: dict, measurements: dict) -> dict:
             ),
         })
 
+    skipped_windows = measurements.get("skipped_windows") or []
+    if skipped_windows:
+        positions = ", ".join(
+            f"{window['start_seconds']:.1f}–{window['end_seconds']:.1f}s"
+            for window in skipped_windows
+        )
+        findings.append({
+            "key": "windows_skipped",
+            "label": "Some sample windows could not be decoded",
+            "level": "neutral",
+            "detail": (
+                f"{len(skipped_windows)} of {len(skipped_windows) + len(sampled_windows)} planned windows "
+                f"could not be decoded and were left out ({positions}). The analysis covers only "
+                "the successfully decoded windows; the file may be partly damaged."
+            ),
+        })
+    decoded_seconds = measurements.get("decoded_duration_seconds")
+    header_seconds = info.get("duration")
+    if decoded_seconds is not None and header_seconds and decoded_seconds < float(header_seconds) - 1:
+        findings.append({
+            "key": "header_duration_mismatch",
+            "label": "Header duration is longer than the decodable audio",
+            "level": "neutral",
+            "detail": (
+                f"The file header reports {float(header_seconds):.0f} s, but FFmpeg reached the end "
+                f"after {float(decoded_seconds):.0f} s of audio. The file may be truncated."
+            ),
+        })
+    stopped_at = measurements.get("decode_stopped_at_seconds")
+    if stopped_at is not None or measurements.get("decode_interrupted"):
+        detail = (
+            f"FFmpeg stopped decoding near {float(stopped_at):.0f} s. This is not necessarily "
+            "the end of the audio; MP3Check also attempted the planned sample windows separately."
+            if stopped_at is not None else
+            "FFmpeg reported decode errors, but MP3Check recovered usable audio. The analysis may not cover the entire file."
+        )
+        findings.append({
+            "key": "decode_interrupted",
+            "label": "Decoding stopped at a damaged or unreadable section",
+            "level": "neutral",
+            "detail": detail,
+        })
+
     if cutoff is None:
         if info.get("lossless"):
             findings.append({
