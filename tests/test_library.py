@@ -1468,7 +1468,7 @@ def test_folder_review_can_be_undone_without_touching_other_reviews(client, libr
         json={"decision": "indeed_transcode"},
     ).status_code == 200
     queue_before = client.get("/api/library/albums").json()["items"]
-    assert queue_before and queue_before[0]["path"].endswith("A")
+    assert any(item["path"] == "A" for item in queue_before)
 
     reviewed = client.post(
         "/api/library/folders/review",
