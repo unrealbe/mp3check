@@ -397,6 +397,7 @@ class Database:
                     f"WHERE substr(files.path, 1, ?) = ? AND files.status IN ({placeholders}) "
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') ""AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
+                    "AND COALESCE(files.compatibility_override,0)=0 "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
                 ).fetchall()
@@ -534,7 +535,7 @@ class Database:
                   and not bool(row["compatibility_override"])):
                 item["suspect"] += row["n"]
             if (status in ("likely_transcoded", "inconclusive")
-                    and row["review_decision"] is None and not bool(row["compatibility_override"]) and current_version
+                    and row["review_decision"] is None and current_version
                     and (row["analyzer_version"] != current_version
                          or row["analyzer_revision"] is None
                          or (current_revision is not None and row["analyzer_revision"] != current_revision))):
