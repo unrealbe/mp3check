@@ -55,7 +55,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
         "lossless": {"codec": "flac", "cutoff_hz": 16000},
         "error": {"codec": "mp3", "error": "FFprobe failed"},
         "estimate": {"codec": "mp3", "estimated_source_bitrate_kbps": 192},
-        "vbr": {"codec": "mp3", "vbr": True, "reported_bitrate_kbps": 204},
+        "vbr": {"codec": "mp3", "vbr": True, "reported_bitrate_kbps": 204, "spectral_profile_kbps": 192, "spectral_profile_confidence": "high"},
         "cbr": {"codec": "mp3", "vbr": False, "reported_bitrate_kbps": 320},
         "cbrCutoff": {"codec": "mp3", "vbr": False, "reported_bitrate_kbps": 320, "cutoff_hz": 16000},
         "sampled": {
@@ -76,7 +76,7 @@ def test_library_source_indication_never_has_empty_fallback_and_shows_segment_po
         "lossless": "lossless · cutoff 16.0 kHz · source history unknown",
         "error": "not analysed",
         "estimate": "~192 kbps estimate",
-        "vbr": "No clear cutoff · no obvious low-bitrate signature",
+        "vbr": "~192 kbps CBR-equivalent spectral indication · high confidence",
         "cbr": "No clear cutoff · no obvious low-bitrate signature",
         "cbrCutoff": "No bitrate estimate · cutoff 16.0 kHz",
         "sampled": "0:00 — 16.0 kHz · 1:16 — no cliff",
