@@ -189,6 +189,54 @@ def test_mp3_claimed_bitrate_ignores_apev2_footer(monkeypatch, tmp_path):
     assert _probe_with_file(monkeypatch, tmp_path, data, 90_000)["claimed_kbps"] == 80
 
 
+
+def _cbr_frame_320(marker=None):
+    # MPEG-1 Layer III, 44.1 kHz, 320 kbps, no padding: 1044 bytes per frame.
+    frame = bytearray(b"\xff\xfb\xe0\x00" + b"\x00" * 1040)
+    if marker:
+        frame[36:40] = marker
+    return bytes(frame)
+
+
+def test_mp3_audio_bytes_excludes_xing_info_frame(tmp_path):
+    from app import main
+
+    audio = _cbr_frame_320() * 50
+    plain = tmp_path / "plain.mp3"
+    tagged = tmp_path / "tagged.mp3"
+    plain.write_bytes(audio)
+    tagged.write_bytes(_cbr_frame_320(b"Info") + audio)
+
+    assert main.mp3_audio_bytes(str(plain)) == len(audio)
+    assert main.mp3_audio_bytes(str(tagged)) == len(audio)
+
+
+def test_mp3_audio_bytes_excludes_info_frame_after_id3_and_before_footer(tmp_path):
+    from app import main
+
+    audio = _cbr_frame_320() * 20
+    art = 5_000
+    data = (b"ID3\x03\x00\x00" + _syncsafe(art) + b"\x00" * art
+            + _cbr_frame_320(b"Xing") + audio + b"TAG" + b"\x00" * 125)
+    path = tmp_path / "song.mp3"
+    path.write_bytes(data)
+
+    assert main.mp3_audio_bytes(str(path)) == len(audio)
+
+
+def test_short_320_cbr_file_claims_exactly_320(monkeypatch, tmp_path):
+    # Mirrors a measured 15 s LAME file: ffprobe reports 15.0465 s and the audio
+    # is exactly 320 kbps (601,860 bytes). The Info frame used to add 0.55 kbps,
+    # so the claimed bitrate read 321.
+    duration = 15.0465
+    audio = _cbr_frame_320() * 576 + b"\x00" * (601_860 - 576 * 1044)
+    data = _cbr_frame_320(b"Info") + audio
+
+    info = _probe_with_file(monkeypatch, tmp_path, data, 321_000, duration=str(duration))
+
+    assert info["claimed_kbps"] == 320
+
+
 def test_mp3_audio_bytes_returns_none_for_missing_file(tmp_path):
     from app import main
     assert main.mp3_audio_bytes(str(tmp_path / "nope.mp3")) is None
@@ -336,7 +384,7 @@ def test_decode_timeout_is_reported_as_gateway_timeout(monkeypatch):
 
     monkeypatch.setattr(main.subprocess, "run", timeout)
     with pytest.raises(HTTPException) as error:
-        main.decode("stalled.mp3", 44_100)
+        main.decode("stalled.mp3", 44_100, 60)
     assert error.value.status_code == 504
     assert "FFmpeg decode timed out" in error.value.detail
 
@@ -386,3 +434,63 @@ def test_timeout_environment_variables_are_wired_to_production_constants(monkeyp
         # Restore module-level constants as well as the environment. Other tests
         # may call probe()/decode() and must see the real process configuration.
         importlib.reload(main)
+
+
+
+def test_long_track_sampling_windows_cover_full_duration_evenly():
+    from app.main import sample_windows
+
+    assert sample_windows(90) == []
+    windows = sample_windows(402.332)
+    assert len(windows) == 6
+    assert windows[0][0] == 0
+    assert windows[-1][1] == pytest.approx(402.332)
+    assert all(end - start == pytest.approx(20.0) for start, end in windows)
+    gaps = [windows[i + 1][0] - windows[i][1] for i in range(len(windows) - 1)]
+    assert max(gaps) - min(gaps) < 0.01
+
+
+def test_long_track_decode_uses_six_seeked_windows(monkeypatch):
+    import numpy as np
+    from app import main
+
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(
+            returncode=0,
+            stdout=np.zeros(main.N_FFT * 4, dtype=np.float32).tobytes(),
+        )
+
+    monkeypatch.setattr(main.subprocess, "run", fake_run)
+    main.decode("long-track.mp3", 44_100, duration=402.332)
+
+    command = calls[0]
+    assert command.count("-i") == 6
+    assert command.count("-ss") == 6
+    seek_values = [
+        float(command[index + 1])
+        for index, token in enumerate(command)
+        if token == "-ss"
+    ]
+    assert seek_values == pytest.approx(
+        [0.0, 76.466, 152.933, 229.399, 305.866, 382.332]
+    )
+    assert "-filter_complex" in command
+    graph = command[command.index("-filter_complex") + 1]
+    assert graph.count("atrim=duration=20.000") == 6
+    assert "concat=n=6" in graph
+    assert "-t" not in command
+
+
+
+def test_decode_rejects_missing_or_invalid_duration():
+    from app import main
+    from fastapi import HTTPException
+
+    for duration in (None, 0, float("nan"), float("inf")):
+        with pytest.raises(HTTPException) as error:
+            main.decode("unknown-duration.mp3", 44_100, duration)
+        assert error.value.status_code == 422
+        assert "valid track duration" in error.value.detail

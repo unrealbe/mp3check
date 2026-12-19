@@ -53,7 +53,7 @@ For folder summaries, a red status means at least one likely-transcoded file was
 ## How the analysis works
 
 1. **Read the file metadata.** FFprobe extracts codec, reported bitrate, sample rate, channel count and duration.
-2. **Decode audio for analysis.** FFmpeg decodes up to the first 120 seconds to mono PCM.
+2. **Decode audio for analysis.** Tracks up to 120 seconds are decoded in full. Longer tracks are sampled using six 20-second windows distributed evenly from the beginning to the end; FFmpeg seeks to each window, keeping the total decoded audio bounded at 120 seconds.
 3. **Measure the spectrum.** NumPy computes a short-time Fourier transform (STFT).
 4. **Inspect multiple segments.** MP3Check looks for a steep, sustained high-frequency cliff across time windows, rather than treating every gradual high-frequency roll-off as an encoder cutoff.
 5. **Evaluate the evidence.** The measured cutoff and its consistency are recorded as structured findings.
@@ -87,13 +87,13 @@ The test tooling is available in the repository so that contributors can reprodu
 
 The current bitrate indication is based on measured cutoffs from **LAME constant-bitrate (CBR) MP3 encodes at 44.1 kHz**. It is not a universal encoder detector.
 
-- VBR MP3s (such as LAME V0/V2) are reported as inconclusive and are not placed in the manual review queue because the current CBR-only calibration cannot support a useful manual bitrate verdict. Files whose encoding mode cannot be identified are generally inconclusive; a narrow exception allows a stable cutoff near 20 kHz on a reported 320 kbps file to be marked consistent without a bitrate estimate.
+- VBR MP3s (such as LAME V0/V2) are reported as inconclusive and are not placed in the manual review queue because the current CBR-only calibration cannot support a useful manual bitrate verdict. When the encoding mode is unknown, a stable cliff detected in at least 90% of sampled segments, with no more than 300 Hz interquartile spread may show the closest LAME CBR reference profile as a **spectral indication only**; the assessment remains inconclusive and this is not a source-bitrate estimate or transcode verdict. A separate narrow exception allows a stable cutoff near 20 kHz on a reported 320 kbps file to be marked consistent without a bitrate estimate.
 - Sample rates other than 44.1 kHz are not assigned a LAME CBR bitrate indication.
 - Other encoders, mastering choices, earlier filtering, resampling and source material can affect the spectrum.
 - The current calibration cannot reliably distinguish every neighbouring bitrate tier; in particular, 96/112 kbps and 224/256 kbps have similar measured cutoffs.
 - AAC, Opus and lossless files are not assigned an MP3 source-bitrate estimate.
 - A full-band spectrum does not prove that a file is lossless. For opposite-direction comparisons (reported bitrate below the CBR spectral indication), a wide interquartile cutoff spread above 300 Hz suppresses the profile estimate rather than presenting an unstable tier.
-- Analysis is limited to the first 120 seconds of each file. A stable cutoff requires at least four confirming 20-second segments, or all available segments when fewer than four exist. For example, a five-segment sample can pass with four confirming segments. This improves confidence in temporal consistency but does not replace validation against a broad labelled corpus.
+- Analysis uses at most 120 seconds of decoded audio. Tracks up to 120 seconds are analysed in full; longer tracks use six 20-second windows distributed across the full duration, rather than only sampling the opening. A stable cutoff requires at least four confirming 20-second segments, or all available segments when fewer than four exist. For example, a five-segment sample can pass with four confirming segments. Distributed sampling improves temporal coverage but does not replace validation against a broad labelled corpus.
 
 The project includes controlled test tooling, but its calibration has not yet been validated against a sufficiently broad real-world corpus. Treat results as useful leads for review—not as definitive proof. False accusations of transcoding are worse than an inconclusive result, so the tool is intentionally conservative. Regression tests also encode selected measurements from the original NAS library (including Hellhammer, Behexen, Ulver and a VBR compilation); those tests validate the recorded measurements, not fresh analysis of the original audio files.
 
@@ -261,6 +261,8 @@ python scripts/evaluate_testset.py [outdir]
 ```
 
 The evaluator checks only file types with explicit expectations; an arbitrary source FLAC is not assumed to have no spectral cutoff.
+
+`scripts/validate_320_profile.py` (needs `lame` and `ffmpeg`) rebuilds synthetic sources, encodes genuine 192/224/256/320 files and 192/224/256 → 320 transcodes, and checks the current engine, including the 320 compatibility exception. It uses synthetic LAME-only material at 44.1 kHz, so it guards against regressions but is not validation on real music. In the tested cases, a 256 kbps source made with a lowpass of 20.0 or 20.3 kHz matched the genuine 320 kbps cutoff within 50 Hz; this limitation cannot be detected from the cutoff alone.
 
 ## License
 

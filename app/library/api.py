@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from app.library.scanner import ScanBusy, ScanError, analyzer_version
 
-EXPORT_FIELDS = ["path", "status", "reported_bitrate_kbps", "estimated_source_bitrate_kbps", "cutoff_hz",
+EXPORT_FIELDS = ["path", "status", "reported_bitrate_kbps", "estimated_source_bitrate_kbps", "spectral_profile_kbps", "cutoff_hz",
                  "codec", "vbr", "sample_rate", "duration_s", "analyzed_at", "explanation", "error"]
 
 
@@ -122,6 +122,7 @@ def _item(lib, row):
     return {
         "id": row["id"], "path": rel, "status": row["status"],
         "reported_bitrate_kbps": row["reported_kbps"], "estimated_source_bitrate_kbps": row["estimated_kbps"],
+        "spectral_profile_kbps": row["spectral_profile_kbps"],
         "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
         "vbr": None if row["vbr"] is None else bool(row["vbr"]),
         "sample_rate": row["sample_rate"], "duration_s": row["duration"],

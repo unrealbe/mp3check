@@ -155,14 +155,19 @@ def test_vbr_mp3_gets_no_cbr_estimate_or_transcode_verdict():
     assert any(f["key"] == "vbr_not_calibrated" for f in result["findings"])
 
 
-def test_unknown_mp3_encoding_mode_gets_no_cbr_estimate_or_verdict():
+def test_unknown_mp3_mode_shows_stable_lame_reference_profile_without_verdict():
     result = assess_file(
-        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
-        _mp3_measurements(),
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": None, "sample_rate": 44_100},
+        _mp3_measurements(16_000),
     )
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 128
     assert any(f["key"] == "encoding_mode_unknown" for f in result["findings"])
+    profile = next(f for f in result["findings"] if f["key"] == "unknown_mode_spectral_profile")
+    assert "128 kbps" in profile["label"]
+    assert "not proof of a transcode" in profile["detail"]
+    assert "not a source-bitrate estimate" in result["explanation"]
 
 
 def test_unknown_mode_320_with_stable_20khz_cliff_is_consistent_without_bitrate_estimate():
@@ -183,6 +188,7 @@ def test_unknown_mode_320_with_lower_cutoff_remains_inconclusive():
     )
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 256
 
 
 def test_unknown_mode_non_320_does_not_get_high_bitrate_compatibility_pass():
@@ -192,6 +198,19 @@ def test_unknown_mode_non_320_does_not_get_high_bitrate_compatibility_pass():
     )
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 320
+
+
+def test_unknown_mode_unstable_cliff_gets_no_reference_profile():
+    measurements = _mp3_measurements(16_000)
+    measurements["cutoff_spread_hz"] = 301
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": None, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] is None
+    assert result.get("spectral_profile_kbps") is None
 
 
 def test_uncalibrated_sample_rate_gets_no_bitrate_estimate():
@@ -444,3 +463,26 @@ def test_real_nas_vbr_compilation_has_no_cbr_source_estimate():
     )
     assert result["status"] == "inconclusive"
     assert result["estimated_kbps"] is None
+
+
+
+def test_distributed_sampling_coverage_is_explained_in_assessment():
+    result = assess_file(
+        {"codec": "aac", "lossless": False, "claimed_kbps": 131},
+        {
+            "cutoff_hz": None,
+            "sampled_windows": [
+                {"start_seconds": 0.0, "end_seconds": 20.0},
+                {"start_seconds": 76.4, "end_seconds": 96.4},
+                {"start_seconds": 152.8, "end_seconds": 172.8},
+                {"start_seconds": 229.2, "end_seconds": 249.2},
+                {"start_seconds": 305.6, "end_seconds": 325.6},
+                {"start_seconds": 382.3, "end_seconds": 402.3},
+            ],
+        },
+    )
+
+    coverage = next(item for item in result["findings"] if item["key"] == "sampling_coverage")
+    assert coverage["label"] == "Distributed samples across the full track"
+    assert "analysed 6 windows" in coverage["detail"]
+    assert "382.3–402.3s" in coverage["detail"]

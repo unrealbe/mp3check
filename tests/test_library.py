@@ -1177,3 +1177,70 @@ def test_resuming_scan_does_not_recount_checkpointed_file_that_disappears(tmp_pa
     assert after["done"] == before["done"]
     assert after["skipped"] == before["skipped"]
     assert lib.db.stamp(str(track)) is None
+
+
+
+def test_analyzer_version_tracks_distributed_sampling_configuration(monkeypatch):
+    from app import main
+    from app.library.scanner import analyzer_version
+
+    baseline = analyzer_version()
+    monkeypatch.setattr(main, "SAMPLE_WINDOW_SECONDS", main.SAMPLE_WINDOW_SECONDS + 1)
+    assert analyzer_version() != baseline
+
+
+
+def test_spectral_profile_is_persisted_separately_from_source_estimate(tmp_path):
+    from app.library.database import Database
+
+    db = Database(tmp_path / "library.db")
+    db.save_result(
+        "/music/unknown-mode.mp3", 1234, 5678, "v1",
+        {
+            "status": "inconclusive", "claimed_kbps": 192,
+            "estimated_kbps": None, "spectral_profile_kbps": 128,
+            "cutoff_hz": 16000, "codec": "mp3", "vbr": None,
+            "sample_rate": 44100, "duration": 97.9, "findings": [],
+        },
+    )
+    row = db.get(1)
+    assert row["estimated_kbps"] is None
+    assert row["spectral_profile_kbps"] == 128
+    listed, total = db.list_files(with_result=True)
+    assert total == 1
+    assert listed[0]["estimated_kbps"] is None
+    assert listed[0]["spectral_profile_kbps"] == 128
+
+
+
+def test_spectral_indication_sort_uses_reference_profile_before_source_estimate(tmp_path):
+    from app.library.database import Database
+
+    db = Database(tmp_path / "library.db")
+    for name, estimate, profile in (
+        ("lower-reference.mp3", 320, 128),
+        ("higher-reference.mp3", None, 256),
+        ("source-estimate.mp3", 192, None),
+    ):
+        db.save_result(
+            f"/music/{name}", 1000, 2000, "v1",
+            {
+                "status": "inconclusive",
+                "claimed_kbps": 320,
+                "estimated_kbps": estimate,
+                "spectral_profile_kbps": profile,
+                "cutoff_hz": 16000,
+                "codec": "mp3",
+                "vbr": None,
+                "sample_rate": 44100,
+                "duration": 90,
+                "findings": [],
+            },
+        )
+
+    rows, _ = db.list_files(sort="estimated_kbps", order="asc")
+    assert [row["path"] for row in rows] == [
+        "/music/lower-reference.mp3",
+        "/music/source-estimate.mp3",
+        "/music/higher-reference.mp3",
+    ]

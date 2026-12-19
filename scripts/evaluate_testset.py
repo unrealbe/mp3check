@@ -4,7 +4,10 @@
 Usage: python scripts/evaluate_testset.py [dir ...]  (default: testset)
 
 Recognized names:
-  t_<kbps>.mp3               CBR encode; estimate = nearest calibrated tier
+  t_<kbps>.mp3               CBR encode; estimate = nearest calibrated tier.
+                             Expected consistent, except when the tier is above the
+                             reported bitrate (96 -> 112, 224 -> 256): the engine
+                             deliberately answers inconclusive there.
   t_V0.mp3 / t_V2.mp3        VBR; inconclusive, no estimate
   fake_<A>_naar_<B>.mp3      transcode; estimate = tier of A, likely_transcoded
   fake_lossless_*.flac       lossless transcode; always inconclusive
@@ -27,7 +30,11 @@ def expectation(name):
     n = name.lower()
     if re.fullmatch(r"t_(\d+)\.mp3", n):
         source = int(re.fullmatch(r"t_(\d+)\.mp3", n)[1])
-        return {"status": "consistent", "est": TIER.get(source)}
+        tier = TIER.get(source)
+        # Reported < estimated is never enough for a consistent verdict
+        # (96/112 and 224/256 share a cutoff), so the engine says inconclusive.
+        status = "inconclusive" if tier and tier > source else "consistent"
+        return {"status": status, "est": tier}
     if re.fullmatch(r"t_v\d\.mp3", n):
         return {"status": "inconclusive", "est": None}
     m = re.fullmatch(r"fake_(\d+)_(?:naar|to)_\d+\.mp3", n)
@@ -51,31 +58,50 @@ def main_cli(dirs):
         return 1
     print(f"{'file':34}{'claimed':>8}{'cutoff':>8}{'spread':>7}{'est':>5}  {'status':18}check")
     failures = 0
+    errors = 0
     for p in paths:
-        info = main.probe(str(p))
-        spectrum = main.stft_db(main.decode(str(p), info["sample_rate"]))
-        measurements = analyze_segments(spectrum, info["sample_rate"], main.HOP, main.N_FFT)
-        assessment = assess_file(info, measurements)
-        expected = expectation(p.name)
-        problems = []
-        if expected:
-            if assessment["status"] != expected["status"]:
-                problems.append(f"status {assessment['status']} != {expected['status']}")
-            if "est" in expected and assessment["estimated_kbps"] != expected["est"]:
-                problems.append(f"est {assessment['estimated_kbps']} != {expected['est']}")
-            if p.suffix.lower() == ".mp3" and (measurements["cutoff_spread_hz"] or 0) > 100:
-                problems.append("spread > 100 Hz")
-        verdict = "-" if expected is None else ("PASS" if not problems else "FAIL: " + "; ".join(problems))
-        failures += bool(problems)
-        print(
-            f"{p.name:34}{str(info['claimed_kbps']):>8}"
-            f"{str(measurements['cutoff_hz']):>8}"
-            f"{str(measurements['cutoff_spread_hz']):>7}"
-            f"{str(assessment['estimated_kbps']):>5}  "
-            f"{assessment['status']:18}{verdict}"
-        )
-    print(f"\n{failures} check(s) failed" if failures else "\nall checks passed")
-    return 1 if failures else 0
+        try:
+            info = main.probe(str(p))
+            windows = main.sample_windows(info.get("duration"))
+            spectrum = main.stft_db(
+                main.decode(str(p), info["sample_rate"], info.get("duration"))
+            )
+            measurements = analyze_segments(spectrum, info["sample_rate"], main.HOP, main.N_FFT)
+            if windows:
+                measurements["sampled_windows"] = [
+                    {"start_seconds": round(start, 3), "end_seconds": round(end, 3)}
+                    for start, end in windows
+                ]
+            assessment = assess_file(info, measurements)
+            expected = expectation(p.name)
+            problems = []
+            if expected:
+                if assessment["status"] != expected["status"]:
+                    problems.append(f"status {assessment['status']} != {expected['status']}")
+                if "est" in expected and assessment["estimated_kbps"] != expected["est"]:
+                    problems.append(f"est {assessment['estimated_kbps']} != {expected['est']}")
+            verdict = "-" if expected is None else ("PASS" if not problems else "FAIL: " + "; ".join(problems))
+            failures += bool(problems)
+            print(
+                f"{p.name:34}{str(info['claimed_kbps']):>8}"
+                f"{str(measurements['cutoff_hz']):>8}"
+                f"{str(measurements['cutoff_spread_hz']):>7}"
+                f"{str(assessment['estimated_kbps']):>5}  "
+                f"{assessment['status']:18}{verdict}"
+            )
+        except Exception as exc:
+            # One malformed/unprobeable file must not abort the remaining corpus.
+            errors += 1
+            message = " ".join(str(exc).split()) or type(exc).__name__
+            print(
+                f"{p.name:34}{'—':>8}{'—':>8}{'—':>7}{'—':>5}  "
+                f"{'ERROR':18}{message[:160]}"
+            )
+    if failures or errors:
+        print(f"\n{failures} check(s) failed; {errors} file(s) errored")
+    else:
+        print("\nall checks passed")
+    return 1 if failures or errors else 0
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from app.library.database import now
 
-ANALYZER_REVISION = 10
+ANALYZER_REVISION = 14
 AUDIO_EXT = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wv", ".ape", ".tta"}
 SKIP_PREFIXES = (".", "@", "#")
 LOSSLESS_EXT = {".flac", ".alac", ".ape", ".wv", ".tta", ".wav"}
@@ -29,8 +29,10 @@ class ScanBusy(RuntimeError):
 
 def analyzer_version():
     from app import analysis, main
-    payload = repr([ANALYZER_REVISION, main.N_FFT, main.HOP, main.MAX_SECONDS]
-                   + [getattr(analysis, n, None) for n in _CONSTANTS])
+    payload = repr([
+        ANALYZER_REVISION, main.N_FFT, main.HOP, main.MAX_SECONDS,
+        main.SAMPLE_WINDOW_SECONDS, main.SAMPLE_WINDOW_COUNT,
+    ] + [getattr(analysis, n, None) for n in _CONSTANTS])
     return hashlib.sha1(payload.encode()).hexdigest()[:10]
 
 

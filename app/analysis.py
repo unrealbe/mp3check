@@ -158,6 +158,22 @@ def assess_file(info: dict, measurements: dict) -> dict:
     stable = bool(measurements.get("cutoff_stable"))
     claimed = info.get("claimed_kbps")
     findings = []
+    sampled_windows = measurements.get("sampled_windows") or []
+    if sampled_windows:
+        positions = ", ".join(
+            f"{window['start_seconds']:.1f}–{window['end_seconds']:.1f}s"
+            for window in sampled_windows
+        )
+        findings.append({
+            "key": "sampling_coverage",
+            "label": "Distributed samples across the full track",
+            "level": "neutral",
+            "detail": (
+                f"To keep processing bounded, MP3Check analysed "
+                f"{len(sampled_windows)} windows distributed across the track: {positions}. "
+                "The spectrogram timeline concatenates these windows; it is not continuous track time."
+            ),
+        })
 
     if cutoff is None:
         if info.get("lossless"):
@@ -249,8 +265,9 @@ def assess_file(info: dict, measurements: dict) -> dict:
                 "The cutoff lookup was measured on constant-bitrate (CBR) LAME encodes. "
                 "VBR presets have their own low-pass points and a reported average bitrate."
                 if is_vbr else
-                "No recognized Xing/Info frame marker established CBR encoding. The CBR tier "
-                "lookup is not applied when the encoding mode is unknown."
+                "No recognized Xing/Info marker or sufficiently complete frame sample established "
+                "CBR encoding. A stable cutoff may be compared with LAME CBR reference profiles "
+                "for context, but that comparison is not used as a bitrate estimate or verdict."
             ),
         })
         # A stable cliff near 20 kHz is strong compatibility evidence for a
@@ -285,6 +302,46 @@ def assess_file(info: dict, measurements: dict) -> dict:
                     "measurement does not prove the file's encoding history."
                 ),
             }
+        # When mode is unknown, a stable cliff can still be compared with the
+        # LAME CBR calibration as a reference profile. This is deliberately
+        # not treated as a source-bitrate estimate or transcode verdict.
+        if not is_vbr:
+            sample_rate = int(info.get("sample_rate") or 0)
+            spread = measurements.get("cutoff_spread_hz")
+            ratio = float(measurements.get("valid_segment_ratio") or 0.0)
+            profile = (
+                estimate_mp3_bitrate(cutoff)
+                if sample_rate in CALIBRATED_SAMPLE_RATES
+                and stable
+                and ratio >= 0.9
+                and spread is not None
+                and spread <= 300
+                else None
+            )
+            if profile is not None:
+                findings.append({
+                    "key": "unknown_mode_spectral_profile",
+                    "label": f"Closest LAME CBR reference profile: {profile} kbps",
+                    "level": "neutral",
+                    "detail": (
+                        f"The stable {cutoff / 1000:.1f} kHz cliff is closest to the "
+                        f"{profile} kbps LAME CBR calibration profile. The encoding mode "
+                        "is unknown, so this is a reference comparison only—not a recovered "
+                        "source bitrate and not proof of a transcode."
+                    ),
+                })
+                return {
+                    "status": "inconclusive",
+                    "estimated_kbps": None,
+                    "spectral_profile_kbps": profile,
+                    "findings": findings,
+                    "explanation": (
+                        f"A stable spectral cliff near {cutoff / 1000:.1f} kHz matches most "
+                        f"closely with the {profile} kbps LAME CBR reference profile. Because "
+                        "the MP3 encoding mode is unknown, this is only a spectral profile "
+                        "indication; it is not a source-bitrate estimate or a transcode verdict."
+                    ),
+                }
         return {
             "status": "inconclusive",
             "estimated_kbps": None,
@@ -295,8 +352,9 @@ def assess_file(info: dict, measurements: dict) -> dict:
                 "VBR profile, so it makes no bitrate estimate or transcode verdict."
                 if is_vbr else
                 f"A spectral cliff near {cutoff / 1000:.1f} kHz was detected, but the MP3 "
-                "encoding mode could not be established. The evidence is not sufficient "
-                "for a compatibility or transcode verdict."
+                "encoding mode could not be established, so MP3Check cannot provide a reliable "
+                "LAME CBR reference comparison for this sample rate, cutoff range or spectral "
+                "stability."
             ),
         }
 
