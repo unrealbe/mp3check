@@ -504,12 +504,23 @@ class ScanManager:
             final = "error"
             self._set(error=_message(exc))
         finally:
+            drain_failed = False
             try:
                 drain_analyses()
             except Exception as exc:
                 final = "error"
+                drain_failed = True
                 self._set(error=_message(exc))
+            # Wait until no worker can still be reading its descriptor, then
+            # close descriptors for any queued items whose coordinator commit failed.
             executor.shutdown(wait=True)
+            if drain_failed:
+                while pending_analyses:
+                    pending = pending_analyses.popleft()
+                    try:
+                        os.close(pending[3])
+                    except OSError:
+                        pass
             try:
                 flush_checkpoints(force=True)
             except Exception as exc:
