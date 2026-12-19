@@ -1,0 +1,46 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HTML = Path(__file__).resolve().parents[1] / "app" / "static" / "index.html"
+
+
+def _pick(cases):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is required to exercise the dashboard helpers")
+    lines = [l.strip() for l in HTML.read_text(encoding="utf-8").splitlines()
+             if l.strip().startswith("const libPickReviewFolder=")]
+    assert len(lines) == 1
+    program = lines[0] + "\\nconst cases=" + json.dumps(cases) + ";\\n"
+    program += ("console.log(JSON.stringify(cases.map(c=>{const r=libPickReviewFolder("
+                "c.old.map(p=>({path:p})),c.new.map(p=>({path:p})),c.anchor,new Set(c.skipped));"
+                "return {folder:r.folder&&r.folder.path,wrapped:r.wrapped,allSkipped:r.allSkipped}})));")
+    out = subprocess.run([node, "-e", program], capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
+def test_next_folder_follows_the_decided_one_not_the_first():
+    old = ["A", "B", "C", "D"]
+    res = _pick([
+        # B was decided and left the queue: continue with C, not A.
+        {"old": old, "new": ["A", "C", "D"], "anchor": "B", "skipped": []},
+        # Last folder decided: wrap around to the start.
+        {"old": old, "new": ["A", "B", "C"], "anchor": "D", "skipped": []},
+        # Skipping B keeps it in the queue but moves to C.
+        {"old": old, "new": old, "anchor": "B", "skipped": ["B"]},
+        # Skipped folders are not offered again until nothing else is left.
+        {"old": old, "new": old, "anchor": "B", "skipped": ["B", "C"]},
+        {"old": old, "new": old, "anchor": "D", "skipped": ["A", "B", "C", "D"]},
+        # Folder not in the queue (opened by hand): start at the beginning.
+        {"old": old, "new": old, "anchor": "Z", "skipped": []},
+        # Parent folder decided; its children are skipped over, next album follows.
+        {"old": ["A/CD1", "A/CD2", "B"], "new": ["B"], "anchor": "A", "skipped": []},
+        {"old": [], "new": [], "anchor": "A", "skipped": []},
+    ])
+    assert [r["folder"] for r in res] == ["C", "A", "C", "D", None, "A", "B", None]
+    assert res[1]["wrapped"] is True and res[0]["wrapped"] is False
+    assert res[4]["allSkipped"] is True and res[7]["allSkipped"] is False
