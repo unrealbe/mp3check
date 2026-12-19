@@ -278,8 +278,7 @@ def make_router(get_library):
                 raw = str(exc)
                 message = raw[:2000] if raw.startswith(("FFmpeg", "FFprobe", "Could not", "File changed during retry")) else f"Retry failed ({type(exc).__name__})"
             lib.db.save_error(str(resolved), stat.st_size, stat.st_mtime_ns,
-                              lib.manager.version or __import__("app.library.scanner", fromlist=["analyzer_version"]).analyzer_version(),
-                              message)
+                              lib.manager.version or analyzer_version(), message, ANALYZER_REVISION)
             return {"id": file_id, "path": str(resolved.relative_to(root)), "success": False, "error": message}
 
     @router.post("/files/{file_id}/retry")
