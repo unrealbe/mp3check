@@ -346,7 +346,7 @@ def make_router(get_library):
                 target_relative is not None and
                 (item["path"] == target_relative or item["path"].startswith(target_relative + "/"))
             )
-            if item["likely_transcoded"]:
+            if item["suspect"] or item["confirmed_transcodes"]:
                 item["assessment"] = "red"
             elif scan_state in ("running", "paused", "interrupted"):
                 item["assessment"] = "orange"
