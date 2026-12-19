@@ -60,7 +60,7 @@ SORTS = {
     "path": "path COLLATE NOCASE",
     "status": "status",
     "reported_kbps": "reported_kbps",
-    "estimated_kbps": "estimated_kbps",
+    "estimated_kbps": "COALESCE(spectral_profile_kbps, estimated_kbps)",
     "cutoff_hz": "cutoff_hz",
     "analyzed_at": "analyzed_at",
     "duration": "duration",
