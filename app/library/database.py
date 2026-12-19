@@ -126,7 +126,7 @@ class Database:
                             stored_result.get("spectral_profile_kbps")
                             if isinstance(stored_result, dict) else None
                         )
-                        if isinstance(profile, int) and not isinstance(profile, bool) and profile > 0:
+                        if isinstance(profile, int) and not isinstance(profile, bool) and 0 < profile < 2**63:
                             self._conn.execute(
                                 "UPDATE files SET spectral_profile_kbps=? "
                                 "WHERE id=? AND spectral_profile_kbps IS NULL",
