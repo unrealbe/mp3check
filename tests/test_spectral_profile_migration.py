@@ -3,7 +3,7 @@ import json
 from app.library.database import Database
 
 
-def test_database_backfills_spectral_profile_from_saved_result_json(tmp_path):
+def test_database_backfills_spectral_profile_once_and_ignores_invalid_results(tmp_path):
     path = tmp_path / "library.db"
     db = Database(path)
     db.save_result(
@@ -29,8 +29,8 @@ def test_database_backfills_spectral_profile_from_saved_result_json(tmp_path):
         },
     )
 
-    # Simulate a row from a build that retained the profile in result_json
-    # but did not populate the dedicated indexed column.
+    # Simulate a legacy row whose detail JSON has the profile but whose
+    # dedicated indexed column was never populated.
     db._run(
         "UPDATE files SET spectral_profile_kbps=NULL WHERE path=?",
         ("/music/unknown-mode.mp3",),
@@ -40,17 +40,42 @@ def test_database_backfills_spectral_profile_from_saved_result_json(tmp_path):
         ("/music/unknown-mode.mp3",),
     )[0]
     assert json.loads(stored["result_json"])["spectral_profile_kbps"] == 128
+
+    invalid_rows = [
+        ("/music/malformed.mp3", "{not-json"),
+        ("/music/array.json", '["spectral_profile_kbps", 128]'),
+        ("/music/zero.mp3", '{"spectral_profile_kbps": 0}'),
+        ("/music/negative.mp3", '{"spectral_profile_kbps": -128}'),
+        ("/music/boolean.mp3", '{"spectral_profile_kbps": true}'),
+    ]
+    for file_path, result_json in invalid_rows:
+        db._run(
+            "INSERT INTO files(path,size,mtime_ns,status,result_json) VALUES(?,?,?,?,?)",
+            (file_path, 1, 1, "inconclusive", result_json),
+        )
     db._conn.close()
 
     reopened = Database(path)
     row = reopened.get(1)
     assert row["estimated_kbps"] is None
     assert row["spectral_profile_kbps"] == 128
+    for file_path, _ in invalid_rows:
+        invalid = reopened._all(
+            "SELECT estimated_kbps, spectral_profile_kbps FROM files WHERE path=?",
+            (file_path,),
+        )[0]
+        assert invalid["estimated_kbps"] is None
+        assert invalid["spectral_profile_kbps"] is None
 
-    # The migration must be safe when unrelated legacy result JSON is invalid.
-    reopened._run(
-        "INSERT INTO files(path,size,mtime_ns,status,result_json) VALUES(?,?,?,?,?)",
-        ("/music/malformed.mp3", 1, 1, "inconclusive", "{not-json"),
-    )
+    # A second startup must preserve the migrated value and leave invalid
+    # legacy rows untouched; the migration marker prevents another full scan.
     reopened._conn.close()
-    Database(path)
+    reopened_again = Database(path)
+    assert reopened_again.get(1)["spectral_profile_kbps"] == 128
+    for file_path, _ in invalid_rows:
+        invalid = reopened_again._all(
+            "SELECT spectral_profile_kbps FROM files WHERE path=?",
+            (file_path,),
+        )[0]
+        assert invalid["spectral_profile_kbps"] is None
+    reopened_again._conn.close()
