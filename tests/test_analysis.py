@@ -92,6 +92,63 @@ def test_mp3_metadata_mismatch_is_flagged_with_explanation():
     assert "does not prove" in result["explanation"]
 
 
+def test_complete_320_cbr_without_cliff_is_compatible():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        {
+            "cutoff_hz": None,
+            "cutoff_stable": False,
+            "valid_segment_count": 0,
+            "total_segment_count": 6,
+            "valid_segment_ratio": 0.0,
+            "cutoff_spread_hz": None,
+            "sampled_windows": [
+                {"start_seconds": float(i * 20), "end_seconds": float((i + 1) * 20)}
+                for i in range(6)
+            ],
+            "skipped_windows": [],
+        },
+    )
+    assert result["status"] == "consistent"
+    assert result["estimated_kbps"] is None
+    assert any(f["key"] == "high_bitrate_no_cliff_compatibility" for f in result["findings"])
+
+
+@pytest.mark.parametrize("change", [
+    {"vbr": True},
+    {"sample_rate": 48_000},
+    {"claimed_kbps": 256},
+])
+def test_no_cliff_compatibility_does_not_apply_outside_320_cbr_44100(change):
+    info = {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100}
+    info.update(change)
+    result = assess_file(
+        info,
+        {
+            "cutoff_hz": None,
+            "valid_segment_count": 0,
+            "total_segment_count": 6,
+            "sampled_windows": [{"start_seconds": i * 20, "end_seconds": (i + 1) * 20} for i in range(6)],
+            "skipped_windows": [],
+        },
+    )
+    assert result["status"] == "inconclusive"
+
+
+def test_no_cliff_320_with_incomplete_sampling_remains_inconclusive():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": False, "sample_rate": 44_100},
+        {
+            "cutoff_hz": None,
+            "valid_segment_count": 0,
+            "total_segment_count": 6,
+            "sampled_windows": [{"start_seconds": 0, "end_seconds": 20}],
+            "skipped_windows": [{"start_seconds": 20, "end_seconds": 40}],
+        },
+    )
+    assert result["status"] == "inconclusive"
+
+
 def test_lossless_file_with_cutoff_is_inconclusive_not_fake():
     result = assess_file(
         {"codec": "flac", "lossless": True, "claimed_kbps": 900},
