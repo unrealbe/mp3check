@@ -39,3 +39,13 @@ def test_settings_api_rejects_unknown_theme(monkeypatch, tmp_path):
         "/api/settings", json={"theme": "neon", "advanced_mode": False}
     )
     assert response.status_code == 422
+
+
+def test_production_app_registers_settings_api(monkeypatch, tmp_path):
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
+    from app.main import app
+
+    client = TestClient(app)
+    response = client.get("/api/settings")
+    assert response.status_code == 200
+    assert response.json() == {"theme": "system", "advanced_mode": False}
