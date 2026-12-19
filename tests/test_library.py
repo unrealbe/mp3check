@@ -1,4 +1,5 @@
 import os
+import json
 import sqlite3
 import subprocess
 import sys
@@ -62,9 +63,9 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     db = Database(db_path)
     eligible = {
         "codec": "mp3", "lossless": False, "vbr": False, "sample_rate": 44100,
-        "claimed_kbps": 320, "cutoff_hz": 19_900, "cutoff_stable": True,
+        "claimed_kbps": 320, "cutoff_hz": 20_123, "cutoff_stable": True,
         "valid_segment_ratio": 1.0, "cutoff_spread_hz": 46,
-        "valid_segment_count": 6, "total_segment_count": 6,
+        "valid_segment_count": 6, "total_segment_count": 6, "duration": 90.0,
         "findings": [], "explanation": "Old inconclusive result",
     }
     db.save_result("/music/legacy.mp3", 1000, 123, "old-version", {
@@ -84,11 +85,15 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     db.save_result("/music/incomplete.mp3", 1000, 123, "old-version", {
         **incomplete, "status": "inconclusive",
     }, analyzer_revision=ANALYZER_REVISION - 1)
+    long_without_distributed_samples = {**eligible, "duration": 600.0}
+    db.save_result("/music/old-long.mp3", 1000, 123, "old-version", {
+        **long_without_distributed_samples, "status": "inconclusive",
+    }, analyzer_revision=ANALYZER_REVISION - 1)
     db.accept_file(db.get(1)["id"], "not_a_transcode")
     db._conn.close()
 
     dry = migrate_database(db_path, apply=False)
-    assert dry["eligible_candidates"] == 0  # manual decision is protected
+    assert dry["profile_compatible_not_verified"] == 0  # manual decision is protected
     assert dry["backup"] is None
 
     db = Database(db_path)
@@ -99,7 +104,7 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
     assert dry["backup"] is None
 
     applied = migrate_database(db_path, apply=True)
-    assert applied["updated"] == 1
+    assert applied["marked_profile_compatible_not_verified"] == 1
     assert Path(applied["backup"]).is_file()
     backup = sqlite3.connect(applied["backup"])
     backup.row_factory = sqlite3.Row
@@ -111,22 +116,27 @@ def test_legacy_320_backfill_is_dry_run_then_marks_only_eligible_rows(tmp_path):
 
     db = Database(db_path)
     row = db._all("SELECT * FROM files WHERE path='/music/legacy.mp3'")[0]
-    assert row["status"] == "consistent"
-    assert row["estimated_kbps"] == 320
+    assert row["status"] == "inconclusive"
+    assert row["estimated_kbps"] is None
     assert row["compatibility_override"] == 1
+    stored_after = json.loads(row["result_json"])
+    assert stored_after["cutoff_hz"] == 20_123
+    assert stored_after["status"] == "inconclusive"
+    assert "256 kbps source" in applied["interpretation"]
     assert row["analyzer_revision"] == ANALYZER_REVISION - 1
     assert row["analyzer_version"] == "old-version"
     for untouched_path in ("/music/unstable.mp3", "/music/vbr.mp3",
-                           "/music/current.mp3", "/music/incomplete.mp3"):
+                           "/music/current.mp3", "/music/incomplete.mp3",
+                           "/music/old-long.mp3"):
         untouched = db._all("SELECT status, compatibility_override FROM files WHERE path=?",
                             (untouched_path,))[0]
         assert untouched["status"] == "inconclusive"
         assert untouched["compatibility_override"] == 0
     assert db.outdated_count(current_version, revision=ANALYZER_REVISION) == 3
-    assert migrate_database(db_path, apply=True)["eligible_candidates"] == 0
+    assert migrate_database(db_path, apply=True)["profile_compatible_not_verified"] == 0
 
 
-def test_compatibility_override_is_excluded_from_outdated_reanalysis_and_api(client, library):
+def test_compatibility_marker_leaves_row_outdated_but_hides_manual_review(client, library):
     from app.library.scanner import ANALYZER_REVISION
     path = str(library.root / "A" / "real.mp3")
     result = {
@@ -134,19 +144,29 @@ def test_compatibility_override_is_excluded_from_outdated_reanalysis_and_api(cli
         "codec": "mp3", "vbr": False, "sample_rate": 44100,
     }
     library.db.save_result(path, 1, 1, "old", result, analyzer_revision=ANALYZER_REVISION - 1)
-    queued_snapshot = library.db.outdated_files("v1", revision=ANALYZER_REVISION)
     library.db._run("UPDATE files SET compatibility_override=1 WHERE path=?", (path,))
-    assert library.db.outdated_count("v1", revision=ANALYZER_REVISION) == 0
-    assert all(row["path"] != path for row in library.db.outdated_files("v1", revision=ANALYZER_REVISION))
+
+    assert library.db.outdated_count("v1", revision=ANALYZER_REVISION) == 1
+    outdated = library.db.outdated_files("v1", revision=ANALYZER_REVISION)
+    assert any(row["path"] == path for row in outdated)
+
     folders = library.db.folder_children(str(library.root) + "/", "v1", ANALYZER_REVISION)
     folder_a = next(item for item in folders if item["name"] == "A")
-    assert folder_a["outdated_suspect"] == 0
-    with pytest.raises(ValueError, match="No eligible outdated files"):
-        library.db.start_reanalysis("v1", str(library.root), [row for row in queued_snapshot if row["path"] == path])
+    assert folder_a["suspect"] == 0
+    assert folder_a["outdated_suspect"] == 1
+    assert library.db.albums_needing_review(str(library.root)) == []
+
     file_id = library.db._all("SELECT id FROM files WHERE path=?", (path,))[0]["id"]
     items = client.get("/api/library/files").json()["items"]
-    assert any(x["id"] == file_id and x["compatibility_override"] for x in items)
-    assert client.post(f"/api/library/reanalysis/files/{file_id}").status_code == 409
+    item = next(x for x in items if x["id"] == file_id)
+    assert item["compatibility_override"] is True
+    assert item["outdated"] is True
+
+    run_id = library.db.start_reanalysis("v1", str(library.root), [row for row in outdated if row["path"] == path])
+    assert run_id
+    library.db.save_result(path, 1, 1, "v1", {**result, "status": "consistent"}, ANALYZER_REVISION)
+    refreshed = library.db.get(file_id)
+    assert refreshed["compatibility_override"] == 0
 
 
 def test_backfill_script_supports_direct_docker_invocation():
