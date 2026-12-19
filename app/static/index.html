@@ -189,7 +189,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $=id=>document.getElementById(id);
 const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
 const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
-const estimate=d=>d.estimated_kbps?'~'+d.estimated_kbps+' kbps spectral profile indication':'not available';
+const estimate=d=>d.spectral_profile_kbps!=null?'~'+d.spectral_profile_kbps+' kbps LAME CBR reference profile':d.estimated_kbps!=null?'~'+d.estimated_kbps+' kbps spectral indication':'not available';
 const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s)%60)).padStart(2,'0'):'';
 
 
@@ -197,7 +197,7 @@ const LIB_PAGE_SIZE=50;
 let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null,libIncludeReviewQueue=false,libReanalysisTimer=null,libReanalysisState="idle",libReanalysisBusy=false,libReanalysisRequest=0;
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
-const libSourceEstimate=d=>d.estimated_source_bitrate_kbps!=null?'~'+libKbps(d.estimated_source_bitrate_kbps)+' profile':(d.codec==='mp3'&&d.vbr===true&&d.reported_bitrate_kbps!=null?libKbps(d.reported_bitrate_kbps)+' avg (VBR)':d.codec==='mp3'&&d.vbr===true?'VBR · average unavailable':'—');
+const libSourceEstimate=d=>d.spectral_profile_kbps!=null?'~'+libKbps(d.spectral_profile_kbps)+' LAME CBR reference':d.estimated_source_bitrate_kbps!=null?'~'+libKbps(d.estimated_source_bitrate_kbps)+' estimate':(d.codec==='mp3'&&d.vbr===true&&d.reported_bitrate_kbps!=null?libKbps(d.reported_bitrate_kbps)+' avg (VBR)':d.codec==='mp3'&&d.vbr===true?'VBR · average unavailable':'—');
 const libEncoding=d=>d.codec==='mp3'?(d.vbr===true?'MP3 · VBR':d.vbr===false?'MP3 · CBR':'MP3 · mode unknown'):(d.codec||'—');
 async function libRequest(url,options={}){
  const r=await fetch(url,options);const data=await r.json().catch(()=>({}));
