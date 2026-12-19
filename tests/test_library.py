@@ -1761,3 +1761,32 @@ def test_checkpoint_flush_failure_preserves_pause_and_existing_error(library, mo
     resumed = lib.manager.status()
     assert resumed["state"] == "done"
     assert resumed["done"] == resumed["total"] == 3
+
+
+
+def test_spectral_profile_confidence_is_persisted_and_returned_in_library_rows(tmp_path):
+    from app.library.database import Database
+
+    db = Database(tmp_path / "library.db")
+    db.save_result(
+        "/music/partial.mp3", 1234, 5678, "v1",
+        {
+            "status": "inconclusive",
+            "claimed_kbps": 192,
+            "estimated_kbps": None,
+            "spectral_profile_kbps": 320,
+            "spectral_profile_confidence": "low",
+            "cutoff_hz": 20_200,
+            "codec": "mp3",
+            "vbr": None,
+            "sample_rate": 44_100,
+            "duration": 97.9,
+            "findings": [],
+        },
+    )
+    row = db.get(1)
+    assert row["spectral_profile_kbps"] == 320
+    assert row["spectral_profile_confidence"] == "low"
+    listed, total = db.list_files(with_result=True)
+    assert total == 1
+    assert listed[0]["spectral_profile_confidence"] == "low"
