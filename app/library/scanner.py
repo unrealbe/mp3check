@@ -349,9 +349,8 @@ class ScanManager:
             for path in iter_audio_files(target) if final == "done" else ():
                 if mode == "lossless" and path.suffix.lower() not in LOSSLESS_EXT:
                     continue
-                # Publish the number of fully traversed files before starting
-                # the next one. This advances progress during checkpoint replay
-                # without counting the file currently being analyzed.
+                # Check control signals before opening another file. In-flight
+                # analyses are drained before the scan enters a paused/cancelled state.
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
@@ -398,8 +397,8 @@ class ScanManager:
                             self._inc("errors")
                             if not already:
                                 self._inc("done")
-                            checkpoint(key)
                             self._inc("session_done")
+                            checkpoint(key)
                             continue
                         raise
 
@@ -412,8 +411,8 @@ class ScanManager:
                         self._inc("errors")
                         if not already:
                             self._inc("done")
-                        checkpoint(key)
                         self._inc("session_done")
+                        checkpoint(key)
                         continue
                     prev = self.db.stamp(key)
                     if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
