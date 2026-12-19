@@ -326,6 +326,7 @@ class ScanManager:
                     self._inc("errors")
                 if not already:
                     self._inc("done")
+                self._inc("session_done")
                 checkpoint(key)
             finally:
                 os.close(fd)
@@ -350,7 +351,6 @@ class ScanManager:
                 # Publish the number of fully traversed files before starting
                 # the next one. This advances progress during checkpoint replay
                 # without counting the file currently being analyzed.
-                self._set(session_done=iterated)
                 if self._cancel.is_set():
                     final = "cancelled"
                     break
@@ -397,6 +397,7 @@ class ScanManager:
                             if not already:
                                 self._inc("done")
                             checkpoint(key)
+                            self._inc("session_done")
                             continue
                         raise
 
@@ -410,6 +411,7 @@ class ScanManager:
                         if not already:
                             self._inc("done")
                         checkpoint(key)
+                        self._inc("session_done")
                         continue
                     prev = self.db.stamp(key)
                     if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
@@ -455,6 +457,7 @@ class ScanManager:
                         if not already:
                             self._inc("skipped")
                             self._inc("done")
+                        self._inc("session_done")
                         continue
                     self.db.save_error(
                         key, current_stat.st_size, current_stat.st_mtime_ns,
@@ -472,6 +475,7 @@ class ScanManager:
                 if not deferred_analysis:
                     if not already:
                         self._inc("done")
+                    self._inc("session_done")
                     checkpoint(key)
                 if self._cancel.is_set():
                     final = "cancelled"
@@ -481,7 +485,6 @@ class ScanManager:
                     break
             # Complete all in-flight analyses before final state transitions.
             drain_analyses()
-            self._set(session_done=iterated)
             if final == "done":
                 if self._cancel.is_set():
                     final = "cancelled"
