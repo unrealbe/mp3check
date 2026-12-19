@@ -148,7 +148,8 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  </div>
  <details id="lib-folder-browser"><summary>Music library folders</summary><div id="lib-folders">
   <div id="lib-breadcrumb"><button type="button" data-lib-path="">Music library</button></div>
-  <div id="lib-folder-actions" hidden><span class="scope" id="lib-folder-action-scope">Select a folder to enable folder-wide review actions.</span><button id="lib-bulk-transcodes" type="button" disabled>Mark all transcodes in this folder</button><button id="lib-bulk-false-positives" type="button" disabled>Mark all as not a transcode</button><button id="lib-prev-review-folder-nav" type="button" hidden>◀ Previous folder</button><button id="lib-next-review-folder-nav" type="button" hidden>Skip folder ▶</button><button id="lib-undo-review-decision" type="button" hidden>Undo last decision</button></div>
+  <div id="lib-folder-actions" hidden><span class="scope" id="lib-folder-action-scope">Select a folder to enable folder-wide review actions.</span><button id="lib-bulk-transcodes" type="button" disabled>Mark all transcodes in this folder</button><button id="lib-bulk-false-positives" type="button" disabled>Mark all as not a transcode</button></div>
+  <div id="lib-review-navigation-controls" class="lib-review-queue-controls" hidden><button id="lib-prev-review-folder-nav" type="button" hidden>◀ Previous folder</button><button id="lib-next-review-folder-nav" type="button" hidden>Skip folder ▶</button><button id="lib-undo-review-decision" type="button" hidden>Undo last decision</button></div>
   <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
   <div id="lib-folder-note"><span class="lib-dot green" style="display:inline-block;vertical-align:middle"></span> Green: no suspect files after a complete scan · <span class="lib-dot red" style="display:inline-block;vertical-align:middle"></span> Red: at least one likely transcode · <span class="lib-dot orange" style="display:inline-block;vertical-align:middle"></span> Orange: scan incomplete or uncertain results. Counts show indexed files only.</div>
  </div></details>
@@ -363,6 +364,7 @@ function libUpdateReviewNav(){
  $('lib-next-review-folder-nav').hidden=!libReviewQueue.length;
  $('lib-prev-review-folder-nav').hidden=!libReviewHistory.length;
  undo.hidden=!last;
+ $('lib-review-navigation-controls').hidden=$('lib-prev-review-folder-nav').hidden&&$('lib-next-review-folder-nav').hidden&&undo.hidden;
  if(last)undo.textContent='Undo: '+(last.decision==='indeed_transcode'?'Indeed transcode':'Not a transcode')+' · '+last.path.split('/').pop()+' ('+last.count+')';
 }
 function libRememberFolder(path){if(path&&libReviewHistory[libReviewHistory.length-1]!==path){libReviewHistory.push(path);if(libReviewHistory.length>50)libReviewHistory.shift()}}
