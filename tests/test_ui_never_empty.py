@@ -25,8 +25,8 @@ def _run_ui_helpers(payload):
     ]
     assert len(helpers) == len(HELPERS)
     program = "\n".join(helpers)
-    program += "\\nconst input=" + json.dumps(payload) + ";"
-    program += "\\nconsole.log(JSON.stringify({"
+    program += "\nconst input=" + json.dumps(payload) + ";"
+    program += "\nconsole.log(JSON.stringify({"
     program += "noProfile:libSourceEstimate(input.noProfile),"
     program += "noCliff:libSourceEstimate(input.noCliff),"
     program += "lossless:libSourceEstimate(input.lossless),"
