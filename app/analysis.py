@@ -700,9 +700,18 @@ def assess_file(info: dict, measurements: dict) -> dict:
         return result
 
     stable = bool(measurements.get("cutoff_stable"))
+    valid_segments = int(measurements.get("valid_segment_count") or 0)
+    total_segments = int(measurements.get("total_segment_count") or 0)
     ratio = float(measurements.get("valid_segment_ratio") or 0.0)
     spread = measurements.get("cutoff_spread_hz")
-    if stable and ratio >= 0.9 and spread is not None and spread <= 300:
+    if (
+        stable
+        and valid_segments >= 4
+        and total_segments >= 4
+        and ratio >= 0.9
+        and spread is not None
+        and spread <= 300
+    ):
         confidence = "high"
     elif stable and spread is not None and spread <= 300:
         confidence = "medium"
