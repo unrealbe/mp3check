@@ -192,7 +192,7 @@ def test_mp3_claimed_bitrate_ignores_apev2_footer(monkeypatch, tmp_path):
 
 def _cbr_frame_320(marker=None):
     # MPEG-1 Layer III, 44.1 kHz, 320 kbps, no padding: 1044 bytes per frame.
-    frame = bytearray(b"\\xff\\xfb\\xe0\\x00" + b"\\x00" * 1040)
+    frame = bytearray(b"\xff\xfb\xe0\x00" + b"\x00" * 1040)
     if marker:
         frame[36:40] = marker
     return bytes(frame)
@@ -216,8 +216,8 @@ def test_mp3_audio_bytes_excludes_info_frame_after_id3_and_before_footer(tmp_pat
 
     audio = _cbr_frame_320() * 20
     art = 5_000
-    data = (b"ID3\\x03\\x00\\x00" + _syncsafe(art) + b"\\x00" * art
-            + _cbr_frame_320(b"Xing") + audio + b"TAG" + b"\\x00" * 125)
+    data = (b"ID3\x03\x00\x00" + _syncsafe(art) + b"\x00" * art
+            + _cbr_frame_320(b"Xing") + audio + b"TAG" + b"\x00" * 125)
     path = tmp_path / "song.mp3"
     path.write_bytes(data)
 
@@ -229,7 +229,7 @@ def test_short_320_cbr_file_claims_exactly_320(monkeypatch, tmp_path):
     # is exactly 320 kbps (601,860 bytes). The Info frame used to add 0.55 kbps,
     # so the claimed bitrate read 321.
     duration = 15.0465
-    audio = _cbr_frame_320() * 576 + b"\\x00" * (601_860 - 576 * 1044)
+    audio = _cbr_frame_320() * 576 + b"\x00" * (601_860 - 576 * 1044)
     data = _cbr_frame_320(b"Info") + audio
 
     info = _probe_with_file(monkeypatch, tmp_path, data, 321_000, duration=str(duration))
