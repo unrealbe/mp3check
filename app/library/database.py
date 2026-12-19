@@ -497,7 +497,7 @@ class Database:
             "WHERE f.path >= ? AND f.path < ? "
             "AND instr(substr(f.path, length(?) + 1), '/') > 0 "
             "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, review_decision",
-            (prefix, prefix[:-1] + "0", prefix, prefix, prefix),
+            (prefix, prefix, prefix, prefix[:-1] + "0", prefix),
         )
         folders = {}
         for row in rows:
