@@ -33,13 +33,18 @@ def profile(path: Path) -> dict:
     from app import main as pipeline
 
     timings: dict[str, float] = {}
-    nested_mp3_timings = {"mp3_audio_bytes_ms": 0.0, "mp3_is_vbr_ms": 0.0}
+    nested_mp3_timings = {
+        "mp3_audio_bytes_ms": 0.0,
+        "mp3_is_vbr_ms": 0.0,
+        "mp3_frame_sampling_ms": 0.0,
+    }
     started_total = time.perf_counter()
 
     # Time MP3-specific helpers nested inside probe() without changing the
     # production pipeline or running those file reads a second time.
     original_audio_bytes = pipeline.mp3_audio_bytes
     original_is_vbr = pipeline.mp3_is_vbr
+    original_frame_bitrates = pipeline._mp3_frame_bitrates
 
     def timed_audio_bytes(*args, **kwargs):
         result, elapsed = timed_call(original_audio_bytes, *args, **kwargs)
@@ -51,13 +56,20 @@ def profile(path: Path) -> dict:
         nested_mp3_timings["mp3_is_vbr_ms"] += elapsed
         return result
 
+    def timed_frame_bitrates(*args, **kwargs):
+        result, elapsed = timed_call(original_frame_bitrates, *args, **kwargs)
+        nested_mp3_timings["mp3_frame_sampling_ms"] += elapsed
+        return result
+
     pipeline.mp3_audio_bytes = timed_audio_bytes
     pipeline.mp3_is_vbr = timed_is_vbr
+    pipeline._mp3_frame_bitrates = timed_frame_bitrates
     try:
         info, timings["probe_ms"] = timed_call(pipeline.probe, str(path))
     finally:
         pipeline.mp3_audio_bytes = original_audio_bytes
         pipeline.mp3_is_vbr = original_is_vbr
+        pipeline._mp3_frame_bitrates = original_frame_bitrates
 
     timings.update(nested_mp3_timings)
     timings["probe_other_ms"] = max(
@@ -110,6 +122,7 @@ def profile(path: Path) -> dict:
         "timing_notes": [
             "probe_other_ms is probe() time excluding its nested MP3 helper timings; it includes FFprobe, JSON parsing and other probe overhead.",
             "mp3_audio_bytes_ms and mp3_is_vbr_ms are nested inside probe_ms; do not add them to probe_ms when calculating total time.",
+            "mp3_frame_sampling_ms is nested inside mp3_is_vbr_ms and measures the markerless distributed frame-header sampler.",
             "No spectrogram rendering, database writes, directory traversal or library scan work is included.",
         ],
     }
