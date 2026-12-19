@@ -70,7 +70,8 @@ class ReanalysisManager:
                 row = self.db.get(file_id)
                 if not row:
                     raise ScanError("Unknown file id")
-                if row["status"] == "not_analyzed" or row["analyzer_version"] == version:
+                if (row["status"] == "not_analyzed" or row["analyzer_version"] == version
+                        and row["analyzer_revision"] == ANALYZER_REVISION):
                     raise ScanError("File does not have an outdated analysis")
                 candidate = Path(row["path"])
                 try:
@@ -81,7 +82,7 @@ class ReanalysisManager:
                     raise ScanError("File is outside the configured library or is not a regular file")
                 rows = [row]
             else:
-                rows = self.db.outdated_files(version, str(folder))
+                rows = self.db.outdated_files(version, str(folder), revision=ANALYZER_REVISION)
             if not rows:
                 raise ScanError("No outdated analyses found in this folder")
             run_id = self.db.start_reanalysis(version, str(folder), rows)
