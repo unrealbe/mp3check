@@ -15,7 +15,7 @@ def _pick(cases):
     lines = [l.strip() for l in HTML.read_text(encoding="utf-8").splitlines()
              if l.strip().startswith("const libPickReviewFolder=")]
     assert len(lines) == 1
-    program = lines[0] + "\\nconst cases=" + json.dumps(cases) + ";\\n"
+    program = lines[0] + "\nconst cases=" + json.dumps(cases) + ";\n"
     program += ("console.log(JSON.stringify(cases.map(c=>{const r=libPickReviewFolder("
                 "c.old.map(p=>({path:p})),c.new.map(p=>({path:p})),c.anchor,new Set(c.skipped));"
                 "return {folder:r.folder&&r.folder.path,wrapped:r.wrapped,allSkipped:r.allSkipped}})));")
