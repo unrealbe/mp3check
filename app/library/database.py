@@ -333,7 +333,8 @@ class Database:
                     "AND status IN ('likely_transcoded','inconclusive') "
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
-                    "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1)",
+                    "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1) "
+                    "AND COALESCE(compatibility_override,0)=0",
                     (len(prefix),prefix),
                 ).fetchall()
                 accepted_at = now()
