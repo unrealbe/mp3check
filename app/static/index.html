@@ -192,6 +192,10 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 <div class="settings-footer"><button id="settings-save" type="button">Save settings</button></div></dialog><dialog id="zoom"><img alt="Spectrogram (enlarged)"></dialog><div id="toast" role="status"></div>
 </main>
 <script>
+const LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive'};
+const RANK={likely_transcoded:0,inconclusive:1,consistent:2};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
 async function settingsLoad(){
  const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
  const settings=await response.json();$('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;
@@ -215,10 +219,6 @@ $('settings-save').addEventListener('click',async()=>{
  }catch(error){toast(error.message)}
  finally{button.disabled=false}
 });
-const LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive'};
-const RANK={likely_transcoded:0,inconclusive:1,consistent:2};
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const $=id=>document.getElementById(id);
 const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
 const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
 const estimate=d=>d.spectral_profile_kbps!=null?'~'+d.spectral_profile_kbps+' kbps LAME CBR reference profile':d.estimated_kbps!=null?'~'+d.estimated_kbps+' kbps spectral indication':'not available';
