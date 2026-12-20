@@ -250,7 +250,7 @@ def test_coordinator_collects_completed_workers_without_waiting_for_oldest(
 def test_environment_worker_override_is_bounded(monkeypatch, tmp_path):
     settings_file = tmp_path / "settings.json"
     settings_file.write_text(
-        json.dumps({"theme": "system", "advanced_mode": False, "max_workers": 1})
+        json.dumps({"theme": "system", "advanced_mode": False, "max_workers": 3})
     )
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
 
@@ -260,5 +260,9 @@ def test_environment_worker_override_is_bounded(monkeypatch, tmp_path):
     assert configured_worker_count() == 3
     monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", "5")
     assert configured_worker_count() == 1
-    monkeypatch.delenv("MP3CHECK_SCAN_WORKERS")
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", "0")
     assert configured_worker_count() == 1
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", "not-a-number")
+    assert configured_worker_count() == 1
+    monkeypatch.delenv("MP3CHECK_SCAN_WORKERS")
+    assert configured_worker_count() == 3
