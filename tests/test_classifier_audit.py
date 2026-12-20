@@ -1,0 +1,72 @@
+import json
+import sqlite3
+
+from scripts.audit_inconclusive import summarize_rows
+
+
+def _row(**overrides):
+    values = {
+        "status": "inconclusive",
+        "codec": "mp3",
+        "reported_kbps": 320,
+        "vbr": None,
+        "sample_rate": 44100,
+        "spectral_profile_kbps": 192,
+        "spectral_profile_confidence": "high",
+        "result_json": json.dumps({
+            "cutoff_stable": True,
+            "valid_segment_count": 6,
+            "total_segment_count": 6,
+            "valid_segment_ratio": 1.0,
+            "cutoff_spread_hz": 80,
+            "findings": [{"key": "encoding_mode_unknown"}],
+        }),
+    }
+    values.update(overrides)
+    return values
+
+
+def test_audit_identifies_strong_unknown_mode_320_to_192_evidence_without_verdict():
+    report = summarize_rows([_row()])
+    assert report["inconclusive_total"] == 1
+    assert report["inconclusive_by_encoding_mode"] == {"unknown": 1}
+    assert report["inconclusive_320_kbps_mp3_high_quality_profile_le_192"] == {
+        "total": 1,
+        "by_encoding_mode": {"unknown": 1},
+    }
+    assert report["finding_key_counts"] == {"encoding_mode_unknown": 1}
+    assert "do not change any verdict" in report["interpretation"]
+
+
+def test_audit_does_not_apply_cbr_rule_to_vbr_or_weak_evidence():
+    vbr = _row(vbr=1)
+    weak = _row(result_json=json.dumps({
+        "cutoff_stable": False,
+        "valid_segment_count": 2,
+        "total_segment_count": 6,
+        "valid_segment_ratio": 0.33,
+        "cutoff_spread_hz": 900,
+        "findings": [],
+    }))
+    report = summarize_rows([vbr, weak])
+    assert report["inconclusive_320_kbps_mp3_high_quality_profile_le_192"] == {
+        "total": 0,
+        "by_encoding_mode": {},
+    }
+    assert report["inconclusive_by_encoding_mode"] == {"unknown": 1, "vbr": 1}
+
+
+def test_audit_counts_all_statuses_and_missing_profiles():
+    report = summarize_rows([
+        _row(status="likely_transcoded"),
+        _row(spectral_profile_kbps=None, spectral_profile_confidence=None),
+    ])
+    assert report["total_indexed_rows"] == 2
+    assert report["status_counts"] == {"inconclusive": 1, "likely_transcoded": 1}
+    assert report["missing_spectral_profile"] == 1
+
+
+def test_audit_handles_malformed_result_json():
+    report = summarize_rows([_row(result_json="{")])
+    assert report["malformed_or_missing_result_json"] == 1
+    assert report["inconclusive_320_kbps_mp3_high_quality_profile_le_192"]["total"] == 0
