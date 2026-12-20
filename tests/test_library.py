@@ -2113,3 +2113,82 @@ def test_later_checkpoint_failure_with_two_live_workers(tmp_path, monkeypatch, w
     lib.manager.join(10)
     assert lib.manager.status()["state"] == "done"
     assert lib.manager.status()["done"] == 8
+
+
+def test_failed_run_write_rolls_back_shared_connection(tmp_path):
+    db = Database(tmp_path / "library.db")
+    with pytest.raises(sqlite3.IntegrityError):
+        db._run(
+            "INSERT INTO reviews(path,size,mtime_ns,accepted_at) "
+            "VALUES(NULL,1,1,'now')"
+        )
+    assert not db._conn.in_transaction
+    db.start_scan("/music", 1)
+    db.checkpoint_scan_batch(1, ["/music/a.mp3"], {"done": 1})
+    assert db.progress_count(1) == 1
+
+
+def test_checkpoint_failure_plus_inflight_persistence_failure_stays_resumable(
+    tmp_path, monkeypatch
+):
+    import app.library.scanner as scanner_module
+
+    monkeypatch.setattr(scanner_module, "_CHECKPOINT_BATCH_SIZE", 1)
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", "3")
+    root = tmp_path / "music"
+    for i in range(8):
+        touch(root / f"{i:02d}.mp3")
+
+    release = threading.Event()
+    both_running = threading.Event()
+    lock = threading.Lock()
+    active = {"n": 0}
+
+    def analyze(path):
+        if Path(path).name in ("02.mp3", "03.mp3"):
+            with lock:
+                active["n"] += 1
+                if active["n"] == 2:
+                    both_running.set()
+            assert release.wait(15), "Workers were not released"
+        return fake_result(path)
+
+    lib = build_library(
+        root, tmp_path / "library.db", analyze, lambda p: b"", version="v1"
+    )
+    original_checkpoint = lib.db.checkpoint_scan_batch
+    calls = {"n": 0}
+
+    def fail_second_checkpoint(scan_id, paths, stats):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            try:
+                assert both_running.wait(15)
+            finally:
+                release.set()
+            raise OSError("second checkpoint failed")
+        return original_checkpoint(scan_id, paths, stats)
+
+    original_save_result = lib.db.save_result
+    original_save_error = lib.db.save_error
+
+    def fail_result_for_02(path, *args, **kwargs):
+        if Path(path).name == "02.mp3":
+            raise sqlite3.OperationalError("simulated result write failure")
+        return original_save_result(path, *args, **kwargs)
+
+    def fail_error_for_02(path, *args, **kwargs):
+        if Path(path).name == "02.mp3":
+            raise sqlite3.OperationalError("simulated error write failure")
+        return original_save_error(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(lib.db, "checkpoint_scan_batch", fail_second_checkpoint)
+        patch.setattr(lib.db, "save_result", fail_result_for_02)
+        patch.setattr(lib.db, "save_error", fail_error_for_02)
+        state = scan(lib)
+
+    assert state["state"] == "interrupted"
+    assert "simulated error write failure" in state["error"]
+    assert lib.db.last_scan()["state"] == "interrupted"
+    assert lib.db.progress_count(lib.manager._scan_id) >= 1
