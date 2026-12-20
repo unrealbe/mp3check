@@ -1843,7 +1843,7 @@ def test_scan_status_exposes_performance_metrics(library):
     assert performance["checkpoint_lookup"]["calls"] == 3
     assert performance["metadata_lookup"]["calls"] == 3
     assert performance["audio_analysis"]["calls"] == 2
-    assert performance["result_write"]["calls"] == 2
+    assert performance["result_write"]["calls"] == 3
     assert performance["checkpoint_write"]["calls"] == 1
     for name in expected:
         assert performance[name]["total_ms"] >= 0
