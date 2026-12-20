@@ -93,6 +93,13 @@ class ScanManager:
         self._worker_count = configured_worker_count()
         self._eta_started = time.monotonic()
         self._eta_start_done = 0
+        self._performance_names = (
+            "inventory", "checkpoint_lookup", "metadata_lookup",
+            "audio_analysis", "result_write", "checkpoint_write",
+        )
+        self._perf = {name: {"calls": 0, "total_ns": 0} for name in self._performance_names}
+        self._perf_started_ns = None
+        self._perf_finished_ns = None
         self._state = self._fresh("idle")
         saved = self.db.resumable_scan()
         if saved:
@@ -110,9 +117,45 @@ class ScanManager:
                 "errors": 0, "removed": 0, "replayed": 0, "session_analyzed": 0, "session_done": 0, "current": None, "phase": None, "error": None,
                 "started_at": None, "finished_at": None}
 
+    def _reset_performance_unlocked(self):
+        """Reset metrics while the caller holds self._lock."""
+        self._perf = {
+            name: {"calls": 0, "total_ns": 0}
+            for name in self._performance_names
+        }
+        self._perf_started_ns = time.perf_counter_ns()
+        self._perf_finished_ns = None
+
+    def _measure(self, name, operation, *args, **kwargs):
+        """Measure one operation without changing its return or exception semantics."""
+        started_ns = time.perf_counter_ns()
+        try:
+            return operation(*args, **kwargs)
+        finally:
+            elapsed_ns = time.perf_counter_ns() - started_ns
+            with self._lock:
+                metric = self._perf[name]
+                metric["calls"] += 1
+                metric["total_ns"] += elapsed_ns
+
     def status(self):
         with self._lock:
             state = dict(self._state)
+            started_ns = self._perf_started_ns
+            now_ns = self._perf_finished_ns
+            if now_ns is None and started_ns is not None:
+                now_ns = time.perf_counter_ns()
+            state["performance"] = {
+                name: {
+                    "calls": metric["calls"],
+                    "total_ms": round(metric["total_ns"] / 1_000_000, 3),
+                }
+                for name, metric in self._perf.items()
+            }
+            state["performance"]["wall_clock_ms"] = (
+                round(max(0, now_ns - started_ns) / 1_000_000, 3)
+                if started_ns is not None and now_ns is not None else 0.0
+            )
             session_elapsed = max(0.0, time.monotonic() - self._eta_started)
             # Replay-aware traversal advances the displayed progress, but can
             # be much cheaper than analysis. Use successful analyses for ETA so
@@ -184,6 +227,7 @@ class ScanManager:
             self._cancel.clear()
             self._state = self._fresh("running")
             self._state.update(target=str(target), total=0, started_at=now(), mode=mode)
+            self._reset_performance_unlocked()
             self._eta_started = time.monotonic()
             self._eta_start_done = 0
             self._worker_count = configured_worker_count()
@@ -237,6 +281,7 @@ class ScanManager:
                                analyzed=saved["analyzed"] or 0, skipped=saved["skipped"] or 0,
                                errors=saved["errors"] or 0, removed=saved["removed"] or 0,
                                started_at=saved["started_at"], mode=saved.get("mode", "standard"))
+            self._reset_performance_unlocked()
             self._eta_started = time.monotonic()
             self._eta_start_done = int(saved["done"] or 0)
             self.db.resume_scan(scan_id)
@@ -304,7 +349,9 @@ class ScanManager:
             if pending_checkpoints and (force or len(pending_checkpoints) >= _CHECKPOINT_BATCH_SIZE):
                 stats = self.status()
                 try:
-                    self.db.checkpoint_scan_batch(scan_id, pending_checkpoints, stats)
+                    self._measure("checkpoint_write", self.db.checkpoint_scan_batch, scan_id, pending_checkpoints, stats)
+                    durable_stats.update({key: int(stats.get(key, 0) or 0) for key in durable_stats})
+                    pending_checkpoints.clear()
                 except Exception as exc:
                     checkpoint_failed = True
                     pending_checkpoints.clear()
@@ -331,14 +378,15 @@ class ScanManager:
                         and after_fd.st_mtime_ns == st.st_mtime_ns
                     )
                     if not same_file or not unchanged_fd:
-                        self.db.save_error(
+                        self._measure("result_write", self.db.save_error,
                             key, st.st_size, st.st_mtime_ns, item_version,
                             "File changed during analysis; retry on next scan.", ANALYZER_REVISION,
                         )
                         self._inc("errors")
                     else:
                         # Only the scan coordinator writes results to SQLite.
-                        self.db.save_result(
+                        self._measure(
+                            "result_write", self.db.save_result,
                             key, st.st_size, st.st_mtime_ns, item_version, result, ANALYZER_REVISION,
                         )
                         self._inc("analyzed")
@@ -356,13 +404,13 @@ class ScanManager:
                         self._inc("session_done")
                         checkpoint(key)
                         return
-                    self.db.save_error(
+                    self._measure("result_write", self.db.save_error,
                         key, current_stat.st_size, current_stat.st_mtime_ns,
                         item_version, _message(exc), ANALYZER_REVISION,
                     )
                     self._inc("errors")
                 except Exception as exc:
-                    self.db.save_error(
+                    self._measure("result_write", self.db.save_error,
                         key, st.st_size, st.st_mtime_ns, item_version,
                         _message(exc), ANALYZER_REVISION,
                     )
@@ -390,7 +438,7 @@ class ScanManager:
         try:
             # Count in the worker, not in the HTTP request, so the dashboard can
             # immediately expose pause/stop even for very large NAS libraries.
-            total = self._count_files(target, mode)
+            total = self._measure("inventory", self._count_files, target, mode)
             self._set(total=total)
             self.db.update_scan_total(scan_id, total)
             if self._cancel.is_set():
@@ -410,7 +458,7 @@ class ScanManager:
                     break
                 iterated += 1
                 key = str(path)
-                already = self.db.is_processed(scan_id, key)
+                already = self._measure("checkpoint_lookup", self.db.is_processed, scan_id, key)
                 self._set(
                     current=str(path.relative_to(self.root.resolve()))
                     if self.root.resolve() in path.parents else path.name,
@@ -443,7 +491,7 @@ class ScanManager:
                                 if exc.errno == errno.ELOOP
                                 else "Skipped non-regular file; only regular audio files can be analyzed."
                             )
-                            self.db.save_error(
+                            self._measure("result_write", self.db.save_error,
                                 key, entry_stat.st_size, entry_stat.st_mtime_ns, version, reason, ANALYZER_REVISION,
                             )
                             self._inc("errors")
@@ -456,7 +504,7 @@ class ScanManager:
 
                     st = os.fstat(fd)
                     if not stat.S_ISREG(st.st_mode):
-                        self.db.save_error(
+                        self._measure("result_write", self.db.save_error,
                             key, st.st_size, st.st_mtime_ns, version,
                             "Skipped non-regular file; only regular audio files can be analyzed.", ANALYZER_REVISION,
                         )
@@ -466,13 +514,13 @@ class ScanManager:
                         self._inc("session_done")
                         checkpoint(key)
                         continue
-                    prev = self.db.stamp(key)
+                    prev = self._measure("metadata_lookup", self.db.stamp, key)
                     if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
                         unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
                                      and prev["analyzer_version"] == version and prev["error"] is None
                                      and prev["status"] != "not_analyzed")
                         if not unchanged:
-                            self.db.save_pending_lossless(key, st.st_size, st.st_mtime_ns, version)
+                            self._measure("result_write", self.db.save_pending_lossless, key, st.st_size, st.st_mtime_ns, version)
                         if not already:
                             self._inc("skipped")
                     else:
@@ -491,7 +539,7 @@ class ScanManager:
                             if getattr(self.analyze_fn, "supports_open_fd", False)
                             else key
                         )
-                        future = executor.submit(self.analyze_fn, analysis_path)
+                        future = executor.submit(self._measure, "audio_analysis", self.analyze_fn, analysis_path)
                         pending_analyses[future] = (path, key, fd, st, version, already)
                         future.add_done_callback(completed_analyses.put)
                         # The descriptor stays open until the coordinator has
@@ -514,7 +562,7 @@ class ScanManager:
                         self._inc("session_done")
                         checkpoint(key)
                         continue
-                    self.db.save_error(
+                    self._measure("result_write", self.db.save_error,
                         key, current_stat.st_size, current_stat.st_mtime_ns,
                         version, _message(exc), ANALYZER_REVISION,
                     )
@@ -609,3 +657,5 @@ class ScanManager:
                 except Exception as recovery_exc:
                     self._set(error=f"{self.status()['error']}; could not persist recovery: {_message(recovery_exc)}")
             self._set(state=final, finished_at=now(), current=None)
+            with self._lock:
+                self._perf_finished_ns = time.perf_counter_ns()
