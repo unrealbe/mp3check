@@ -1903,4 +1903,4 @@ def test_performance_metrics_reset_for_each_resumed_execution(library, monkeypat
     assert resumed["state"] == "done"
     # This is the second execution's instrumentation, not a lifetime total.
     assert resumed["performance"]["inventory"]["calls"] == 1
-    assert resumed["performance"]["audio_analysis"]["calls"] == 2
+    assert resumed["performance"]["audio_analysis"]["calls"] == 1
