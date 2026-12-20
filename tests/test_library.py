@@ -1825,3 +1825,290 @@ def test_migration_marks_existing_spectral_profiles_as_confidence_unknown(tmp_pa
     migrated = Database(path)
     assert migrated.get(1)["spectral_profile_kbps"] == 256
     assert migrated.get(1)["spectral_profile_confidence"] == "unknown"
+
+
+def test_checkpoint_failure_remains_resumable_and_rolls_back_counters(tmp_path, monkeypatch):
+    root = tmp_path / "music"
+    touch(root / "a.mp3")
+    touch(root / "b.mp3")
+    db_path = tmp_path / "library.db"
+    lib = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    monkeypatch.setattr(lib.db, "checkpoint_scan_batch", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    state = scan(lib)
+    assert state["state"] == "interrupted"
+    assert state["done"] == 0
+    assert state["analyzed"] >= 1
+    assert lib.db.resumable_scan()["id"] == lib.manager._scan_id
+    assert lib.db.progress_count(lib.manager._scan_id) == 0
+    restarted = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+    restarted.manager.resume()
+    restarted.manager.join(10)
+    assert restarted.manager.status()["state"] == "done"
+    assert restarted.manager.status()["done"] == 2
+
+
+def test_checkpoint_transaction_rolls_back_after_counter_update_failure(tmp_path):
+    db = Database(tmp_path / "library.db")
+    scan_id = db.start_scan("/music", 2)
+    with pytest.raises(sqlite3.IntegrityError):
+        db.checkpoint_scan_batch(scan_id, ["/music/a.mp3"], {"done": None})
+    assert db.progress_count(scan_id) == 0
+    assert db.last_scan()["done"] == 0
+    db.checkpoint_scan_batch(scan_id, ["/music/a.mp3"], {"done": 1})
+    assert db.progress_count(scan_id) == 1
+    assert db.last_scan()["done"] == 1
+
+
+def test_finish_scan_failure_does_not_leave_running_in_memory(tmp_path, monkeypatch):
+    root = tmp_path / "music"
+    touch(root / "a.mp3")
+    lib = build_library(root, tmp_path / "library.db", fake_result, lambda p: b"", version="v1")
+    monkeypatch.setattr(lib.db, "finish_scan", lambda *a: (_ for _ in ()).throw(OSError("finish failed")))
+    state = scan(lib)
+    assert state["state"] == "interrupted"
+    assert "finish failed" in state["error"]
+    assert lib.db.last_scan()["state"] == "interrupted"
+    assert lib.db.progress_count(lib.manager._scan_id) == 1
+    restarted = build_library(root, tmp_path / "library.db", fake_result, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+
+
+def test_finish_scan_delete_trigger_rolls_back_and_resume_same_manager(tmp_path):
+    root = tmp_path / "music"
+    touch(root / "a.mp3")
+    db_path = tmp_path / "library.db"
+    lib = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    lib.db._run("CREATE TRIGGER fail_progress_delete BEFORE DELETE ON scan_progress BEGIN SELECT RAISE(ABORT, 'delete blocked'); END")
+    state = scan(lib)
+    assert state["state"] == "interrupted"
+    assert lib.db.last_scan()["state"] == "interrupted"
+    assert lib.db.progress_count(lib.manager._scan_id) == 1
+    assert lib.db.last_scan()["done"] == 1
+    lib.db._run("DROP TRIGGER fail_progress_delete")
+    lib.manager.resume()
+    lib.manager.join(10)
+    assert lib.manager.status()["state"] == "done"
+    assert lib.manager.status()["done"] == 1
+
+
+@pytest.mark.parametrize("workers", [1, 2, 3, 4])
+def test_parallel_checkpoint_failure_does_not_retry_pending_with_old_counters(tmp_path, monkeypatch, workers):
+    import app.library.scanner as scanner_module
+    monkeypatch.setattr(scanner_module, "_CHECKPOINT_BATCH_SIZE", 1)
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", str(workers))
+    root = tmp_path / "music"
+    for i in range(6):
+        touch(root / f"{i:02d}.mp3")
+    lib = build_library(root, tmp_path / "library.db", fake_result, lambda p: b"", version="v1")
+    calls = []
+    original = lib.db.checkpoint_scan_batch
+    def fail_once(scan_id, paths, stats):
+        calls.append((list(paths), stats["done"]))
+        if len(calls) == 1:
+            raise OSError("checkpoint failed")
+        return original(scan_id, paths, stats)
+    monkeypatch.setattr(lib.db, "checkpoint_scan_batch", fail_once)
+    state = scan(lib)
+    assert state["state"] == "interrupted"
+    assert state["done"] == 0
+    assert state["analyzed"] >= 1
+    assert lib.db.progress_count(lib.manager._scan_id) == 0
+    assert len(calls) == 1
+    lib.manager.resume()
+    lib.manager.join(10)
+    assert lib.manager.status()["state"] == "done"
+    assert lib.manager.status()["done"] == 6
+
+
+def test_both_finalization_and_recovery_fail_then_restart_recovers(tmp_path, monkeypatch):
+    root = tmp_path / "music"
+    touch(root / "a.mp3")
+    db_path = tmp_path / "library.db"
+    lib = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    with monkeypatch.context() as patch:
+        patch.setattr(lib.db, "finish_scan", lambda *args: (_ for _ in ()).throw(OSError("finalize failed")))
+        patch.setattr(lib.db, "interrupt_scan", lambda *args: (_ for _ in ()).throw(OSError("recovery failed")))
+        state = scan(lib)
+        scan_id = lib.manager._scan_id
+        assert state["state"] == "interrupted"
+        assert "finalize failed" in state["error"]
+        assert "recovery failed" in state["error"]
+        assert lib.db.last_scan()["state"] == "running"
+        assert lib.db.progress_count(scan_id) == 1
+        from app.library.scanner import ScanError
+        with pytest.raises(ScanError, match="no paused or interrupted scan"):
+            lib.manager.resume()
+    restarted = build_library(root, db_path, fake_result, lambda p: b"", version="v1")
+    assert restarted.manager.status()["state"] == "interrupted"
+    assert restarted.db.progress_count(scan_id) == 1
+    restarted.manager.resume()
+    restarted.manager.join(10)
+    assert restarted.manager.status()["state"] == "done"
+    assert restarted.manager.status()["done"] == 1
+
+
+def test_session_analyzed_counts_real_work_and_resets_on_resume(tmp_path, monkeypatch):
+    root = tmp_path / "music"
+    for i in range(3):
+        touch(root / f"{i:02d}.mp3")
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", "1")
+    calls = []
+    box = {}
+    def analyze(path):
+        calls.append(Path(path).name)
+        if len(calls) == 1:
+            box["manager"].pause()
+        return fake_result(path)
+    lib = build_library(root, tmp_path / "library.db", analyze, lambda p: b"", version="v1")
+    box["manager"] = lib.manager
+    first = scan(lib)
+    assert first["state"] == "paused"
+    assert first["session_analyzed"] == 1
+    assert first["analyzed"] == 1
+    lib.manager.resume()
+    lib.manager.join(10)
+    second = lib.manager.status()
+    assert second["state"] == "done"
+    assert second["session_analyzed"] == 2
+    assert second["analyzed"] == 3
+    assert calls == ["00.mp3", "01.mp3", "02.mp3"]
+    third = scan(lib)
+    assert third["session_analyzed"] == 0
+    assert third["analyzed"] == 0
+
+
+def test_disappeared_uncheckpointed_path_is_checkpointed_before_pause(tmp_path, monkeypatch):
+    root = tmp_path / "music"
+    track = touch(root / "track.mp3")
+    lib = build_library(root, tmp_path / "library.db", fake_result, lambda p: b"", version="v1")
+    original_open = os.open
+    def vanish_on_open(path, flags, *args, **kwargs):
+        if Path(path) == track:
+            track.unlink()
+            lib.manager.pause()
+            raise FileNotFoundError("vanished")
+        return original_open(path, flags, *args, **kwargs)
+    monkeypatch.setattr("app.library.scanner.os.open", vanish_on_open)
+    state = scan(lib)
+    assert state["state"] == "paused"
+    assert state["done"] == 1
+    assert lib.db.progress_count(lib.manager._scan_id) == 1
+    assert lib.db.is_processed(lib.manager._scan_id, str(track))
+
+
+def test_interrupted_status_displays_only_durable_percent(tmp_path):
+    root = tmp_path / "music"
+    touch(root / "track.mp3")
+    lib = build_library(root, ":memory:", fake_result, lambda p: b"", version="v1")
+    lib.manager._set(state="interrupted", total=10, done=2, session_done=9)
+    assert lib.manager.status()["percent"] == 20.0
+    lib.manager._set(state="running")
+    assert lib.manager.status()["percent"] == 90.0
+
+
+@pytest.mark.parametrize("workers", [2, 3, 4])
+def test_later_checkpoint_failure_preserves_earlier_batch_and_resume(tmp_path, monkeypatch, workers):
+    import app.library.scanner as scanner_module
+    monkeypatch.setattr(scanner_module, "_CHECKPOINT_BATCH_SIZE", 1)
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", str(workers))
+    root = tmp_path / "music"
+    for i in range(7):
+        touch(root / f"{i:02d}.mp3")
+    calls = []
+    def analyze(path):
+        calls.append(Path(path).name)
+        return fake_result(path)
+    lib = build_library(root, tmp_path / "library.db", analyze, lambda p: b"", version="v1")
+    original = lib.db.checkpoint_scan_batch
+    count = {"n": 0}
+    def fail_second(scan_id, paths, stats):
+        count["n"] += 1
+        if count["n"] == 2:
+            raise OSError("second batch fails")
+        return original(scan_id, paths, stats)
+    with monkeypatch.context() as patch:
+        patch.setattr(lib.db, "checkpoint_scan_batch", fail_second)
+        first = scan(lib)
+    scan_id = lib.manager._scan_id
+    assert first["state"] == "interrupted"
+    assert first["done"] == 1
+    assert first["analyzed"] >= 1
+    assert lib.db.progress_count(scan_id) == 1
+    assert lib.db.last_scan()["done"] == 1
+    assert count["n"] == 2
+    lib.manager.resume()
+    lib.manager.join(10)
+    final = lib.manager.status()
+    assert final["state"] == "done"
+    assert final["done"] == 7
+    assert 1 <= final["analyzed"] <= 7
+    assert len(calls) >= 2
+
+
+@pytest.mark.parametrize("method", ["checkpoint_scan_batch", "finish_scan", "interrupt_scan"])
+def test_failed_begin_does_not_rollback_unowned_transaction(tmp_path, method):
+    db = Database(tmp_path / "library.db")
+    scan_id = db.start_scan("/music", 1)
+    db._conn.execute("BEGIN IMMEDIATE")
+    db._conn.execute(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at) VALUES('/test',1,1,'now')"
+    )
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="within a transaction"):
+            if method == "checkpoint_scan_batch":
+                db.checkpoint_scan_batch(scan_id, ["/music/a.mp3"], {"done": 1})
+            elif method == "finish_scan":
+                db.finish_scan(scan_id, "paused", {"done": 1})
+            else:
+                db.interrupt_scan(scan_id, {"done": 1, "analyzed": 1, "skipped": 0, "errors": 0})
+        assert db._conn.in_transaction
+        assert db._conn.execute("SELECT COUNT(*) FROM reviews WHERE path='/test'").fetchone()[0] == 1
+    finally:
+        db._conn.rollback()
+
+
+@pytest.mark.parametrize("workers", [3, 4])
+def test_later_checkpoint_failure_with_two_live_workers(tmp_path, monkeypatch, workers):
+    import app.library.scanner as scanner_module
+    monkeypatch.setattr(scanner_module, "_CHECKPOINT_BATCH_SIZE", 1)
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", str(workers))
+    root = tmp_path / "music"
+    for i in range(8):
+        touch(root / f"{i:02d}.mp3")
+    release = threading.Event()
+    both_running = threading.Event()
+    lock = threading.Lock()
+    active = {"n": 0}
+    def analyze(path):
+        if Path(path).name in ("02.mp3", "03.mp3"):
+            with lock:
+                active["n"] += 1
+                if active["n"] == 2:
+                    both_running.set()
+            assert release.wait(15), "Workers were not released"
+        return fake_result(path)
+    lib = build_library(root, tmp_path / "library.db", analyze, lambda p: b"", version="v1")
+    original = lib.db.checkpoint_scan_batch
+    count = {"n": 0}
+    def fail_second(scan_id, paths, stats):
+        count["n"] += 1
+        if count["n"] == 2:
+            try:
+                assert both_running.wait(15)
+                with lock:
+                    assert active["n"] == 2
+            finally:
+                release.set()
+            raise OSError("second checkpoint failed")
+        return original(scan_id, paths, stats)
+    with monkeypatch.context() as patch:
+        patch.setattr(lib.db, "checkpoint_scan_batch", fail_second)
+        state = scan(lib)
+    assert state["state"] == "interrupted"
+    assert state["done"] == 1
+    assert lib.db.progress_count(lib.manager._scan_id) == 1
+    lib.manager.resume()
+    lib.manager.join(10)
+    assert lib.manager.status()["state"] == "done"
+    assert lib.manager.status()["done"] == 8
