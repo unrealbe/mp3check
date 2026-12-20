@@ -31,6 +31,14 @@ def _assessment(stored: dict) -> dict:
             "decoded_duration_seconds", "decode_stopped_at_seconds", "decode_interrupted",
         )
     }
+    # Only complete measurements are eligible for this assessment-only backfill.
+    # A stable-looking subset from a damaged or interrupted decode is not enough.
+    if (
+        stored.get("decode_interrupted")
+        or stored.get("decode_stopped_at_seconds") is not None
+        or stored.get("skipped_windows")
+    ):
+        return {}
     try:
         result = assess_file(info, measurements)
     except (TypeError, ValueError, KeyError, OverflowError):
@@ -120,9 +128,9 @@ def _backup(connection, db_path: Path) -> Path:
 
 def _active_operations(connection):
     active = []
-    if connection.execute("SELECT 1 FROM scans WHERE state='running' LIMIT 1").fetchone():
+    if connection.execute("SELECT 1 FROM scans WHERE state IN ('running','paused','interrupted') LIMIT 1").fetchone():
         active.append("library scan")
-    if connection.execute("SELECT 1 FROM reanalysis_runs WHERE state='running' LIMIT 1").fetchone():
+    if connection.execute("SELECT 1 FROM reanalysis_runs WHERE state IN ('running','paused','interrupted') LIMIT 1").fetchone():
         active.append("reanalysis")
     return active
 
