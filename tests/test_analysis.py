@@ -617,6 +617,41 @@ def test_partial_unknown_mode_mp3_always_gets_low_confidence_spectral_indication
     assert "not a recovered source bitrate" in finding["detail"]
 
 
+def test_unknown_mode_320_with_high_confidence_profile_at_or_below_192_is_likely_transcoded():
+    measurements = _mp3_measurements(16_700)
+    measurements.update({
+        "cutoff_stable": True, "valid_segment_count": 6,
+        "total_segment_count": 6, "valid_segment_ratio": 1.0,
+        "cutoff_spread_hz": 24,
+    })
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "likely_transcoded"
+    assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 128
+    assert result["spectral_profile_confidence"] == "high"
+    assert any(f["key"] == "strong_spectral_profile_mismatch" for f in result["findings"])
+    assert "not a recovered source bitrate" in result["explanation"]
+
+
+def test_unknown_mode_320_profile_256_stays_inconclusive_at_ambiguous_boundary():
+    measurements = _mp3_measurements(19_700)
+    measurements.update({
+        "cutoff_stable": True, "valid_segment_count": 6,
+        "total_segment_count": 6, "valid_segment_ratio": 1.0,
+        "cutoff_spread_hz": 24,
+    })
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["spectral_profile_kbps"] == 256
+    assert not any(f["key"] == "strong_spectral_profile_mismatch" for f in result["findings"])
+
+
 def test_vbr_mp3_gets_cbr_equivalent_spectral_indication_without_source_estimate():
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 204, "vbr": True, "sample_rate": 44_100},
