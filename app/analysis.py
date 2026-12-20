@@ -429,7 +429,12 @@ def _assess_file(info: dict, measurements: dict) -> dict:
                 else None
             )
             if profile is not None:
-                strong_320_mismatch = claimed == 320 and profile <= 192
+                strong_320_mismatch = (
+                    claimed == 320
+                    and profile <= 192
+                    and int(measurements.get("valid_segment_count") or 0) >= MIN_VALID_SEGMENTS
+                    and int(measurements.get("total_segment_count") or 0) >= MIN_VALID_SEGMENTS
+                )
                 findings.append({
                     "key": "unknown_mode_spectral_profile",
                     "label": f"Closest LAME CBR reference profile: {profile} kbps",
