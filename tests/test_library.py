@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -2192,3 +2193,151 @@ def test_checkpoint_failure_plus_inflight_persistence_failure_stays_resumable(
     assert "simulated error write failure" in state["error"]
     assert lib.db.last_scan()["state"] == "interrupted"
     assert lib.db.progress_count(lib.manager._scan_id) >= 1
+
+
+def test_scan_status_exposes_performance_metrics(library):
+    result = scan(library)
+
+    assert result["state"] == "done"
+    performance = result["performance"]
+    assert performance["wall_clock_ms"] >= 0
+    expected = {
+        "inventory", "checkpoint_lookup", "metadata_lookup",
+        "audio_analysis", "result_write", "checkpoint_write",
+    }
+    assert expected <= performance.keys()
+    assert performance["inventory"]["calls"] == 1
+    assert performance["checkpoint_lookup"]["calls"] == 3
+    assert performance["metadata_lookup"]["calls"] == 3
+    assert performance["audio_analysis"]["calls"] == 2
+    assert performance["result_write"]["calls"] == 3
+    assert performance["checkpoint_write"]["calls"] == 1
+    for name in expected:
+        assert performance[name]["total_ms"] >= 0
+
+
+def test_performance_measurement_is_thread_safe_and_preserves_exceptions(library):
+    manager = library.manager
+    workers = 4
+    calls_per_worker = 100
+    threads = []
+
+    def worker():
+        for _ in range(calls_per_worker):
+            assert manager._measure("audio_analysis", lambda: 42) == 42
+
+    for _ in range(workers):
+        thread = threading.Thread(target=worker)
+        threads.append(thread)
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+        assert not thread.is_alive()
+
+    performance = manager.status()["performance"]
+    assert performance["audio_analysis"]["calls"] == workers * calls_per_worker
+    assert performance["audio_analysis"]["total_ms"] >= 0
+
+    expected_error = RuntimeError("unchanged exception")
+    def fail():
+        raise expected_error
+
+    with pytest.raises(RuntimeError) as caught:
+        manager._measure("result_write", fail)
+    assert caught.value is expected_error
+    assert manager.status()["performance"]["result_write"]["calls"] == 1
+
+
+def test_performance_metrics_reset_for_each_resumed_execution(library, monkeypatch):
+    manager = library.manager
+    original = manager.analyze_fn
+
+    def pause_after_first(path):
+        result = original(path)
+        manager.pause()
+        return result
+
+    manager.analyze_fn = pause_after_first
+    manager.start()
+    manager.join(10)
+    paused = manager.status()
+    assert paused["state"] == "paused"
+    assert paused["performance"]["audio_analysis"]["calls"] == 1
+
+    manager.analyze_fn = original
+    manager.resume()
+    manager.join(10)
+    resumed = manager.status()
+    assert resumed["state"] == "done"
+    # This is the second execution's instrumentation, not a lifetime total.
+    assert resumed["performance"]["inventory"]["calls"] == 1
+    assert resumed["performance"]["audio_analysis"]["calls"] == 1
+
+
+@pytest.mark.parametrize("worker_count", [1, 2, 3, 4])
+def test_performance_metrics_cover_parallel_worker_counts(tmp_path, monkeypatch, worker_count):
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", str(worker_count))
+    root = tmp_path / "music"
+    for index in range(8):
+        touch(root / "album" / f"{index:02}.mp3")
+
+    active = 0
+    peak_active = 0
+    guard = threading.Lock()
+
+    def analyze(path):
+        nonlocal active, peak_active
+        with guard:
+            active += 1
+            peak_active = max(peak_active, active)
+        try:
+            time.sleep(0.01)
+            return fake_result(path)
+        finally:
+            with guard:
+                active -= 1
+
+    lib = build_library(root, ":memory:", analyze, lambda p: b"image", version="v1")
+    result = scan(lib)
+
+    assert result["state"] == "done"
+    metrics = result["performance"]
+    assert metrics["audio_analysis"]["calls"] == 8
+    assert metrics["result_write"]["calls"] == 8
+    assert metrics["checkpoint_lookup"]["calls"] == 8
+    assert metrics["metadata_lookup"]["calls"] == 8
+    assert metrics["inventory"]["calls"] == 1
+    assert metrics["checkpoint_write"]["calls"] == 1
+    assert peak_active <= worker_count
+    if worker_count > 1:
+        assert peak_active >= 2
+
+
+def test_performance_metrics_reset_before_scan_enters_running_state(library, monkeypatch):
+    manager = library.manager
+    assert manager.status()["performance"]["wall_clock_ms"] == 0.0
+
+    # Seed a non-zero idle metric to prove start resets it before publishing
+    # the running state or launching the worker thread.
+    manager._measure("audio_analysis", lambda: None)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def held_run(*args):
+        entered.set()
+        assert release.wait(5)
+        with manager._lock:
+            manager._perf_finished_ns = time.perf_counter_ns()
+            manager._state["state"] = "paused"
+
+    monkeypatch.setattr(manager, "_run", held_run)
+    manager.start()
+    assert entered.wait(5)
+    running = manager.status()
+    assert running["state"] == "running"
+    assert running["performance"]["audio_analysis"]["calls"] == 0
+    assert running["performance"]["wall_clock_ms"] > 0
+
+    release.set()
+    manager.join(5)
+    assert manager.status()["state"] == "paused"
