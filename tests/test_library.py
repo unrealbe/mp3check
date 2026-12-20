@@ -1825,3 +1825,82 @@ def test_migration_marks_existing_spectral_profiles_as_confidence_unknown(tmp_pa
     migrated = Database(path)
     assert migrated.get(1)["spectral_profile_kbps"] == 256
     assert migrated.get(1)["spectral_profile_confidence"] == "unknown"
+
+
+def test_scan_status_exposes_performance_metrics(library):
+    result = scan(library)
+
+    assert result["state"] == "done"
+    performance = result["performance"]
+    assert performance["wall_clock_ms"] >= 0
+    expected = {
+        "inventory", "checkpoint_lookup", "metadata_lookup",
+        "audio_analysis", "result_write", "checkpoint_write",
+    }
+    assert expected <= performance.keys()
+    assert performance["inventory"]["calls"] == 1
+    assert performance["checkpoint_lookup"]["calls"] == 3
+    assert performance["metadata_lookup"]["calls"] == 3
+    assert performance["audio_analysis"]["calls"] == 2
+    assert performance["result_write"]["calls"] == 2
+    assert performance["checkpoint_write"]["calls"] == 1
+    for name in expected:
+        assert performance[name]["total_ms"] >= 0
+
+
+def test_performance_measurement_is_thread_safe_and_preserves_exceptions(library):
+    manager = library.manager
+    workers = 4
+    calls_per_worker = 100
+    threads = []
+
+    def worker():
+        for _ in range(calls_per_worker):
+            assert manager._measure("audio_analysis", lambda: 42) == 42
+
+    for _ in range(workers):
+        thread = threading.Thread(target=worker)
+        threads.append(thread)
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+        assert not thread.is_alive()
+
+    performance = manager.status()["performance"]
+    assert performance["audio_analysis"]["calls"] == workers * calls_per_worker
+    assert performance["audio_analysis"]["total_ms"] >= 0
+
+    expected_error = RuntimeError("unchanged exception")
+    def fail():
+        raise expected_error
+
+    with pytest.raises(RuntimeError) as caught:
+        manager._measure("result_write", fail)
+    assert caught.value is expected_error
+    assert manager.status()["performance"]["result_write"]["calls"] == 1
+
+
+def test_performance_metrics_reset_for_each_resumed_execution(library, monkeypatch):
+    manager = library.manager
+    original = manager.analyze_fn
+
+    def pause_after_first(path):
+        result = original(path)
+        manager.pause()
+        return result
+
+    manager.analyze_fn = pause_after_first
+    manager.start()
+    manager.join(10)
+    paused = manager.status()
+    assert paused["state"] == "paused"
+    assert paused["performance"]["audio_analysis"]["calls"] == 1
+
+    manager.analyze_fn = original
+    manager.resume()
+    manager.join(10)
+    resumed = manager.status()
+    assert resumed["state"] == "done"
+    # This is the second execution's instrumentation, not a lifetime total.
+    assert resumed["performance"]["inventory"]["calls"] == 1
+    assert resumed["performance"]["audio_analysis"]["calls"] == 2
