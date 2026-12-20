@@ -1752,10 +1752,11 @@ def test_checkpoint_flush_failure_preserves_pause_and_existing_error(library, mo
     assert result["state"] == "paused"
     assert "Original scan issue" in result["error"]
     assert "checkpoint disk failure" in result["error"]
-    # The first result was committed, but its path was not checkpointed. Its
-    # counters must therefore roll back so resume can safely replay it.
+    # Completion progress rolls back because the path was not checkpointed,
+    # but analyzed records the successful save_result call.
     assert result["done"] == 0
-    assert result["analyzed"] == 0
+    assert result["analyzed"] == 1
+    assert result["session_analyzed"] == 1
     assert lib.db.last_scan()["done"] == 0
 
     monkeypatch.setattr(lib.db, "checkpoint_scan_batch", original_checkpoint)
