@@ -23,8 +23,8 @@ def _stored_result(raw: Any) -> dict:
     try:
         value = json.loads(raw or "")
     except (TypeError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _is_high_quality_profile(result: dict, row: sqlite3.Row) -> bool:
@@ -40,6 +40,7 @@ def _is_high_quality_profile(result: dict, row: sqlite3.Row) -> bool:
             and row["sample_rate"] == 44100
             and profile is not None
             and int(profile) <= 192
+            and row["spectral_profile_confidence"] == "high"
             and result.get("cutoff_stable") is True
             and type(valid) is int and type(total) is int
             and total >= 4 and valid >= 4 and valid <= total
@@ -75,8 +76,9 @@ def summarize_rows(rows) -> dict:
 
         inconclusive_total += 1
         result = _stored_result(row["result_json"])
-        if not result:
+        if result is None:
             malformed_json += 1
+            result = {}
         mode = "unknown" if row["vbr"] is None else ("vbr" if bool(row["vbr"]) else "cbr")
         reported = _bucket(row["reported_kbps"])
         profile = _bucket(row["spectral_profile_kbps"])
