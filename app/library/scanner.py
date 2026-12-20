@@ -280,7 +280,8 @@ class ScanManager:
         executor = ThreadPoolExecutor(
             max_workers=worker_count, thread_name_prefix="mp3check-analysis"
         )
-        pending_analyses = {}\n        completed_analyses = queue.Queue()
+        pending_analyses = {}
+        completed_analyses = queue.Queue()
         # Counters must describe only paths durably represented in scan_progress.
         # If a pause/cancel checkpoint fails, resume will replay the pending paths.
         durable_stats = {
