@@ -187,7 +187,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 <dialog id="settings-dialog" aria-labelledby="settings-title"><div class="settings-head"><h2 id="settings-title">Settings</h2><button id="settings-close" type="button" aria-label="Close settings">✕</button></div>
 <section class="settings-section"><h3>Appearance</h3><p>Choose how the MP3Check interface is displayed.</p><div class="settings-row"><label for="settings-theme">Color theme</label><select id="settings-theme"><option value="system">System default</option><option value="light">Light</option><option value="dark">Dark</option></select></div></section>
 <section class="settings-section"><h3>Advanced mode</h3><p>Show advanced configuration areas as they become available. Experimental analysis overrides will remain separate from the trusted default profile.</p><div class="settings-row"><label for="settings-advanced">Enable advanced mode</label><input id="settings-advanced" type="checkbox"></div><div id="settings-advanced-info" class="settings-note" hidden>Advanced analysis controls are not exposed yet. Current detection thresholds remain unchanged.</div></section>
-<section class="settings-section"><h3>Performance</h3><p>Parallel workers are not enabled in this release. The existing scan coordinator remains in control of progress, checkpoints and SQLite writes.</p><p class="muted">Worker configuration will be added only after concurrency and database safety are validated.</p></section>
+<section class="settings-section"><h3>Performance</h3><p>Choose how many files the library scanner may analyse at the same time. The scan coordinator remains the only component that updates progress, checkpoints and SQLite.</p><div class="settings-row"><label for="settings-workers">Parallel analysis workers</label><select id="settings-workers"><option value="1">1 · Sequential (default)</option><option value="2">2 workers</option><option value="3">3 workers</option><option value="4">4 workers</option></select></div><div class="settings-note">More workers can improve throughput on capable systems, but increase CPU and memory use. Changes apply to the next scan; an active scan is never reconfigured. Start with 2 and increase only if your system has headroom.</div></section>
 <section class="settings-section"><h3>Security &amp; access</h3><p>MP3Check is intended for trusted local networks.</p><div class="settings-note">Application login is not implemented in this release. Do not expose this interface or its API directly to the public internet. Use firewall rules and, where appropriate, a securely configured reverse proxy.</div></section>
 <div class="settings-footer"><button id="settings-save" type="button">Save settings</button></div></dialog><dialog id="zoom"><img alt="Spectrogram (enlarged)"></dialog><div id="toast" role="status"></div>
 </main>
@@ -198,7 +198,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $=id=>document.getElementById(id);
 async function settingsLoad(){
  const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
- const settings=await response.json();$('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;
+ const settings=await response.json();$('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);
  settingsApplyTheme(settings.theme||'system');$('settings-advanced-info').hidden=!settings.advanced_mode;
 }
 function settingsApplyTheme(theme){
@@ -213,7 +213,7 @@ $('settings-advanced').addEventListener('change',()=>{$('settings-advanced-info'
 $('settings-save').addEventListener('click',async()=>{
  const button=$('settings-save');button.disabled=true;
  try{
-  const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked})});
+  const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked,max_workers:Number($('settings-workers').value)})});
   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not save settings');
   settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;toast('Settings saved');$('settings-dialog').close();
  }catch(error){toast(error.message)}
