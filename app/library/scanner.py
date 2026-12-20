@@ -353,7 +353,7 @@ class ScanManager:
                         and after_fd.st_mtime_ns == st.st_mtime_ns
                     )
                     if not same_file or not unchanged_fd:
-                        self.db.save_error(
+                        self._measure("result_write", self.db.save_error,
                             key, st.st_size, st.st_mtime_ns, item_version,
                             "File changed during analysis; retry on next scan.", ANALYZER_REVISION,
                         )
@@ -378,13 +378,13 @@ class ScanManager:
                             self._inc("done")
                         self._inc("session_done")
                         return
-                    self.db.save_error(
+                    self._measure("result_write", self.db.save_error,
                         key, current_stat.st_size, current_stat.st_mtime_ns,
                         item_version, _message(exc), ANALYZER_REVISION,
                     )
                     self._inc("errors")
                 except Exception as exc:
-                    self.db.save_error(
+                    self._measure("result_write", self.db.save_error,
                         key, st.st_size, st.st_mtime_ns, item_version,
                         _message(exc), ANALYZER_REVISION,
                     )
@@ -464,7 +464,7 @@ class ScanManager:
                                 if exc.errno == errno.ELOOP
                                 else "Skipped non-regular file; only regular audio files can be analyzed."
                             )
-                            self.db.save_error(
+                            self._measure("result_write", self.db.save_error,
                                 key, entry_stat.st_size, entry_stat.st_mtime_ns, version, reason, ANALYZER_REVISION,
                             )
                             self._inc("errors")
@@ -477,7 +477,7 @@ class ScanManager:
 
                     st = os.fstat(fd)
                     if not stat.S_ISREG(st.st_mode):
-                        self.db.save_error(
+                        self._measure("result_write", self.db.save_error,
                             key, st.st_size, st.st_mtime_ns, version,
                             "Skipped non-regular file; only regular audio files can be analyzed.", ANALYZER_REVISION,
                         )
@@ -493,7 +493,7 @@ class ScanManager:
                                      and prev["analyzer_version"] == version and prev["error"] is None
                                      and prev["status"] != "not_analyzed")
                         if not unchanged:
-                            self.db.save_pending_lossless(key, st.st_size, st.st_mtime_ns, version)
+                            self._measure("result_write", self.db.save_pending_lossless, key, st.st_size, st.st_mtime_ns, version)
                         if not already:
                             self._inc("skipped")
                     else:
@@ -534,7 +534,7 @@ class ScanManager:
                             self._inc("done")
                         self._inc("session_done")
                         continue
-                    self.db.save_error(
+                    self._measure("result_write", self.db.save_error,
                         key, current_stat.st_size, current_stat.st_mtime_ns,
                         version, _message(exc), ANALYZER_REVISION,
                     )
