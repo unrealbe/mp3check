@@ -61,9 +61,6 @@ def _candidate_rows(connection):
           AND f.vbr IS NULL AND f.sample_rate=44100 AND f.reported_kbps=320
           AND f.spectral_profile_kbps BETWEEN 1 AND 192
           AND f.spectral_profile_confidence='high'
-          AND f.spectral_profile_confidence='high'
-          AND f.spectral_profile_confidence='high'
-          AND f.spectral_profile_confidence='high'
           AND coalesce(f.compatibility_override,0)=0 AND r.path IS NULL
           AND NOT EXISTS (
               SELECT 1 FROM reanalysis_items i
@@ -188,9 +185,6 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                       AND status='inconclusive' AND lower(coalesce(codec,''))='mp3'
                       AND vbr IS NULL AND sample_rate=44100 AND reported_kbps=320
                       AND spectral_profile_kbps BETWEEN 1 AND 192
-                      AND spectral_profile_confidence='high'
-                      AND spectral_profile_confidence='high'
-                      AND spectral_profile_confidence='high'
                       AND spectral_profile_confidence='high'
                       AND coalesce(compatibility_override,0)=0
                       AND NOT EXISTS (
