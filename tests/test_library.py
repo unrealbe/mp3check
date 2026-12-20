@@ -1944,3 +1944,33 @@ def test_performance_metrics_cover_parallel_worker_counts(tmp_path, monkeypatch,
     assert peak_active <= worker_count
     if worker_count > 1:
         assert peak_active >= 2
+
+
+def test_performance_metrics_reset_before_scan_enters_running_state(library, monkeypatch):
+    manager = library.manager
+    assert manager.status()["performance"]["wall_clock_ms"] == 0.0
+
+    # Seed a non-zero idle metric to prove start resets it before publishing
+    # the running state or launching the worker thread.
+    manager._measure("audio_analysis", lambda: None)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def held_run(*args):
+        entered.set()
+        assert release.wait(5)
+        with manager._lock:
+            manager._perf_finished_ns = time.perf_counter_ns()
+            manager._state["state"] = "paused"
+
+    monkeypatch.setattr(manager, "_run", held_run)
+    manager.start()
+    assert entered.wait(5)
+    running = manager.status()
+    assert running["state"] == "running"
+    assert running["performance"]["audio_analysis"]["calls"] == 0
+    assert running["performance"]["wall_clock_ms"] > 0
+
+    release.set()
+    manager.join(5)
+    assert manager.status()["state"] == "paused"
