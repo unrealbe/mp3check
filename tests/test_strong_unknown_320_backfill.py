@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from pathlib import Path
 
 from app.library.database import Database
@@ -49,6 +50,16 @@ def test_strong_unknown_mode_backfill_dry_run_then_apply_preserves_measurements(
     assert applied["marked_likely_transcoded"] == 1
     assert Path(applied["backup"]).is_file()
     assert applied["analyzer_revision_changed"] is False
+    backup = sqlite3.connect(applied["backup"])
+    backup.row_factory = sqlite3.Row
+    backup_row = backup.execute(
+        "SELECT status,result_json FROM files WHERE id=?", (candidate_id,)
+    ).fetchone()
+    assert backup_row["status"] == "inconclusive"
+    backup_result = json.loads(backup_row["result_json"])
+    assert backup_result["cutoff_hz"] == 16700
+    assert backup_result["spectral_profile_kbps"] == 128
+    backup.close()
 
     db = Database(db_path)
     row = db.get(candidate_id)
@@ -94,6 +105,42 @@ def test_strong_unknown_mode_backfill_refuses_running_scan(tmp_path):
         raise AssertionError("Expected active-scan protection")
     db = Database(db_path)
     file_id = db._all("SELECT id FROM files WHERE path='/music/strong.mp3'")[0]["id"]
+    assert db.get(file_id)["status"] == "inconclusive"
+    db._conn.close()
+
+
+def test_strong_unknown_mode_backfill_skips_incomplete_measurements(tmp_path):
+    db_path = tmp_path / "mp3check.db"
+    db = Database(db_path)
+    file_id = _save(db, "/music/partial.mp3", _result(
+        skipped_windows=[{"start_seconds": 20.0, "end_seconds": 40.0}]
+    ))
+    db._conn.close()
+
+    report = migrate_database(db_path, apply=True)
+    assert report["candidate_count"] == 0
+    assert report["marked_likely_transcoded"] == 0
+    db = Database(db_path)
+    assert db.get(file_id)["status"] == "inconclusive"
+    db._conn.close()
+
+
+def test_strong_unknown_mode_backfill_refuses_paused_reanalysis(tmp_path):
+    db_path = tmp_path / "mp3check.db"
+    db = Database(db_path)
+    file_id = _save(db, "/music/queued.mp3", _result())
+    db.start_reanalysis("new-version", "all", [db.get(file_id)])
+    db._conn.execute("UPDATE reanalysis_runs SET state='paused'")
+    db._conn.commit()
+    db._conn.close()
+
+    try:
+        migrate_database(db_path, apply=True)
+    except RuntimeError as exc:
+        assert "reanalysis" in str(exc)
+    else:
+        raise AssertionError("Expected paused-reanalysis protection")
+    db = Database(db_path)
     assert db.get(file_id)["status"] == "inconclusive"
     db._conn.close()
 
