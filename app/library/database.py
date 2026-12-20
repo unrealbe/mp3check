@@ -165,9 +165,16 @@ class Database:
 
     def _run(self, sql, args=()):
         with self._lock:
-            cur = self._conn.execute(sql, args)
-            self._conn.commit()
-            return cur
+            try:
+                cur = self._conn.execute(sql, args)
+                self._conn.commit()
+                return cur
+            except Exception:
+                # A failed SQLite write must not poison the shared connection
+                # for subsequent checkpoint/finalization transactions.
+                if self._conn.in_transaction:
+                    self._conn.rollback()
+                raise
 
     def outdated_count(self, version, target=None, revision=None):
         where = [
@@ -706,8 +713,8 @@ class Database:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 self._conn.execute(
-                    "UPDATE scans SET state='interrupted', finished_at=?, done=?, analyzed=?, skipped=?, errors=? WHERE id=?",
-                    (now(), stats['done'], stats['analyzed'], stats['skipped'], stats['errors'], scan_id),
+                    "UPDATE scans SET state='interrupted', finished_at=?, done=?, analyzed=?, skipped=?, errors=?, removed=? WHERE id=?",
+                    (now(), stats['done'], stats['analyzed'], stats['skipped'], stats['errors'], stats.get('removed', 0), scan_id),
                 )
                 self._conn.commit()
             except Exception:
