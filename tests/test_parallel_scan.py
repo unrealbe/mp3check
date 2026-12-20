@@ -200,3 +200,65 @@ def test_worker_count_is_snapshotted_before_scan_thread_starts(monkeypatch, tmp_
 
     assert captured == [3]
     assert library.manager.status()["state"] == "done"
+
+
+def test_coordinator_collects_completed_workers_without_waiting_for_oldest(
+    monkeypatch, tmp_path
+):
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps({"theme": "system", "advanced_mode": False, "max_workers": 3})
+    )
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    monkeypatch.delenv("MP3CHECK_SCAN_WORKERS", raising=False)
+
+    root = tmp_path / "music"
+    for index in range(6):
+        _touch(root / f"{index:02d}.mp3")
+
+    first_started = threading.Event()
+    first_finished = threading.Event()
+    later_started_before_first_finished = threading.Event()
+    started = 0
+    lock = threading.Lock()
+
+    def analyze(path):
+        nonlocal started
+        name = Path(path).name
+        with lock:
+            started += 1
+            call_number = started
+        if name == "00.mp3":
+            first_started.set()
+            time.sleep(0.25)
+            first_finished.set()
+        else:
+            if call_number >= 4 and not first_finished.is_set():
+                later_started_before_first_finished.set()
+            time.sleep(0.02)
+        return _result(path)
+
+    library = build_library(root, tmp_path / "library.db", analyze, lambda path: b"", version="test")
+    library.manager.start()
+    library.manager.join(10)
+
+    assert first_started.is_set()
+    assert library.manager.status()["state"] == "done"
+    assert later_started_before_first_finished.is_set()
+
+
+def test_environment_worker_override_is_bounded(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(
+        json.dumps({"theme": "system", "advanced_mode": False, "max_workers": 1})
+    )
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+
+    from app.library.scanner import configured_worker_count
+
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", "3")
+    assert configured_worker_count() == 3
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", "5")
+    assert configured_worker_count() == 1
+    monkeypatch.delenv("MP3CHECK_SCAN_WORKERS")
+    assert configured_worker_count() == 1
