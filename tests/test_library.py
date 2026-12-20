@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -1904,3 +1905,42 @@ def test_performance_metrics_reset_for_each_resumed_execution(library, monkeypat
     # This is the second execution's instrumentation, not a lifetime total.
     assert resumed["performance"]["inventory"]["calls"] == 1
     assert resumed["performance"]["audio_analysis"]["calls"] == 1
+
+
+@pytest.mark.parametrize("worker_count", [1, 2, 3, 4])
+def test_performance_metrics_cover_parallel_worker_counts(tmp_path, monkeypatch, worker_count):
+    monkeypatch.setenv("MP3CHECK_SCAN_WORKERS", str(worker_count))
+    root = tmp_path / "music"
+    for index in range(8):
+        touch(root / "album" / f"{index:02}.mp3")
+
+    active = 0
+    peak_active = 0
+    guard = threading.Lock()
+
+    def analyze(path):
+        nonlocal active, peak_active
+        with guard:
+            active += 1
+            peak_active = max(peak_active, active)
+        try:
+            time.sleep(0.01)
+            return fake_result(path)
+        finally:
+            with guard:
+                active -= 1
+
+    lib = build_library(root, ":memory:", analyze, lambda p: b"image", version="v1")
+    result = scan(lib)
+
+    assert result["state"] == "done"
+    metrics = result["performance"]
+    assert metrics["audio_analysis"]["calls"] == 8
+    assert metrics["result_write"]["calls"] == 8
+    assert metrics["checkpoint_lookup"]["calls"] == 8
+    assert metrics["metadata_lookup"]["calls"] == 8
+    assert metrics["inventory"]["calls"] == 1
+    assert metrics["checkpoint_write"]["calls"] == 1
+    assert peak_active <= worker_count
+    if worker_count > 1:
+        assert peak_active >= 2
