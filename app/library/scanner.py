@@ -98,7 +98,7 @@ class ScanManager:
             "audio_analysis", "result_write", "checkpoint_write",
         )
         self._perf = {name: {"calls": 0, "total_ns": 0} for name in self._performance_names}
-        self._perf_started_ns = time.perf_counter_ns()
+        self._perf_started_ns = None
         self._perf_finished_ns = None
         self._state = self._fresh("idle")
         saved = self.db.resumable_scan()
@@ -117,14 +117,14 @@ class ScanManager:
                 "errors": 0, "removed": 0, "replayed": 0, "session_analyzed": 0, "session_done": 0, "current": None, "phase": None, "error": None,
                 "started_at": None, "finished_at": None}
 
-    def _reset_performance(self):
-        with self._lock:
-            self._perf = {
-                name: {"calls": 0, "total_ns": 0}
-                for name in self._performance_names
-            }
-            self._perf_started_ns = time.perf_counter_ns()
-            self._perf_finished_ns = None
+    def _reset_performance_unlocked(self):
+        """Reset metrics while the caller holds self._lock."""
+        self._perf = {
+            name: {"calls": 0, "total_ns": 0}
+            for name in self._performance_names
+        }
+        self._perf_started_ns = time.perf_counter_ns()
+        self._perf_finished_ns = None
 
     def _measure(self, name, operation, *args, **kwargs):
         """Measure one operation without changing its return or exception semantics."""
@@ -141,7 +141,10 @@ class ScanManager:
     def status(self):
         with self._lock:
             state = dict(self._state)
-            now_ns = self._perf_finished_ns or time.perf_counter_ns()
+            started_ns = self._perf_started_ns
+            now_ns = self._perf_finished_ns
+            if now_ns is None and started_ns is not None:
+                now_ns = time.perf_counter_ns()
             state["performance"] = {
                 name: {
                     "calls": metric["calls"],
@@ -149,8 +152,9 @@ class ScanManager:
                 }
                 for name, metric in self._perf.items()
             }
-            state["performance"]["wall_clock_ms"] = round(
-                max(0, now_ns - self._perf_started_ns) / 1_000_000, 3
+            state["performance"]["wall_clock_ms"] = (
+                round(max(0, now_ns - started_ns) / 1_000_000, 3)
+                if started_ns is not None and now_ns is not None else 0.0
             )
             session_elapsed = max(0.0, time.monotonic() - self._eta_started)
             # Replay-aware traversal advances the displayed progress, but can
@@ -220,6 +224,7 @@ class ScanManager:
             self._cancel.clear()
             self._state = self._fresh("running")
             self._state.update(target=str(target), total=0, started_at=now(), mode=mode)
+            self._reset_performance_unlocked()
             self._eta_started = time.monotonic()
             self._eta_start_done = 0
             self._worker_count = configured_worker_count()
@@ -273,6 +278,7 @@ class ScanManager:
                                analyzed=saved["analyzed"] or 0, skipped=saved["skipped"] or 0,
                                errors=saved["errors"] or 0, removed=saved["removed"] or 0,
                                started_at=saved["started_at"], mode=saved.get("mode", "standard"))
+            self._reset_performance_unlocked()
             self._eta_started = time.monotonic()
             self._eta_start_done = int(saved["done"] or 0)
             self.db.resume_scan(scan_id)
@@ -311,7 +317,6 @@ class ScanManager:
             self._thread.join(timeout)
 
     def _run(self, target, scan_id, mode="standard", worker_count=1):
-        self._reset_performance()
         version = self.version or analyzer_version()
         final = "done"
         iterated = 0
