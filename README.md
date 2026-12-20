@@ -215,7 +215,7 @@ The SQLite database should be stored on a local filesystem volume rather than an
 
 ### Scan performance
 
-The Settings dialog lets you choose 1–4 parallel analysis workers for the next library scan. The default is **1 (sequential)**. Start with 2 workers and increase only if the host has spare CPU and memory. Each worker analyses a file independently; the scan coordinator remains the sole owner of progress, pause/resume/stop state, durable checkpoints and SQLite writes. Changing this setting does not affect a scan already in progress. Parallelism is bounded to four workers to avoid unbounded resource use.
+The Settings dialog lets you choose 1–4 parallel analysis workers for the next library scan. The default is **1 (sequential)**. Start with 2 workers and increase only if the host has spare CPU and memory. Each worker analyses a file independently; the scan coordinator remains the sole owner of progress, pause/resume/stop state, durable checkpoints and SQLite writes. Changing this setting does not affect a scan already in progress. Parallelism is bounded to four workers to avoid unbounded resource use. For deployments managed through environment variables, `MP3CHECK_SCAN_WORKERS` can override the Settings value (valid range: 1–4; invalid values fall back to 1).
 
 ## API
 
