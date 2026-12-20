@@ -236,7 +236,7 @@ def main():
     report = migrate_database(args.db, apply=args.apply)
     payload = json.dumps(report, indent=2)
     if args.output:
-        Path(args.output).write_text(payload + "\\n", encoding="utf-8")
+        Path(args.output).write_text(payload + "\n", encoding="utf-8")
     else:
         print(payload)
 
