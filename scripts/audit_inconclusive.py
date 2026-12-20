@@ -28,7 +28,7 @@ def _stored_result(raw: Any) -> dict:
 
 
 def _is_high_quality_profile(result: dict, row: sqlite3.Row) -> bool:
-    """Strictly identify stored high-confidence evidence; do not make a verdict."""
+    """Identify strong stored evidence without assigning a transcode verdict."""
     try:
         valid = result.get("valid_segment_count")
         total = result.get("total_segment_count")
@@ -51,14 +51,8 @@ def _is_high_quality_profile(result: dict, row: sqlite3.Row) -> bool:
 
 
 def summarize_rows(rows) -> dict:
-    """Summarize rows from files without changing or interpreting their verdict."""
+    """Aggregate an iterable in one pass; does not retain file rows."""
     status_counts = Counter()
-    inconclusive = []
-    for row in rows:
-        status_counts[_bucket(row["status"])] += 1
-        if row["status"] == "inconclusive":
-            inconclusive.append(row)
-
     by_mode = Counter()
     by_reported = Counter()
     by_profile = Counter()
@@ -69,8 +63,17 @@ def summarize_rows(rows) -> dict:
     high_quality_320 = Counter()
     malformed_json = 0
     missing_profile = 0
+    inconclusive_total = 0
+    total_rows = 0
 
-    for row in inconclusive:
+    for row in rows:
+        status = row["status"]
+        status_counts[_bucket(status)] += 1
+        total_rows += 1
+        if status != "inconclusive":
+            continue
+
+        inconclusive_total += 1
         result = _stored_result(row["result_json"])
         if not result:
             malformed_json += 1
@@ -87,18 +90,24 @@ def summarize_rows(rows) -> dict:
             missing_profile += 1
         if mode == "unknown":
             profile_unknown_mode[profile] += 1
-        for finding in result.get("findings", []):
-            if isinstance(finding, dict) and finding.get("key"):
-                finding_keys[str(finding["key"])] += 1
 
-        if row["codec"] == "mp3" and row["reported_kbps"] == 320:
-            if _is_high_quality_profile(result, row):
-                high_quality_320[mode] += 1
+        findings = result.get("findings")
+        if isinstance(findings, list):
+            for finding in findings:
+                if isinstance(finding, dict) and finding.get("key"):
+                    finding_keys[str(finding["key"])] += 1
+
+        # The calibrated profile is CBR-equivalent. Keep unknown-mode rows
+        # visible as candidates for further validation, but never include VBR.
+        if (mode != "vbr" and row["codec"] == "mp3"
+                and row["reported_kbps"] == 320
+                and _is_high_quality_profile(result, row)):
+            high_quality_320[mode] += 1
 
     return {
-        "total_indexed_rows": sum(status_counts.values()),
+        "total_indexed_rows": total_rows,
         "status_counts": dict(sorted(status_counts.items())),
-        "inconclusive_total": len(inconclusive),
+        "inconclusive_total": inconclusive_total,
         "inconclusive_by_encoding_mode": dict(sorted(by_mode.items())),
         "inconclusive_by_reported_kbps": dict(sorted(by_reported.items())),
         "inconclusive_by_spectral_profile_kbps": dict(sorted(by_profile.items())),
@@ -118,7 +127,8 @@ def summarize_rows(rows) -> dict:
         "interpretation": (
             "Audit only: counts describe stored evidence and do not change any verdict. "
             "A CBR-equivalent spectral profile is not a recovered source bitrate. "
-            "Unknown-mode and VBR rows must not inherit CBR transcode rules without validation."
+            "VBR rows are excluded from the CBR-equivalent candidate count; unknown-mode "
+            "rows remain visible for further validation, not as confirmed transcodes."
         ),
     }
 
@@ -139,15 +149,15 @@ def audit_database(db_path: str | Path) -> dict:
         missing = required - columns
         if missing:
             raise RuntimeError("Database schema is missing: " + ", ".join(sorted(missing)))
-        rows = connection.execute(
+        cursor = connection.execute(
             """
             SELECT status, codec, reported_kbps, vbr, sample_rate,
                    spectral_profile_kbps, spectral_profile_confidence, result_json
             FROM files
             ORDER BY id
             """
-        ).fetchall()
-        report = summarize_rows(rows)
+        )
+        report = summarize_rows(cursor)
         report["database"] = str(path)
         report["mode"] = "read-only"
         return report
