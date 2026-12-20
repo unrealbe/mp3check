@@ -2120,7 +2120,7 @@ def test_failed_run_write_rolls_back_shared_connection(tmp_path):
     with pytest.raises(sqlite3.IntegrityError):
         db._run(
             "INSERT INTO reviews(path,size,mtime_ns,accepted_at) "
-            "VALUES(NULL,1,1,'now')"
+            "VALUES('/music/invalid.mp3',NULL,1,'now')"
         )
     assert not db._conn.in_transaction
     db.start_scan("/music", 1)
