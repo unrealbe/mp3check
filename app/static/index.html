@@ -222,7 +222,7 @@ $('settings-save').addEventListener('click',async()=>{
 settingsLoad().catch(error=>toast(error.message));
 const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
 const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
-const estimate=d=>d.spectral_profile_kbps!=null?'~'+d.spectral_profile_kbps+' kbps LAME CBR reference profile':d.estimated_kbps!=null?'~'+d.estimated_kbps+' kbps spectral indication':'not available';
+const estimate=d=>d.spectral_profile_kbps!=null?'~'+d.spectral_profile_kbps+' kbps LAME CBR reference profile':d.estimated_kbps!=null?'~'+d.estimated_kbps+' kbps spectral indication':d.cutoff_hz==null?'No reliable bitrate estimate — no cutoff detected':'No reliable bitrate estimate';
 const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s)%60)).padStart(2,'0'):'';
 
 
