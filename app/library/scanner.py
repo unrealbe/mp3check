@@ -93,6 +93,13 @@ class ScanManager:
         self._worker_count = configured_worker_count()
         self._eta_started = time.monotonic()
         self._eta_start_done = 0
+        self._performance_names = (
+            "inventory", "checkpoint_lookup", "metadata_lookup",
+            "audio_analysis", "result_write", "checkpoint_write",
+        )
+        self._perf = {name: {"calls": 0, "total_ns": 0} for name in self._performance_names}
+        self._perf_started_ns = time.perf_counter_ns()
+        self._perf_finished_ns = None
         self._state = self._fresh("idle")
         saved = self.db.resumable_scan()
         if saved:
@@ -110,9 +117,41 @@ class ScanManager:
                 "errors": 0, "removed": 0, "replayed": 0, "session_analyzed": 0, "session_done": 0, "current": None, "phase": None, "error": None,
                 "started_at": None, "finished_at": None}
 
+    def _reset_performance(self):
+        with self._lock:
+            self._perf = {
+                name: {"calls": 0, "total_ns": 0}
+                for name in self._performance_names
+            }
+            self._perf_started_ns = time.perf_counter_ns()
+            self._perf_finished_ns = None
+
+    def _measure(self, name, operation, *args, **kwargs):
+        """Measure one operation without changing its return or exception semantics."""
+        started_ns = time.perf_counter_ns()
+        try:
+            return operation(*args, **kwargs)
+        finally:
+            elapsed_ns = time.perf_counter_ns() - started_ns
+            with self._lock:
+                metric = self._perf[name]
+                metric["calls"] += 1
+                metric["total_ns"] += elapsed_ns
+
     def status(self):
         with self._lock:
             state = dict(self._state)
+            now_ns = self._perf_finished_ns or time.perf_counter_ns()
+            state["performance"] = {
+                name: {
+                    "calls": metric["calls"],
+                    "total_ms": round(metric["total_ns"] / 1_000_000, 3),
+                }
+                for name, metric in self._perf.items()
+            }
+            state["performance"]["wall_clock_ms"] = round(
+                max(0, now_ns - self._perf_started_ns) / 1_000_000, 3
+            )
             session_elapsed = max(0.0, time.monotonic() - self._eta_started)
             # Replay-aware traversal advances the displayed progress, but can
             # be much cheaper than analysis. Use successful analyses for ETA so
@@ -272,6 +311,7 @@ class ScanManager:
             self._thread.join(timeout)
 
     def _run(self, target, scan_id, mode="standard", worker_count=1):
+        self._reset_performance()
         version = self.version or analyzer_version()
         final = "done"
         iterated = 0
@@ -292,7 +332,7 @@ class ScanManager:
         def flush_checkpoints(force=False):
             if pending_checkpoints and (force or len(pending_checkpoints) >= _CHECKPOINT_BATCH_SIZE):
                 stats = self.status()
-                self.db.checkpoint_scan_batch(scan_id, pending_checkpoints, stats)
+                self._measure("checkpoint_write", self.db.checkpoint_scan_batch, scan_id, pending_checkpoints, stats)
                 durable_stats.update({key: int(stats.get(key, 0) or 0) for key in durable_stats})
                 pending_checkpoints.clear()
 
@@ -320,7 +360,8 @@ class ScanManager:
                         self._inc("errors")
                     else:
                         # Only the scan coordinator writes results to SQLite.
-                        self.db.save_result(
+                        self._measure(
+                            "result_write", self.db.save_result,
                             key, st.st_size, st.st_mtime_ns, item_version, result, ANALYZER_REVISION,
                         )
                         self._inc("analyzed")
@@ -371,7 +412,7 @@ class ScanManager:
         try:
             # Count in the worker, not in the HTTP request, so the dashboard can
             # immediately expose pause/stop even for very large NAS libraries.
-            total = self._count_files(target, mode)
+            total = self._measure("inventory", self._count_files, target, mode)
             self._set(total=total)
             self.db.update_scan_total(scan_id, total)
             if self._cancel.is_set():
@@ -391,7 +432,7 @@ class ScanManager:
                     break
                 iterated += 1
                 key = str(path)
-                already = self.db.is_processed(scan_id, key)
+                already = self._measure("checkpoint_lookup", self.db.is_processed, scan_id, key)
                 self._set(
                     current=str(path.relative_to(self.root.resolve()))
                     if self.root.resolve() in path.parents else path.name,
@@ -446,7 +487,7 @@ class ScanManager:
                         self._inc("session_done")
                         checkpoint(key)
                         continue
-                    prev = self.db.stamp(key)
+                    prev = self._measure("metadata_lookup", self.db.stamp, key)
                     if mode == "standard" and path.suffix.lower() in LOSSLESS_EXT:
                         unchanged = (prev and prev["size"] == st.st_size and prev["mtime_ns"] == st.st_mtime_ns
                                      and prev["analyzer_version"] == version and prev["error"] is None
@@ -471,7 +512,7 @@ class ScanManager:
                             if getattr(self.analyze_fn, "supports_open_fd", False)
                             else key
                         )
-                        future = executor.submit(self.analyze_fn, analysis_path)
+                        future = executor.submit(self._measure, "audio_analysis", self.analyze_fn, analysis_path)
                         pending_analyses[future] = (path, key, fd, st, version, already)
                         future.add_done_callback(completed_analyses.put)
                         # The descriptor stays open until the coordinator has
@@ -574,3 +615,5 @@ class ScanManager:
             else:
                 self.db.finish_scan(scan_id, final, self.status())
             self._set(state=final, finished_at=now(), current=None)
+            with self._lock:
+                self._perf_finished_ns = time.perf_counter_ns()
