@@ -152,7 +152,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
  <details id="lib-folder-browser"><summary>Music library folders</summary><div id="lib-folders">
   <div id="lib-breadcrumb"><button type="button" data-lib-path="">Music library</button></div>
   <div id="lib-folder-actions" hidden><span class="scope" id="lib-folder-action-scope">Select a folder to enable folder-wide review actions.</span><button id="lib-bulk-transcodes" type="button" disabled>Mark all transcodes in this folder</button><button id="lib-bulk-false-positives" type="button" disabled>Mark all as not a transcode</button></div>
-  <div id="lib-review-navigation-controls" class="lib-review-queue-controls" hidden><button id="lib-prev-review-folder-nav" type="button" hidden>◀ Previous folder</button><button id="lib-next-review-folder-nav" type="button" hidden>Skip folder ▶</button><button id="lib-undo-review-decision" type="button" hidden>Undo last decision</button></div>
+  <div id="lib-review-navigation-controls" class="lib-review-queue-controls" hidden><button id="lib-prev-review-folder-nav" type="button" hidden>◀ Previous folder</button><button id="lib-next-review-folder-nav" type="button" hidden>Next folder ▶</button><button id="lib-undo-review-decision" type="button" hidden>Undo last decision</button></div>
   <div id="lib-folder-list" class="lib-folder-list"><div class="lib-empty">Folders will appear as files are indexed.</div></div>
   <div id="lib-folder-note"><span class="lib-dot green" style="display:inline-block;vertical-align:middle"></span> Green: no suspect files after a complete scan · <span class="lib-dot red" style="display:inline-block;vertical-align:middle"></span> Red: at least one likely transcode · <span class="lib-dot orange" style="display:inline-block;vertical-align:middle"></span> Orange: scan incomplete or uncertain results. Counts show indexed files only.</div>
  </div></details>
@@ -222,7 +222,7 @@ $('settings-save').addEventListener('click',async()=>{
 settingsLoad().catch(error=>toast(error.message));
 const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
 const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
-const estimate=d=>d.spectral_profile_kbps!=null?'~'+d.spectral_profile_kbps+' kbps LAME CBR reference profile':d.estimated_kbps!=null?'~'+d.estimated_kbps+' kbps spectral indication':'not available';
+const estimate=d=>d.spectral_profile_kbps!=null?'~'+d.spectral_profile_kbps+' kbps LAME CBR reference profile':d.estimated_kbps!=null?'~'+d.estimated_kbps+' kbps spectral indication':d.cutoff_hz==null?'No reliable bitrate estimate — no cutoff detected':'No reliable bitrate estimate';
 const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s)%60)).padStart(2,'0'):'';
 
 

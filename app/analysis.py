@@ -429,17 +429,52 @@ def _assess_file(info: dict, measurements: dict) -> dict:
                 else None
             )
             if profile is not None:
+                strong_320_mismatch = (
+                    claimed == 320
+                    and profile <= 192
+                    and int(measurements.get("valid_segment_count") or 0) >= MIN_VALID_SEGMENTS
+                    and int(measurements.get("total_segment_count") or 0) >= MIN_VALID_SEGMENTS
+                )
                 findings.append({
                     "key": "unknown_mode_spectral_profile",
                     "label": f"Closest LAME CBR reference profile: {profile} kbps",
-                    "level": "neutral",
+                    "level": "warning" if strong_320_mismatch else "neutral",
                     "detail": (
                         f"The stable {cutoff / 1000:.1f} kHz cliff is closest to the "
                         f"{profile} kbps LAME CBR calibration profile. The encoding mode "
                         "is unknown, so this is a reference comparison only—not a recovered "
-                        "source bitrate and not proof of a transcode."
+                        "source bitrate. Other encoders or a naturally band-limited master "
+                        "can produce a similar spectral profile."
                     ),
                 })
+                if strong_320_mismatch:
+                    findings.append({
+                        "key": "strong_spectral_profile_mismatch",
+                        "label": "Strong spectral mismatch with the reported 320 kbps",
+                        "level": "warning",
+                        "detail": (
+                            f"The file reports 320 kbps, but its stable spectrum is closest "
+                            f"to the {profile} kbps LAME CBR reference profile. This is a "
+                            "strong reason to review the file as a likely transcode. The "
+                            "encoding mode is unknown and the profile is not a recovered "
+                            "source bitrate; other encoders or a band-limited original master "
+                            "can produce a similar result. This is not confirmation."
+                        ),
+                    })
+                    return {
+                        "status": "likely_transcoded",
+                        "estimated_kbps": None,
+                        "spectral_profile_kbps": profile,
+                        "findings": findings,
+                        "explanation": (
+                            f"The file reports 320 kbps, but its stable spectral profile "
+                            f"strongly resembles the {profile} kbps LAME CBR reference. "
+                            "Encoding mode is unknown, so this is a strong spectral mismatch "
+                            "for review—not a recovered source bitrate or proof of a transcode. "
+                            "Other encoders and naturally band-limited masters can produce "
+                            "similar profiles."
+                        ),
+                    }
                 return {
                     "status": "inconclusive",
                     "estimated_kbps": None,
