@@ -165,9 +165,16 @@ class Database:
 
     def _run(self, sql, args=()):
         with self._lock:
-            cur = self._conn.execute(sql, args)
-            self._conn.commit()
-            return cur
+            try:
+                cur = self._conn.execute(sql, args)
+                self._conn.commit()
+                return cur
+            except Exception:
+                # A failed SQLite write must not poison the shared connection
+                # for subsequent checkpoint/finalization transactions.
+                if self._conn.in_transaction:
+                    self._conn.rollback()
+                raise
 
     def outdated_count(self, version, target=None, revision=None):
         where = [
@@ -672,23 +679,47 @@ class Database:
         if not paths:
             return
         with self._lock:
-            self._conn.executemany(
-                'INSERT OR IGNORE INTO scan_progress(scan_id,path) VALUES(?,?)',
-                [(scan_id, path) for path in paths],
-            )
-            self._conn.execute('UPDATE scans SET done=?, analyzed=?, skipped=?, errors=? WHERE id=?',
-                               (stats.get('done', 0), stats.get('analyzed', 0), stats.get('skipped', 0),
-                                stats.get('errors', 0), scan_id))
-            self._conn.commit()
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.executemany(
+                    'INSERT OR IGNORE INTO scan_progress(scan_id,path) VALUES(?,?)',
+                    [(scan_id, path) for path in paths],
+                )
+                self._conn.execute('UPDATE scans SET done=?, analyzed=?, skipped=?, errors=? WHERE id=?',
+                                   (stats.get('done', 0), stats.get('analyzed', 0), stats.get('skipped', 0),
+                                    stats.get('errors', 0), scan_id))
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def finish_scan(self, scan_id, state, stats):
         with self._lock:
-            self._conn.execute("UPDATE scans SET state=?, finished_at=?, total=?, done=?, analyzed=?, skipped=?, errors=?, removed=? WHERE id=?",
-                               (state, now(), stats.get('total'), stats.get('done'), stats.get('analyzed'),
-                                stats.get('skipped'), stats.get('errors'), stats.get('removed'), scan_id))
-            if state in ('done', 'cancelled', 'error'):
-                self._conn.execute('DELETE FROM scan_progress WHERE scan_id=?', (scan_id,))
-            self._conn.commit()
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute("UPDATE scans SET state=?, finished_at=?, total=?, done=?, analyzed=?, skipped=?, errors=?, removed=? WHERE id=?",
+                                   (state, now(), stats.get('total'), stats.get('done'), stats.get('analyzed'),
+                                    stats.get('skipped'), stats.get('errors'), stats.get('removed'), scan_id))
+                if state in ('done', 'cancelled', 'error'):
+                    self._conn.execute('DELETE FROM scan_progress WHERE scan_id=?', (scan_id,))
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def interrupt_scan(self, scan_id, stats):
+        """Best-effort recovery after a failed finalization, retaining checkpoints."""
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.execute(
+                    "UPDATE scans SET state='interrupted', finished_at=?, done=?, analyzed=?, skipped=?, errors=?, removed=? WHERE id=?",
+                    (now(), stats['done'], stats['analyzed'], stats['skipped'], stats['errors'], stats.get('removed', 0), scan_id),
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def last_scan(self):
         rows = self._all("SELECT * FROM scans ORDER BY id DESC LIMIT 1")

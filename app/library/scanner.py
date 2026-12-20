@@ -120,7 +120,10 @@ class ScanManager:
             session_analyzed = max(0, int(state.get("session_analyzed", 0)))
             rate = session_analyzed / session_elapsed if session_elapsed >= 2.0 and session_analyzed else 0.0
             session_done = max(0, int(state.get("session_done", 0)))
-            completed = max(0, int(state.get("done", 0)), session_done)
+            # Session traversal is only an estimate while actively scanning.
+            # After a checkpoint failure, display durable progress only.
+            completed = (max(0, int(state.get("done", 0)), session_done)
+                         if state["state"] == "running" else max(0, int(state.get("done", 0))))
             state["percent"] = round(min(100.0, completed / state["total"] * 100), 1) if state["total"] else 0.0
             state["files_per_second"] = round(rate, 3) if rate > 0 else None
             remaining = max(0, state["total"] - completed)
@@ -282,21 +285,36 @@ class ScanManager:
         )
         pending_analyses = {}
         completed_analyses = queue.Queue()
-        # Counters must describe only paths durably represented in scan_progress.
-        # If a pause/cancel checkpoint fails, resume will replay the pending paths.
+        # Completion counters track checkpointed paths; analyzed counts actual
+        # successful save_result calls, even if the later checkpoint fails.
         durable_stats = {
             key: int(self.status().get(key, 0) or 0)
-            for key in ("done", "analyzed", "skipped", "errors", "session_done")
+            for key in ("done", "skipped", "errors", "session_done")
         }
 
+        class CheckpointFailure(RuntimeError):
+            pass
+
+        checkpoint_failed = False
+
         def flush_checkpoints(force=False):
+            nonlocal checkpoint_failed
+            if checkpoint_failed:
+                return
             if pending_checkpoints and (force or len(pending_checkpoints) >= _CHECKPOINT_BATCH_SIZE):
                 stats = self.status()
-                self.db.checkpoint_scan_batch(scan_id, pending_checkpoints, stats)
+                try:
+                    self.db.checkpoint_scan_batch(scan_id, pending_checkpoints, stats)
+                except Exception as exc:
+                    checkpoint_failed = True
+                    pending_checkpoints.clear()
+                    raise CheckpointFailure(_message(exc)) from exc
                 durable_stats.update({key: int(stats.get(key, 0) or 0) for key in durable_stats})
                 pending_checkpoints.clear()
 
         def checkpoint(path):
+            if checkpoint_failed:
+                return
             pending_checkpoints.append(path)
             flush_checkpoints()
 
@@ -336,6 +354,7 @@ class ScanManager:
                             self._inc("skipped")
                             self._inc("done")
                         self._inc("session_done")
+                        checkpoint(key)
                         return
                     self.db.save_error(
                         key, current_stat.st_size, current_stat.st_mtime_ns,
@@ -416,6 +435,7 @@ class ScanManager:
                                 self._inc("skipped")
                                 self._inc("done")
                             self._inc("session_done")
+                            checkpoint(key)
                             continue
                         if exc.errno == errno.ELOOP or not stat.S_ISREG(entry_stat.st_mode):
                             reason = (
@@ -492,6 +512,7 @@ class ScanManager:
                             self._inc("skipped")
                             self._inc("done")
                         self._inc("session_done")
+                        checkpoint(key)
                         continue
                     self.db.save_error(
                         key, current_stat.st_size, current_stat.st_mtime_ns,
@@ -534,14 +555,18 @@ class ScanManager:
                     flush_checkpoints(force=True)
                     self._set(removed=self.db.remove_missing_for_scan(scan_id, str(target)))
         except Exception as exc:
-            final = "error"
+            final = "interrupted" if isinstance(exc, CheckpointFailure) else "error"
+            if isinstance(exc, CheckpointFailure):
+                self._set(**durable_stats)
             self._set(error=_message(exc))
         finally:
             drain_failed = False
             try:
                 drain_analyses()
             except Exception as exc:
-                final = "error"
+                # Once a checkpoint has failed, never finalize as terminal error:
+                # that would delete scan_progress and make the scan non-resumable.
+                final = "interrupted" if checkpoint_failed else "error"
                 drain_failed = True
                 self._set(error=_message(exc))
             # Wait until no worker can still be reading its descriptor, then
@@ -554,6 +579,10 @@ class ScanManager:
                         os.close(pending[2])
                     except OSError:
                         pass
+            # Draining in-flight workers may increment counters after a failed
+            # checkpoint. Those paths were intentionally not checkpointed.
+            if checkpoint_failed:
+                self._set(**durable_stats)
             try:
                 flush_checkpoints(force=True)
             except Exception as exc:
@@ -561,16 +590,22 @@ class ScanManager:
                 existing_error = self.status().get("error")
                 combined_error = f"{existing_error}; {checkpoint_error}" if existing_error else checkpoint_error
                 self._set(error=combined_error)
-                # A failed flush must not turn a user-requested pause/cancel into
-                # a different state. Resume will safely revisit uncheckpointed files.
-                if final in ("paused", "cancelled"):
-                    # Pending files will be replayed after resume; roll counters
-                    # back to the last successful batch so they are not counted twice.
-                    self._set(**durable_stats)
-                else:
-                    final = "error"
-            if final == "paused":
-                self.db.finish_scan(scan_id, "paused", self.status())
-            else:
+                # Never persist uncheckpointed completion counters as durable progress.
+                self._set(**durable_stats)
+                # A failed cancel checkpoint must remain resumable; a successful
+                # cancel remains terminal as before. User pauses remain pauses.
+                if final != "paused":
+                    final = "interrupted"
+            try:
                 self.db.finish_scan(scan_id, final, self.status())
+            except Exception as exc:
+                existing_error = self.status().get("error")
+                detail = f"Could not finalize scan: {_message(exc)}"
+                self._set(error=f"{existing_error}; {detail}" if existing_error else detail)
+                self._set(**durable_stats)
+                final = "interrupted"
+                try:
+                    self.db.interrupt_scan(scan_id, self.status())
+                except Exception as recovery_exc:
+                    self._set(error=f"{self.status()['error']}; could not persist recovery: {_message(recovery_exc)}")
             self._set(state=final, finished_at=now(), current=None)
