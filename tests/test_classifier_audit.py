@@ -90,3 +90,29 @@ def test_audit_consumes_rows_as_an_iterable_in_one_pass():
     assert consumed == [0, 1, 2]
     assert report["total_indexed_rows"] == 3
     assert report["inconclusive_total"] == 2
+
+
+
+def test_audit_strict_candidates_require_high_profile_confidence():
+    rows = [
+        _row(spectral_profile_confidence="high"),
+        _row(spectral_profile_confidence="medium"),
+        _row(spectral_profile_confidence="low"),
+        _row(spectral_profile_confidence="unknown"),
+        _row(spectral_profile_confidence=None),
+    ]
+    report = summarize_rows(rows)
+    assert report["inconclusive_320_kbps_mp3_high_quality_profile_le_192"] == {
+        "total": 1,
+        "by_encoding_mode": {"unknown": 1},
+    }
+
+
+def test_audit_distinguishes_valid_empty_json_from_malformed_json():
+    report = summarize_rows([
+        _row(result_json="{}"),
+        _row(result_json="{"),
+        _row(result_json=None),
+    ])
+    assert report["malformed_or_missing_result_json"] == 2
+    assert report["inconclusive_320_kbps_mp3_high_quality_profile_le_192"]["total"] == 0
