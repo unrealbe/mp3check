@@ -564,7 +564,9 @@ class ScanManager:
             try:
                 drain_analyses()
             except Exception as exc:
-                final = "error"
+                # Once a checkpoint has failed, never finalize as terminal error:
+                # that would delete scan_progress and make the scan non-resumable.
+                final = "interrupted" if checkpoint_failed else "error"
                 drain_failed = True
                 self._set(error=_message(exc))
             # Wait until no worker can still be reading its descriptor, then
