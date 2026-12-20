@@ -1,8 +1,8 @@
 """Read-only library scanner with incremental, pause/resume checkpoints."""
 import errno
 import hashlib
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+import queue
 from contextlib import contextmanager
 import os
 import stat
@@ -31,10 +31,19 @@ class ScanBusy(RuntimeError):
 
 
 def configured_worker_count():
-    """Read the bounded worker setting once when a scan is started."""
+    """Read the bounded worker setting once when a scan is started.
+
+    MP3CHECK_SCAN_WORKERS is an optional deployment-level override; otherwise
+    the persistent Settings value is used. Invalid values fail closed to one.
+    """
+    configured = os.environ.get("MP3CHECK_SCAN_WORKERS")
     try:
-        from app.settings import read_settings
-        return max(1, min(4, int(read_settings().get("max_workers", 1))))
+        if configured is not None:
+            workers = int(configured)
+        else:
+            from app.settings import read_settings
+            workers = int(read_settings().get("max_workers", 1))
+        return workers if 1 <= workers <= 4 else 1
     except Exception:
         return 1
 
@@ -271,7 +280,7 @@ class ScanManager:
         executor = ThreadPoolExecutor(
             max_workers=worker_count, thread_name_prefix="mp3check-analysis"
         )
-        pending_analyses = deque()
+        pending_analyses = {}\n        completed_analyses = queue.Queue()
         # Counters must describe only paths durably represented in scan_progress.
         # If a pause/cancel checkpoint fails, resume will replay the pending paths.
         durable_stats = {
@@ -345,9 +354,18 @@ class ScanManager:
             finally:
                 os.close(fd)
 
+        def finish_next_analysis():
+            # Futures enqueue themselves from their completion callback. This
+            # lets the coordinator commit and checkpoint in completion order,
+            # rather than blocking behind the oldest submitted (possibly slow)
+            # file and leaving completed worker slots idle.
+            future = completed_analyses.get()
+            item = pending_analyses.pop(future)
+            finish_analysis((future, *item))
+
         def drain_analyses():
             while pending_analyses:
-                finish_analysis(pending_analyses.popleft())
+                finish_next_analysis()
 
         try:
             # Count in the worker, not in the HTTP request, so the dashboard can
@@ -453,13 +471,14 @@ class ScanManager:
                             else key
                         )
                         future = executor.submit(self.analyze_fn, analysis_path)
-                        pending_analyses.append((future, path, key, fd, st, version, already))
-                        # The descriptor stays open until the main thread has
+                        pending_analyses[future] = (path, key, fd, st, version, already)
+                        future.add_done_callback(completed_analyses.put)
+                        # The descriptor stays open until the coordinator has
                         # collected the worker result and verified file identity.
                         fd = None
                         deferred_analysis = True
                         if len(pending_analyses) >= worker_count:
-                            finish_analysis(pending_analyses.popleft())
+                            finish_next_analysis()
 
                 except FileNotFoundError as exc:
                     # Distinguish a vanished input from a missing tool or other
@@ -529,9 +548,9 @@ class ScanManager:
             executor.shutdown(wait=True)
             if drain_failed:
                 while pending_analyses:
-                    pending = pending_analyses.popleft()
+                    pending = pending_analyses.pop(next(iter(pending_analyses)))
                     try:
-                        os.close(pending[3])
+                        os.close(pending[2])
                     except OSError:
                         pass
             try:
