@@ -39,3 +39,16 @@ def test_folder_view_never_hides_review_queue_files():
         r"q\.set\('exclude_review_queue',\s*'true'\)",
         source,
     )
+
+
+def test_scan_error_retry_is_reported_in_library_progress_bar():
+    source = HTML.read_text(encoding="utf-8")
+    assert "libRetryTask=null" in source
+    assert "function libRenderRetryProgress()" in source
+    assert "progress.classList.add('show')" in source
+    assert "libRetryTask={label:'Retrying '+filename,done:0,total:1}" in source
+    assert "libRetryTask={label:'Retrying failed files',done:0,total}" in source
+    assert "libRetryTask.done=attempted;libRenderRetryProgress()" in source
+    assert "progress.classList.toggle('retry-active',!!libRetryTask)" in source
+    assert "@keyframes lib-retry-indeterminate" in source
+
