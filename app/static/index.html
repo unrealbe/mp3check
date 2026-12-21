@@ -386,8 +386,9 @@ async function libLoadAlbums(){
   const flagged=Number(x.tracks)||0,total=Number(x.total_tracks)||flagged;
   const consistent=Number(x.consistent)||0,reviewed=Number(x.reviewed)||0;
   const percent=Number(x.flagged_percent)||0;
+  const coverage=Number(x.analysis_coverage_percent)||0,error=Number(x.error)||0,pending=Number(x.not_analyzed)||0;
   const style=suspect&&uncertain?'lib-album-mixed':suspect?'lib-album-suspect':'lib-album-inconclusive';
-  const context=flagged+' / '+total+' tracks need review ('+percent+'%) · '+consistent+' consistent'+(reviewed?' · '+reviewed+' already reviewed':'');
+  const context=flagged+' / '+total+' tracks need review ('+percent+'%) · '+consistent+' consistent'+(reviewed?' · '+reviewed+' already reviewed':'')+' · '+coverage+'% analysed'+(error?' · '+error+' errors':'')+(pending?' · '+pending+' pending':'');
   return '<div class="lib-album-card '+style+'"><div class="lib-album-heading"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-counts"><span class="lib-album-count">'+esc(context)+'</span><span class="lib-album-count suspect">'+suspect+' likely transcoded</span><span class="lib-album-count uncertain">'+uncertain+' inconclusive</span></span></button>'+(x.path==='.'?'':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-album-review="'+esc(x.path)+'" data-decision="indeed_transcode">All indeed transcodes</button><button type="button" class="lib-reject" data-lib-album-review="'+esc(x.path)+'" data-decision="not_a_transcode">All not a transcode</button></div>')+'</div></div>';
  }).join('');
 }
