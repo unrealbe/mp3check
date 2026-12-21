@@ -629,7 +629,11 @@ class Database:
             status = row["status"] or "unknown"
             key = status if status in ("likely_transcoded", "inconclusive", "consistent", "error") else "unknown"
             item["total"] += row["n"]
-            item[key] += row["n"]
+            # The review buckets below are mutually exclusive. Keep automatic
+            # likely/inconclusive counts limited to unresolved rows so they do
+            # not overlap with manually confirmed/rejected decisions.
+            if key not in ("likely_transcoded", "inconclusive"):
+                item[key] += row["n"]
             if row["review_decision"] == "indeed_transcode":
                 item["confirmed_transcodes"] += row["n"]
             elif row["review_decision"] == "not_a_transcode":
