@@ -2429,13 +2429,19 @@ def test_library_review_filter_includes_legacy_reviewed_rows_and_stale_reviews_a
     }
     real = rows["A/real.mp3"]
     stale = rows["A/stale-fake.mp3"]
+    real_meta = library.db._all(
+        "SELECT size,mtime_ns FROM files WHERE path=?", (real["path"],)
+    )[0]
+    stale_meta = library.db._all(
+        "SELECT size,mtime_ns FROM files WHERE path=?", (stale["path"],)
+    )[0]
     library.db._run(
         "INSERT INTO reviews(path,size,mtime_ns,accepted_at) VALUES(?,?,?,?)",
-        (real["path"], real["size"], real["mtime_ns"], "2026-12-22T00:00:00Z"),
+        (real["path"], real_meta["size"], real_meta["mtime_ns"], "2026-12-22T00:00:00Z"),
     )
     library.db._run(
         "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
-        (stale["path"], stale["size"] + 1, stale["mtime_ns"], "2026-12-22T00:00:00Z", "indeed_transcode"),
+        (stale["path"], stale_meta["size"] + 1, stale_meta["mtime_ns"], "2026-12-22T00:00:00Z", "indeed_transcode"),
     )
 
     legacy = client.get("/api/library/files", params={"review_decision": "reviewed"})
