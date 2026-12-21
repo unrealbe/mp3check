@@ -835,7 +835,7 @@ def test_folder_browser_reports_confirmed_transcodes_in_parent_folder(library, c
     after = client.get("/api/library/folders").json()["items"]
     folder = next(item for item in after if item["name"] == "A")
     assert folder["confirmed_transcodes"] == 1
-    assert folder["suspect"] == 0
+    assert folder["suspect"] == 1
 
     nested = next(
         row for row in client.get("/api/library/files").json()["items"]
@@ -848,6 +848,7 @@ def test_folder_browser_reports_confirmed_transcodes_in_parent_folder(library, c
     recursive = client.get("/api/library/folders").json()["items"]
     folder = next(item for item in recursive if item["name"] == "A")
     assert folder["confirmed_transcodes"] == 2
+    assert folder["suspect"] == 0
 
 
 def test_review_decision_can_be_changed(library, client):
@@ -2430,18 +2431,18 @@ def test_library_review_filter_includes_legacy_reviewed_rows_and_stale_reviews_a
     real = rows["A/real.mp3"]
     stale = rows["A/stale-fake.mp3"]
     real_meta = library.db._all(
-        "SELECT size,mtime_ns FROM files WHERE path=?", (real["path"],)
+        "SELECT path,size,mtime_ns FROM files WHERE id=?", (real["id"],)
     )[0]
     stale_meta = library.db._all(
-        "SELECT size,mtime_ns FROM files WHERE path=?", (stale["path"],)
+        "SELECT path,size,mtime_ns FROM files WHERE id=?", (stale["id"],)
     )[0]
     library.db._run(
         "INSERT INTO reviews(path,size,mtime_ns,accepted_at) VALUES(?,?,?,?)",
-        (real["path"], real_meta["size"], real_meta["mtime_ns"], "2026-12-22T00:00:00Z"),
+        (real_meta["path"], real_meta["size"], real_meta["mtime_ns"], "2026-12-22T00:00:00Z"),
     )
     library.db._run(
         "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
-        (stale["path"], stale_meta["size"] + 1, stale_meta["mtime_ns"], "2026-12-22T00:00:00Z", "indeed_transcode"),
+        (stale_meta["path"], stale_meta["size"] + 1, stale_meta["mtime_ns"], "2026-12-22T00:00:00Z", "indeed_transcode"),
     )
 
     legacy = client.get("/api/library/files", params={"review_decision": "reviewed"})
