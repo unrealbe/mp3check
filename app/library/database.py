@@ -543,7 +543,7 @@ class Database:
         )
         return {row["bucket"]: row["n"] for row in rows}
 
-    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None, exclude_review_queue=False):
+    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None, exclude_review_queue=False, review_decision=None):
         where, args = [], []
         if exclude_review_queue:
             where.append("""NOT (status IN ('likely_transcoded', 'inconclusive')
@@ -556,6 +556,17 @@ class Database:
         if status:
             where.append("status = ?")
             args.append(status)
+        if review_decision in ("indeed_transcode", "not_a_transcode"):
+            where.append(
+                "EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path "
+                "AND r.size=files.size AND r.mtime_ns=files.mtime_ns AND r.decision=?)"
+            )
+            args.append(review_decision)
+        elif review_decision == "unreviewed":
+            where.append(
+                "NOT EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path "
+                "AND r.size=files.size AND r.mtime_ns=files.mtime_ns)"
+            )
         if prefix is not None:
             where.append("path >= ? AND path < ? AND instr(substr(path, ?), '/') = 0")
             args.extend((prefix, prefix + "\uffff", len(prefix) + 1))
