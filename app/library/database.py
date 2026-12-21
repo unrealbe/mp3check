@@ -544,6 +544,7 @@ class Database:
                 "reviews.decision AS review_decision, COUNT(*) AS n "
                 "FROM albums JOIN files ON files.path >= albums.lower_bound "
                 "AND files.path < albums.upper_bound "
+                "AND instr(substr(files.path, length(albums.lower_bound) + 1), '/') = 0 "
                 "LEFT JOIN reviews ON reviews.path=files.path "
                 "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                 "WHERE lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
