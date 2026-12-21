@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.env
+.DS_Store
+
+# Local test material and results (never commit audio or databases)
+/test_runs/
+/test_runs_extra/
+/test_results/
+/testset/
+/data/
+/library_report.txt
