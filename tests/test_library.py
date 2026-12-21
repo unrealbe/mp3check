@@ -2467,3 +2467,23 @@ def test_album_review_queue_sorts_by_unrounded_flagged_ratio(tmp_path):
     queued = db.albums_needing_review(str(root))
     assert [item["name"] for item in queued] == ["Higher", "Lower"]
 
+
+
+
+def test_album_review_context_does_not_count_nested_disc_tracks_twice(library, client):
+    touch(library.root / "Album" / "fake.mp3")
+    touch(library.root / "Album" / "consistent.mp3")
+    touch(library.root / "Album" / "Disc 1" / "nested_fake.mp3")
+    touch(library.root / "Album" / "Disc 1" / "nested_consistent.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+
+    albums = {
+        item["path"]: item
+        for item in library.db.albums_needing_review(str(library.root))
+    }
+
+    album = albums["Album"]
+    disc = albums["Album/Disc 1"]
+    assert (album["tracks"], album["total_tracks"], album["consistent"]) == (1, 2, 1)
+    assert (disc["tracks"], disc["total_tracks"], disc["consistent"]) == (1, 2, 1)
