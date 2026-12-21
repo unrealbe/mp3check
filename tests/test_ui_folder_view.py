@@ -36,6 +36,6 @@ def test_folder_view_never_hides_review_queue_files():
 
     assert re.search(
         r"if\s*\(\s*libExcludesReviewQueue\(includeReviewQueue,\s*libFolderPath(?:,\s*\$\('lib-review-filter'\)\.value)?\)\s*\)\s*"
-        r"q\.set\('exclude_review_queue',\s*'true'')",
+        r"q\.set\('exclude_review_queue',\s*'true'\)",
         source,
     )
