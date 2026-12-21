@@ -352,14 +352,14 @@ async function libLoadEacLogs(){
  $('lib-eac-content').innerHTML=d.logs.map(log=>'<section class="lib-eac-log"><strong>'+esc(log.filename)+'</strong><p>'+log.accurately_ripped+' accurately ripped · '+log.not_fully_looked_up+' not fully looked up · '+(log.not_verified||0)+' not verified · '+(log.not_found||0)+' not found · '+log.copy_ok+'/'+log.track_count+' Copy OK · '+log.matching_test_copy_crc+'/'+log.track_count+' matching CRCs · '+log.track_quality_100+'/'+log.track_count+' at 100% quality · '+(log.no_errors_reported?'no errors reported':'errors not explicitly ruled out')+'</p><p class="muted">'+esc(log.interpretation)+'</p><details><summary>Track-by-track results</summary><ul>'+log.tracks.map(t=>'<li>Track '+t.track+': '+(t.accurate_rip===true?'AccurateRip match (confidence '+t.accuraterip_confidence+')':t.accurate_rip===false&&t.accuraterip_confidence!==null?'Not verified by AccurateRip (confidence '+t.accuraterip_confidence+')':t.accuraterip_lookup==='not_fully_looked_up'?'Not fully looked up by AccurateRip':t.accuraterip_lookup==='not_found'?'Not found in AccurateRip database':'No AccurateRip result reported')+' · '+(t.copy_ok?'Copy OK':'Copy status not reported')+' · CRC '+(t.crc_match===true?'matches':t.crc_match===false?'differs':'not compared')+' · quality '+(t.track_quality===null?'—':t.track_quality+'%')+'</li>').join('')+'</ul></details></section>').join('');
 }
 // The review queue is hidden only from the library-wide list, never from a selected folder.
-const libExcludesReviewQueue=(includeReviewQueue,folderPath)=>!includeReviewQueue&&!folderPath&&!$('lib-review-filter').value;
+const libExcludesReviewQueue=(includeReviewQueue,folderPath,reviewFilter='')=>!includeReviewQueue&&!folderPath&&!reviewFilter;
 async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  libIncludeReviewQueue=includeReviewQueue;
  // A selected folder always exposes its file list, including during live refreshes.
  if(libFolderPath)$('lib-results').open=true;
  try{await libLoadEacLogs()}catch(err){libShowError(err)}
  const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
-  if(libExcludesReviewQueue(includeReviewQueue,libFolderPath))q.set('exclude_review_queue','true');
+  if(libExcludesReviewQueue(includeReviewQueue,libFolderPath,$('lib-review-filter').value))q.set('exclude_review_queue','true');
  if(libFolderPath)q.set('path',libFolderPath);
  if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
  if($('lib-status').value)q.set('status',$('lib-status').value);
