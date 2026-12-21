@@ -473,7 +473,7 @@ def make_router(get_library):
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, row) for row in rows]}
 
     @router.get("/files")
-    def files(status: str | None = None, q: str | None = None, path: str | None = None, review_decision: Literal["indeed_transcode", "not_a_transcode", "unreviewed"] | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
+    def files(status: str | None = None, q: str | None = None, path: str | None = None, review_decision: Literal["indeed_transcode", "not_a_transcode", "reviewed", "unreviewed"] | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), exclude_review_queue: bool = False):
         lib = get_library()
         prefix = None
