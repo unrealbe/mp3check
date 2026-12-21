@@ -2479,7 +2479,7 @@ def test_album_review_context_does_not_count_nested_disc_tracks_twice(library, c
     library.manager.join(10)
 
     albums = {
-        item["path"]: item
+        Path(item["path"]).relative_to(library.root).as_posix(): item
         for item in library.db.albums_needing_review(str(library.root))
     }
 
