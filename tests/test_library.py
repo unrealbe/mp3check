@@ -729,8 +729,10 @@ def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(lib
 
 
 def test_folder_bulk_review_path_range_excludes_sibling_prefix_folders(library, client):
-    touch(library.root / "Album" / "track.mp3")
-    touch(library.root / "Album Deluxe" / "bonus.mp3")
+    # Both files must be classified as review candidates for the bulk action
+    # to exercise the path-range selection rather than fixture filtering.
+    touch(library.root / "Album" / "track_fake.mp3")
+    touch(library.root / "Album Deluxe" / "bonus_fake.mp3")
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
 
