@@ -525,7 +525,7 @@ class Database:
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
             "AND COALESCE(files.compatibility_override, 0)=0 "
             "ORDER BY files.path COLLATE NOCASE",
-            (prefix, prefix + "\\uffff"),
+            (prefix, prefix + "\uffff"),
         )
         albums = {}
         for row in rows:
