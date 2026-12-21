@@ -199,6 +199,38 @@ docker exec -it <mp3check-container-name> python /srv/scripts/backfill_legacy_32
 
 The script creates a SQLite-consistent backup before writing. It is idempotent and only sets the separate compatibility marker on stale, unreviewed, explicitly CBR 44.1 kHz MP3 results that pass the current compatibility assessment and sampling-coverage requirements. VBR, unknown-mode, manually reviewed, incomplete, unsafe long-track samples, and non-MP3 results are left untouched. The database is the only thing modified; audio files are never opened or changed. The backup is retained alongside the database.
 
+## One-time strong 320 kbps mismatch backfill
+
+A separate maintenance script is available for existing **Inconclusive** results that meet a narrow, high-confidence mismatch rule: MP3, reported 320 kbps, 44.1 kHz, unknown encoding mode, and a stored spectral profile of 192 kbps or lower. The script re-runs the assessment using the measurements already saved in the database and promotes qualifying rows to **Likely transcoded**.
+
+This is a stronger warning for manual investigation—not proof that a file was transcoded and not a recovered source-bitrate estimate. Unknown encoding mode means the file cannot be matched confidently to the calibrated LAME CBR profile. Other encoders, mastering choices and naturally band-limited source material can produce similar spectra. Review the resulting files before making a manual decision.
+
+The backfill:
+- Only considers existing inconclusive MP3 results with high-confidence spectral profiles and complete, usable stored measurements.
+- Skips VBR, manually reviewed files, compatibility-overridden files, incomplete/interrupted measurements and files with pending reanalysis.
+- Does not open or decode audio files, change the analyzer revision, or trigger a new audio analysis.
+- Defaults to a read-only dry-run. Applying changes creates a SQLite-consistent database backup first and refuses to run while a scan or reanalysis is running, paused or interrupted.
+
+Run it only after the library scan and any reanalysis have fully completed. Open a terminal in the MP3Check container and first generate a dry-run report:
+
+```bash
+python /srv/scripts/backfill_strong_unknown_320.py \
+  --db /data/mp3check.db \
+  --output /data/strong-unknown-320-dry-run.json
+```
+
+Inspect the candidate count, skipped rows and sample paths in the JSON report. The dry-run opens the database read-only and makes no classification changes.
+
+Only after reviewing the report, apply the backfill:
+
+```bash
+python /srv/scripts/backfill_strong_unknown_320.py \
+  --db /data/mp3check.db \
+  --apply
+```
+
+The script creates a timestamped backup beside the database before updating qualifying rows in a transaction. The resulting **Likely transcoded** entries remain candidates for human review; they are not automatically marked as confirmed transcodes. This maintenance operation is intentionally separate from normal scanning and application startup.
+
 ## Library scanning and data safety
 
 The scanner is designed for large collections:
