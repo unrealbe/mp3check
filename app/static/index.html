@@ -165,6 +165,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
    <div class="lib-controls lib-results-controls">
     <input id="lib-search" type="search" placeholder="Search file path…" aria-label="Search library paths">
     <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option><option value="not_analyzed">Lossless · pending analysis</option></select>
+    <select id="lib-review-filter" aria-label="Filter by manual review"><option value="">All review decisions</option><option value="indeed_transcode">Confirmed transcodes</option><option value="not_a_transcode">Reviewed · not a transcode</option><option value="unreviewed">Not manually reviewed</option></select>
     <select id="lib-sort" aria-label="Sort library"><option value="path">Path</option><option value="suspicion">Most suspicious</option><option value="reported_kbps">Reported bitrate</option><option value="estimated_kbps">Spectral profile indication</option></select>
    </div>
    <div class="lib-table-wrap"><table id="lib-table"><thead><tr><th>File path</th><th>Reported</th><th>MP3Check indication</th><th>Codec</th><th></th></tr></thead><tbody id="lib-rows"><tr><td class="lib-empty" colspan="5">No indexed files yet.</td></tr></tbody></table></div>
@@ -351,7 +352,7 @@ async function libLoadEacLogs(){
  $('lib-eac-content').innerHTML=d.logs.map(log=>'<section class="lib-eac-log"><strong>'+esc(log.filename)+'</strong><p>'+log.accurately_ripped+' accurately ripped · '+log.not_fully_looked_up+' not fully looked up · '+(log.not_verified||0)+' not verified · '+(log.not_found||0)+' not found · '+log.copy_ok+'/'+log.track_count+' Copy OK · '+log.matching_test_copy_crc+'/'+log.track_count+' matching CRCs · '+log.track_quality_100+'/'+log.track_count+' at 100% quality · '+(log.no_errors_reported?'no errors reported':'errors not explicitly ruled out')+'</p><p class="muted">'+esc(log.interpretation)+'</p><details><summary>Track-by-track results</summary><ul>'+log.tracks.map(t=>'<li>Track '+t.track+': '+(t.accurate_rip===true?'AccurateRip match (confidence '+t.accuraterip_confidence+')':t.accurate_rip===false&&t.accuraterip_confidence!==null?'Not verified by AccurateRip (confidence '+t.accuraterip_confidence+')':t.accuraterip_lookup==='not_fully_looked_up'?'Not fully looked up by AccurateRip':t.accuraterip_lookup==='not_found'?'Not found in AccurateRip database':'No AccurateRip result reported')+' · '+(t.copy_ok?'Copy OK':'Copy status not reported')+' · CRC '+(t.crc_match===true?'matches':t.crc_match===false?'differs':'not compared')+' · quality '+(t.track_quality===null?'—':t.track_quality+'%')+'</li>').join('')+'</ul></details></section>').join('');
 }
 // The review queue is hidden only from the library-wide list, never from a selected folder.
-const libExcludesReviewQueue=(includeReviewQueue,folderPath)=>!includeReviewQueue&&!folderPath;
+const libExcludesReviewQueue=(includeReviewQueue,folderPath)=>!includeReviewQueue&&!folderPath&&!$('lib-review-filter').value;
 async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  libIncludeReviewQueue=includeReviewQueue;
  // A selected folder always exposes its file list, including during live refreshes.
@@ -362,6 +363,7 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  if(libFolderPath)q.set('path',libFolderPath);
  if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
  if($('lib-status').value)q.set('status',$('lib-status').value);
+ if($('lib-review-filter').value)q.set('review_decision',$('lib-review-filter').value);
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
  const rows=$('lib-rows');
  // Preserve every expanded analysis row across live table refreshes.
@@ -488,7 +490,7 @@ async function libLoadFolders(){
  $('lib-bulk-false-positives').disabled=!scoped||libReviewActionBusy;
  const list=$('lib-folder-list');
  if(!d.items.length){list.innerHTML='<div class="lib-empty">No indexed subfolders here yet.</div>';return}
- list.innerHTML=d.items.map(x=>'<button type="button" class="lib-folder" data-lib-path="'+esc(x.path)+'"><span class="lib-dot '+esc(x.assessment)+'"></span><span class="lib-folder-name">'+esc(x.name)+'</span><span class="lib-folder-meta">'+Number(x.total)+' indexed · '+Number(x.suspect)+' suspect · '+Number(x.confirmed_transcodes)+' transcodes'+(Number(x.outdated_suspect)?'<span class="lib-folder-stale">'+Number(x.outdated_suspect)+' outdated suspect results</span>':'')+'</span></button>').join('');
+ list.innerHTML=d.items.map(x=>'<button type="button" class="lib-folder" data-lib-path="'+esc(x.path)+'"><span class="lib-dot '+esc(x.assessment)+'"></span><span class="lib-folder-name">'+esc(x.name)+'</span><span class="lib-folder-meta">'+Number(x.total)+' indexed · '+Number(x.confirmed_transcodes)+' confirmed · '+Number(x.suspect)+' likely · '+Number(x.inconclusive)+' inconclusive'+(Number(x.outdated_suspect)?'<span class="lib-folder-stale">'+Number(x.outdated_suspect)+' outdated suspect results</span>':'')+'</span></button>').join('');
 }
 async function libRefresh(){
  try{await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles();if($('lib-verified').open)await libLoadVerifiedTranscodes()}catch(e){libShowError(e)}
@@ -577,6 +579,7 @@ $('lib-prev').onclick=()=>{libOffset=Math.max(0,libOffset-LIB_PAGE_SIZE);libLoad
 $('lib-next').onclick=()=>{libOffset+=LIB_PAGE_SIZE;libLoadFiles().catch(libShowError)};
 $('lib-search').oninput=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
 $('lib-status').onchange=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
+$('lib-review-filter').onchange=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
 $('lib-sort').onchange=()=>{libOffset=0;libLoadFiles().catch(libShowError)};
 $('lib-rows').addEventListener('click',async e=>{
  const a=e.target.closest('[data-lib-review-file]'),u=e.target.closest('[data-lib-reset-review]');if(a||u){const id=Number((a||u).dataset[a?'libReviewFile':'libResetReview']),controls=(a||u).closest('td').querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{await libRequest('/api/library/files/'+id+(a?'/accept':'/review'),{method:a?'POST':'DELETE',...(a?{headers:{'content-type':'application/json'},body:JSON.stringify({decision:a.dataset.decision})}:{})});await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath)}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}return}
