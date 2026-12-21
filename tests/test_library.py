@@ -2398,3 +2398,72 @@ def test_album_review_queue_does_not_count_reviewed_tracks_as_unresolved(tmp_pat
     )[0]["id"]
     assert db.accept_file(suspect_id, "not_a_transcode") is True
     assert db.albums_needing_review(str(root)) == []
+
+
+def test_album_review_queue_keeps_partly_reviewed_album_and_counts_full_denominator(tmp_path):
+    db = Database(":memory:")
+    root = tmp_path / "music"
+    album = root / "Album"
+    for index, status in enumerate(["likely_transcoded", "inconclusive"]):
+        db._run(
+            "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr) "
+            "VALUES(?,?,?,?,?,?,0)",
+            (str(album / f"{index:02}.mp3"), 100, 1, "v1", status, "mp3"),
+        )
+    reviewed_id = db._all(
+        "SELECT id FROM files WHERE path=?", (str(album / "00.mp3"),)
+    )[0]["id"]
+    assert db.accept_file(reviewed_id, "not_a_transcode") is True
+    queued = db.albums_needing_review(str(root))
+    assert len(queued) == 1
+    item = queued[0]
+    assert item["tracks"] == 1
+    assert item["total_tracks"] == 2
+    assert item["reviewed"] == 1
+    assert item["flagged_percent"] == 50.0
+
+
+def test_album_review_queue_counts_failed_and_pending_files_in_denominator(tmp_path):
+    db = Database(":memory:")
+    root = tmp_path / "music"
+    album = root / "Album"
+    for index, status in enumerate(["likely_transcoded", "error", "not_analyzed", "consistent"]):
+        db._run(
+            "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr) "
+            "VALUES(?,?,?,?,?,?,0)",
+            (str(album / f"{index:02}.mp3"), 100, 1, "v1", status, "mp3", 0),
+        )
+    item = db.albums_needing_review(str(root))[0]
+    assert item["tracks"] == 1 and item["total_tracks"] == 4
+    assert item["error"] == 1 and item["not_analyzed"] == 1
+    assert item["analysis_coverage_percent"] == 50.0
+
+
+def test_album_review_queue_includes_paths_with_unicode_above_bmp(tmp_path):
+    db = Database(":memory:")
+    root = tmp_path / "music"
+    album = root / "🎵 Album"
+    db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr) "
+        "VALUES(?,?,?,?,?,?,0)",
+        (str(album / "track.mp3"), 100, 1, "v1", "likely_transcoded", "mp3", 0),
+    )
+    queued = db.albums_needing_review(str(root))
+    assert len(queued) == 1 and queued[0]["name"] == "🎵 Album"
+
+
+def test_album_review_queue_sorts_by_unrounded_flagged_ratio(tmp_path):
+    db = Database(":memory:")
+    root = tmp_path / "music"
+    for name, flagged, total in [("Lower", 43, 93), ("Higher", 37, 80)]:
+        album = root / name
+        for index in range(total):
+            status = "likely_transcoded" if index < flagged else "consistent"
+            db._run(
+                "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr) "
+                "VALUES(?,?,?,?,?,?,0)",
+                (str(album / f"{index:03}.mp3"), 100, 1, "v1", status, "mp3", 0),
+            )
+    queued = db.albums_needing_review(str(root))
+    assert [item["name"] for item in queued] == ["Higher", "Lower"]
+
