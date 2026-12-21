@@ -2431,7 +2431,7 @@ def test_album_review_queue_counts_failed_and_pending_files_in_denominator(tmp_p
         db._run(
             "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr) "
             "VALUES(?,?,?,?,?,?,0)",
-            (str(album / f"{index:02}.mp3"), 100, 1, "v1", status, "mp3", 0),
+            (str(album / f"{index:02}.mp3"), 100, 1, "v1", status, "mp3"),
         )
     item = db.albums_needing_review(str(root))[0]
     assert item["tracks"] == 1 and item["total_tracks"] == 4
@@ -2446,7 +2446,7 @@ def test_album_review_queue_includes_paths_with_unicode_above_bmp(tmp_path):
     db._run(
         "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr) "
         "VALUES(?,?,?,?,?,?,0)",
-        (str(album / "track.mp3"), 100, 1, "v1", "likely_transcoded", "mp3", 0),
+        (str(album / "track.mp3"), 100, 1, "v1", "likely_transcoded", "mp3"),
     )
     queued = db.albums_needing_review(str(root))
     assert len(queued) == 1 and queued[0]["name"] == "🎵 Album"
@@ -2462,7 +2462,7 @@ def test_album_review_queue_sorts_by_unrounded_flagged_ratio(tmp_path):
             db._run(
                 "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr) "
                 "VALUES(?,?,?,?,?,?,0)",
-                (str(album / f"{index:03}.mp3"), 100, 1, "v1", status, "mp3", 0),
+                (str(album / f"{index:03}.mp3"), 100, 1, "v1", status, "mp3"),
             )
     queued = db.albums_needing_review(str(root))
     assert [item["name"] for item in queued] == ["Higher", "Lower"]
