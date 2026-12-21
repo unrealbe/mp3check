@@ -390,7 +390,7 @@ async function libLoadAlbums(){
  }).join('');
 }
 async function libOpenReviewFolder(path){
- libIncludeReviewQueue=true;libFolderPath=path;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
+ libIncludeReviewQueue=true;libFolderPath=path;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-review-filter').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
  await libLoadFolders();await libLoadFiles(true);await libLoadReanalysis();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'});
 }
 function libSetReviewActionBusy(busy){
@@ -408,7 +408,7 @@ function libUpdateReviewNav(){
 }
 function libRememberFolder(path){if(path&&libReviewHistory[libReviewHistory.length-1]!==path){libReviewHistory.push(path);if(libReviewHistory.length>50)libReviewHistory.shift()}}
 async function libOpenPlainFolder(path){
- libIncludeReviewQueue=false;libFolderPath=path;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
+ libIncludeReviewQueue=false;libFolderPath=path;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-review-filter').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;
  await libLoadFolders();await libLoadFiles();await libLoadReanalysis();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'});
 }
 // oldQueue is the queue as it was before the decision, so the next folder is the one that followed the current one.
@@ -490,7 +490,7 @@ async function libLoadFolders(){
  $('lib-bulk-false-positives').disabled=!scoped||libReviewActionBusy;
  const list=$('lib-folder-list');
  if(!d.items.length){list.innerHTML='<div class="lib-empty">No indexed subfolders here yet.</div>';return}
- list.innerHTML=d.items.map(x=>'<button type="button" class="lib-folder" data-lib-path="'+esc(x.path)+'"><span class="lib-dot '+esc(x.assessment)+'"></span><span class="lib-folder-name">'+esc(x.name)+'</span><span class="lib-folder-meta">'+Number(x.total)+' indexed · '+Number(x.confirmed_transcodes)+' confirmed · '+Number(x.suspect)+' likely · '+Number(x.inconclusive)+' inconclusive'+(Number(x.outdated_suspect)?'<span class="lib-folder-stale">'+Number(x.outdated_suspect)+' outdated suspect results</span>':'')+'</span></button>').join('');
+ list.innerHTML=d.items.map(x=>'<button type="button" class="lib-folder" data-lib-path="'+esc(x.path)+'"><span class="lib-dot '+esc(x.assessment)+'"></span><span class="lib-folder-name">'+esc(x.name)+'</span><span class="lib-folder-meta">'+Number(x.total)+' indexed · '+Number(x.confirmed_transcodes)+' confirmed · '+Number(x.likely_transcoded)+' likely · '+Number(x.inconclusive)+' inconclusive'+(Number(x.reviewed_false_positives)?' · '+Number(x.reviewed_false_positives)+' reviewed false positives':'')+(Number(x.outdated_suspect)?'<span class="lib-folder-stale">'+Number(x.outdated_suspect)+' outdated suspect results</span>':'')+'</span></button>').join('');
 }
 async function libRefresh(){
  try{await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles();if($('lib-verified').open)await libLoadVerifiedTranscodes()}catch(e){libShowError(e)}
@@ -527,7 +527,7 @@ $('lib-reanalysis-resume').onclick=async()=>{try{await libRequest('/api/library/
 $('lib-reanalysis-stop').onclick=async()=>{try{await libRequest('/api/library/reanalysis/stop',{method:'POST'});await libLoadReanalysis()}catch(e){libShowError(e)}};
 $('lib-retry-all-errors').onclick=libRetryAllErrors;
 $('lib-start').onclick=libStartScan;$('lib-lossless').onclick=libStartLosslessScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
-$('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
+$('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-next-review-folder-nav').onclick=()=>libAdvanceReviewQueue(true).catch(libShowError);
 $('lib-prev-review-folder-nav').onclick=()=>libPreviousReviewFolder().catch(libShowError);
 $('lib-undo-review-decision').onclick=()=>libUndoLastDecision();
@@ -550,7 +550,7 @@ $('lib-folder-actions').addEventListener('click',async e=>{
  }catch(err){libShowError(err)}
  finally{libSetReviewActionBusy(false)}
 });
-$('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
+$('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
  const review=e.target.closest('[data-lib-album-review]');
  if(review){
@@ -566,13 +566,13 @@ $('lib-album-list').addEventListener('click',async e=>{
   return;
  }
  const b=e.target.closest('[data-lib-album-path]');if(!b)return;
- const nextPath=b.dataset.libAlbumPath||'';if(nextPath!==libFolderPath)libRememberFolder(libFolderPath);libFolderPath=nextPath;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;libUpdateReviewNav();
+ const nextPath=b.dataset.libAlbumPath||'';if(nextPath!==libFolderPath)libRememberFolder(libFolderPath);libFolderPath=nextPath;libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-review-filter').value='';$('lib-albums').open=false;$('lib-folder-browser').open=true;libUpdateReviewNav();
  try{await libLoadFolders();await libLoadFiles(true);$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}
 });
 $('lib-verified').addEventListener('toggle',()=>{if($('lib-verified').open)libLoadVerifiedTranscodes().catch(libShowError)});
 $('lib-verified-list').addEventListener('click',async e=>{
  const b=e.target.closest('[data-lib-open-folder]');if(!b)return;
- libIncludeReviewQueue=false;libFolderPath=b.dataset.libOpenFolder||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-folder-browser').open=true;
+ libIncludeReviewQueue=false;libFolderPath=b.dataset.libOpenFolder||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-review-filter').value='';$('lib-folder-browser').open=true;
  try{await libLoadFolders();await libLoadFiles();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}
 });
 $('lib-prev').onclick=()=>{libOffset=Math.max(0,libOffset-LIB_PAGE_SIZE);libLoadFiles().catch(libShowError)};
