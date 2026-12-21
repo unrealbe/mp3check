@@ -79,6 +79,14 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _folder_path_bounds(folder):
+    """Return an indexable half-open path range for a folder and its descendants."""
+    prefix = folder.rstrip("/") + "/"
+    # '/' is ASCII 47, so '0' is the next character. Every descendant path
+    # beginning with prefix sorts below this upper bound using SQLite BINARY order.
+    return prefix, prefix[:-1] + "0"
+
+
 class Database:
     def __init__(self, path):
         if str(path) != ":memory:":
@@ -376,20 +384,20 @@ class Database:
 
     def accept_folder(self, folder, decision):
         if decision not in ("indeed_transcode", "not_a_transcode"): return 0
-        prefix = folder.rstrip("/") + "/"
+        prefix, upper = _folder_path_bounds(folder)
         # Select eligible rows and persist decisions atomically with respect to
         # concurrent reanalysis updates to codec/VBR metadata.
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 rows = self._conn.execute(
-                    "SELECT path,size,mtime_ns FROM files WHERE substr(path,1,?) = ? "
+                    "SELECT path,size,mtime_ns FROM files WHERE path >= ? AND path < ? "
                     "AND status IN ('likely_transcoded','inconclusive') "
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1) "
                     "AND COALESCE(compatibility_override,0)=0",
-                    (len(prefix),prefix),
+                    (prefix,upper),
                 ).fetchall()
                 accepted_at = now()
                 self._conn.executemany(
@@ -405,7 +413,7 @@ class Database:
 
     def accept_folder_transcodes(self, folder):
         """Mark all unreviewed possible-transcode files in this folder tree as confirmed transcodes."""
-        prefix = folder.rstrip("/") + "/"
+        prefix, upper = _folder_path_bounds(folder)
         # Keep selection and writes in one immediate transaction. This prevents a
         # concurrent manual decision from being overwritten by the bulk action.
         with self._lock:
@@ -415,9 +423,9 @@ class Database:
                     "SELECT files.path,files.size,files.mtime_ns FROM files "
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
-                    "WHERE substr(files.path, 1, ?) = ? "
+                    "WHERE files.path >= ? AND files.path < ? "
                     "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
-                    (len(prefix), prefix),
+                    (prefix, upper),
                 ).fetchall()
                 accepted_at = now()
                 self._conn.executemany(
@@ -441,11 +449,11 @@ class Database:
         """
         if decision not in ("indeed_transcode", "not_a_transcode"):
             return (0, None) if return_batch else 0
-        prefix = folder.rstrip("/") + "/"
+        prefix, upper = _folder_path_bounds(folder)
         statuses = ("likely_transcoded", "inconclusive")
         placeholders = ",".join("?" for _ in statuses)
         direct_clause = " AND instr(substr(files.path, ?), '/') = 0" if direct_only else ""
-        query_args = (len(prefix), prefix, *statuses, *((len(prefix) + 1,) if direct_only else ()))
+        query_args = (prefix, upper, *statuses, *((len(prefix) + 1,) if direct_only else ()))
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -453,7 +461,7 @@ class Database:
                     "SELECT files.path,files.size,files.mtime_ns FROM files "
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
-                    f"WHERE substr(files.path, 1, ?) = ? AND files.status IN ({placeholders}) "
+                    f"WHERE files.path >= ? AND files.path < ? AND files.status IN ({placeholders}) "
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
@@ -487,14 +495,14 @@ class Database:
         """
         if decision not in ("indeed_transcode", "not_a_transcode") or not batch:
             return 0
-        prefix = folder.rstrip("/") + "/"
+        prefix, upper = _folder_path_bounds(folder)
         direct_clause = " AND instr(substr(path, ?), '/') = 0" if direct_only else ""
-        args = (len(prefix), prefix, decision, batch, *((len(prefix) + 1,) if direct_only else ()))
+        args = (prefix, upper, decision, batch, *((len(prefix) + 1,) if direct_only else ()))
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 cursor = self._conn.execute(
-                    "DELETE FROM reviews WHERE substr(path, 1, ?) = ? "
+                    "DELETE FROM reviews WHERE path >= ? AND path < ? "
                     "AND decision = ? AND accepted_at = ?" + direct_clause,
                     args,
                 )
