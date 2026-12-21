@@ -816,7 +816,7 @@ def test_library_file_list_filters_current_manual_review_decisions(library, clie
 
 
 def test_folder_browser_reports_confirmed_transcodes_in_parent_folder(library, client):
-    touch(library.root / "A" / "Nested" / "nested.mp3")
+    touch(library.root / "A" / "Nested" / "nested-fake.mp3")
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
     before = client.get("/api/library/folders").json()["items"]
@@ -839,7 +839,7 @@ def test_folder_browser_reports_confirmed_transcodes_in_parent_folder(library, c
 
     nested = next(
         row for row in client.get("/api/library/files").json()["items"]
-        if row["path"] == "A/Nested/nested.mp3"
+        if row["path"] == "A/Nested/nested-fake.mp3"
     )
     assert client.post(
         f"/api/library/files/{nested['id']}/accept",
@@ -2420,7 +2420,7 @@ def test_performance_metrics_reset_before_scan_enters_running_state(library, mon
 
 def test_library_review_filter_includes_legacy_reviewed_rows_and_stale_reviews_are_unreviewed(library, client):
     touch(library.root / "A" / "real.mp3")
-    touch(library.root / "A" / "stale.mp3")
+    touch(library.root / "A" / "stale-fake.mp3")
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
     rows = {
@@ -2428,7 +2428,7 @@ def test_library_review_filter_includes_legacy_reviewed_rows_and_stale_reviews_a
         for row in client.get("/api/library/files", params={"path": "A"}).json()["items"]
     }
     real = rows["A/real.mp3"]
-    stale = rows["A/stale.mp3"]
+    stale = rows["A/stale-fake.mp3"]
     library.db._run(
         "INSERT INTO reviews(path,size,mtime_ns,accepted_at) VALUES(?,?,?,?)",
         (real["path"], real["size"], real["mtime_ns"], "2026-12-22T00:00:00Z"),
@@ -2447,6 +2447,6 @@ def test_library_review_filter_includes_legacy_reviewed_rows_and_stale_reviews_a
     assert legacy.json()["total"] == 1
     assert legacy.json()["items"][0]["path"] == "A/real.mp3"
     assert unreviewed.status_code == 200
-    assert "A/stale.mp3" in {row["path"] for row in unreviewed.json()["items"]}
+    assert "A/stale-fake.mp3" in {row["path"] for row in unreviewed.json()["items"]}
 
 
