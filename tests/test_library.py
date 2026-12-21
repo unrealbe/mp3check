@@ -775,6 +775,68 @@ def test_verified_transcodes_endpoint_lists_only_current_indeed_transcode_review
     assert client.get("/api/library/reviews/transcodes", params={"limit":1,"offset":1}).json()["items"] == []
 
 
+
+
+def test_library_file_list_filters_current_manual_review_decisions(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    inconclusive = next(row for row in rows if row["status"] == "inconclusive")
+
+    assert client.post(
+        f"/api/library/files/{suspect['id']}/accept",
+        json={"decision": "indeed_transcode"},
+    ).status_code == 200
+    assert client.post(
+        f"/api/library/files/{inconclusive['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 200
+
+    confirmed = client.get(
+        "/api/library/files", params={"path": "A", "review_decision": "indeed_transcode"}
+    ).json()
+    false_positives = client.get(
+        "/api/library/files", params={"path": "A", "review_decision": "not_a_transcode"}
+    ).json()
+    unreviewed = client.get(
+        "/api/library/files", params={"path": "A", "review_decision": "unreviewed"}
+    ).json()
+
+    assert confirmed["total"] == 1
+    assert confirmed["items"][0]["id"] == suspect["id"]
+    assert false_positives["total"] == 1
+    assert false_positives["items"][0]["id"] == inconclusive["id"]
+    assert suspect["id"] not in {row["id"] for row in unreviewed["items"]}
+    assert inconclusive["id"] not in {row["id"] for row in unreviewed["items"]}
+    assert client.get(
+        "/api/library/files", params={"review_decision": "invalid"}
+    ).status_code == 422
+
+
+def test_folder_browser_reports_confirmed_transcodes_in_parent_folder(library, client):
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    before = client.get("/api/library/folders").json()["items"]
+    folder = next(item for item in before if item["name"] == "A")
+    assert folder["confirmed_transcodes"] == 0
+
+    suspect = next(
+        row for row in client.get("/api/library/files", params={"path": "A"}).json()["items"]
+        if row["status"] == "likely_transcoded"
+    )
+    assert client.post(
+        f"/api/library/files/{suspect['id']}/accept",
+        json={"decision": "indeed_transcode"},
+    ).status_code == 200
+
+    after = client.get("/api/library/folders").json()["items"]
+    folder = next(item for item in after if item["name"] == "A")
+    assert folder["confirmed_transcodes"] == 1
+    assert folder["suspect"] == 0
+
+
 def test_review_decision_can_be_changed(library, client):
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
