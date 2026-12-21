@@ -2447,7 +2447,10 @@ def test_library_review_filter_includes_legacy_reviewed_rows_and_stale_reviews_a
     assert legacy.json()["total"] == 1
     assert legacy.json()["items"][0]["path"] == "A/real.mp3"
     assert unreviewed.status_code == 200
-    assert "A/stale-fake.mp3" in {row["path"] for row in unreviewed.json()["items"]}
+    assert unreviewed.json()["total"] == 3
+    assert {row["path"] for row in unreviewed.json()["items"]} == {
+        "A/fake.mp3", "A/stale-fake.mp3", "B/song.flac"
+    }
 
 
 
