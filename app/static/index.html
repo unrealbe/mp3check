@@ -71,7 +71,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 .lib-stat{background:var(--surface-2);border:1px solid var(--line);border-radius:13px;padding:12px 14px;min-width:0}
 .lib-stat small{display:block;color:var(--mut);font-size:12px;white-space:nowrap}.lib-stat b{display:block;font-size:23px;line-height:1.25;margin-top:3px;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
 #lib-scan-status{margin:0 0 18px;padding:0 2px}#lib-scan-status #lib-progress{margin-top:0}
-#lib-progress{display:none;margin-top:16px}#lib-progress.show{display:block}#lib-progress-track{height:7px;border-radius:10px;background:var(--line);overflow:hidden;margin-top:7px}#lib-progress-fill{height:100%;width:0;background:linear-gradient(90deg,var(--acc),#8d9bff);transition:width .25s}
+#lib-progress{display:none;margin-top:16px}#lib-progress.show{display:block}#lib-progress-track{height:7px;border-radius:10px;background:var(--line);overflow:hidden;margin-top:7px}#lib-progress-fill{height:100%;width:0;background:linear-gradient(90deg,var(--acc),#8d9bff);transition:width .25s}#lib-progress.retry-active #lib-progress-fill{width:35%!important;animation:lib-retry-indeterminate 1.3s ease-in-out infinite}@keyframes lib-retry-indeterminate{0%{transform:translateX(-110%)}100%{transform:translateX(310%)}}
 #lib-message{font-size:13px;color:var(--mut);margin-top:10px}
 #lib-albums,#lib-verified{margin-top:18px;border:1px solid var(--line);border-radius:16px;padding:0;background:var(--surface-2);overflow:hidden}#lib-albums>summary,#lib-verified>summary{padding:14px 16px;font-weight:700;cursor:pointer}#lib-albums[open]>summary,#lib-verified[open]>summary{border-bottom:1px solid var(--line)}#lib-albums .lib-album-content,#lib-verified .lib-album-content{padding:14px}
 .lib-album-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:10px}.lib-album-card{display:block;min-width:0;border-radius:12px;border:1px solid var(--line);padding:10px;background:var(--surface)}.lib-album-card.lib-album-suspect{border-left:4px solid var(--bad);background:linear-gradient(110deg,var(--bad-bg),var(--surface) 85%)}.lib-album-card.lib-album-inconclusive{border-left:4px solid var(--warn);background:linear-gradient(110deg,var(--warn-bg),var(--surface) 85%)}.lib-album-card.lib-album-mixed{border-left:4px solid var(--bad);background:linear-gradient(110deg,var(--bad-bg),var(--warn-bg) 55%,var(--surface) 100%)}.lib-album-card .lib-album-main{display:block;width:100%;padding:2px;text-align:left;border:0;background:transparent;font-weight:700;overflow-wrap:anywhere}.lib-album-heading{display:grid;gap:9px;min-width:0}.lib-album-heading .lib-review-actions{padding-top:2px}.lib-album-heading .lib-review-actions button{font-size:11px;padding:6px 8px}.lib-album-counts{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.lib-album-count{display:inline-block;padding:3px 7px;border-radius:999px;font-size:10px;font-weight:650}.lib-album-count.suspect{background:var(--bad-bg);color:var(--bad)}.lib-album-count.uncertain{background:var(--warn-bg);color:var(--warn)}
@@ -227,7 +227,7 @@ const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s
 
 
 const LIB_PAGE_SIZE=50;
-let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null,libIncludeReviewQueue=false,libReanalysisTimer=null,libReanalysisState="idle",libReanalysisBusy=false,libReanalysisRequest=0;
+let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null,libIncludeReviewQueue=false,libReanalysisTimer=null,libReanalysisState="idle",libReanalysisBusy=false,libReanalysisRequest=0,libRetryTask=null;
 let libSkipped=new Set(),libReviewHistory=[],libDecisions=[],libReviewActionBusy=false;
 const libPickReviewFolder=(oldQueue,newQueue,anchor,skipped)=>{const order=(oldQueue||[]).map(x=>x.path),inAnchor=p=>!!anchor&&(p===anchor||p.startsWith(anchor+'/')),last=order.reduce((a,p,i)=>inAnchor(p)?i:a,-1),rank=p=>{const i=order.indexOf(p);return i<0?last+0.5:i},pool=(newQueue||[]).filter(x=>!skipped.has(x.path)).sort((a,b)=>rank(a.path)-rank(b.path)),after=pool.find(x=>rank(x.path)>last);return {folder:after||pool[0]||null,wrapped:!after&&pool.length>0,allSkipped:!pool.length&&(newQueue||[]).length>0}};
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
@@ -244,6 +244,15 @@ async function libRequest(url,options={}){
 }
 function libSetBusy(b){libBusy=b;$('lib-start').disabled=b;$('lib-lossless').disabled=b;$('lib-pause').disabled=!b;$('lib-resume').disabled=true;$('lib-cancel').disabled=!b}
 function libShowError(e){$('lib-message').textContent='Library error: '+e.message}
+function libRenderRetryProgress(){
+ const progress=$('lib-progress'),fill=$('lib-progress-fill'),label=$('lib-progress-text');
+ progress.classList.toggle('retry-active',!!libRetryTask);
+ if(!libRetryTask)return;
+ progress.classList.add('show');
+ fill.style.width='35%';
+ const task=libRetryTask;
+ label.textContent=task.label+(task.total!=null?' · '+task.done+' / '+task.total+' files':'')+' · Retrying failed analysis';
+}
 async function libLoadOverview(){
  const d=await libRequest('/api/library');
  $('lib-root').textContent=d.root_exists?'Folder: '+d.root:'Folder not found: '+d.root;
@@ -302,21 +311,27 @@ async function libLoadScanErrors(){
 }
 async function libRetryOneError(id,button){
  button.disabled=true;button.textContent='Retrying…';
+ const filename=button.closest('.lib-verified-row')?.querySelector('strong')?.textContent||('file #'+id);
+ libRetryTask={label:'Retrying '+filename,done:0,total:1};libRenderRetryProgress();
  try{
   const result=await libRequest('/api/library/files/'+id+'/retry',{method:'POST'});
   $('lib-retry-error-status').textContent=result.success?'Retry succeeded.':'Retry failed: '+(result.error||'Unknown error');
   await libLoadOverview();await libLoadScanErrors();await libLoadFolders();await libLoadFiles();
- }catch(e){button.disabled=false;button.textContent='Retry';libShowError(e)}
+ }catch(e){$('lib-retry-error-status').textContent='Retry failed: '+e.message;libShowError(e)}
+ finally{libRetryTask=null;button.textContent='Retry';button.disabled=false;await libLoadOverview().catch(libShowError)}
 }
 async function libRetryAllErrors(){
  const button=$('lib-retry-all-errors');button.disabled=true;button.textContent='Retrying…';
  const status=$('lib-retry-error-status');status.setAttribute('role','status');
  let cursor=0,attempted=0,succeeded=0,failed=0;
+ const total=Number(($('lib-scan-error-count').textContent.split(' ')[0]||0));
+ libRetryTask={label:'Retrying failed files',done:0,total};libRenderRetryProgress();
  try{
   while(true){
    status.textContent='Retried '+attempted+' files so far…';
    const result=await libRequest('/api/library/scan/retry-errors?limit=500&after_id='+cursor,{method:'POST'});
    attempted+=result.attempted;succeeded+=result.succeeded;failed+=result.failed;
+   libRetryTask.done=attempted;libRenderRetryProgress();
    if(result.next_after_id===null||result.next_after_id===undefined)break;
    if(result.next_after_id<=cursor)throw new Error('Retry batch cursor did not advance safely.');
    cursor=result.next_after_id;
@@ -324,7 +339,7 @@ async function libRetryAllErrors(){
   status.textContent='Retried '+attempted+': '+succeeded+' succeeded, '+failed+' still failing.';
   await libLoadOverview();await libLoadScanErrors();await libLoadFolders();await libLoadFiles();
  }catch(e){status.textContent='Retry failed: '+e.message;libShowError(e)}
- finally{button.textContent='Retry all errors';button.disabled=libBusy||Number(($('lib-scan-error-count').textContent.split(' ')[0]||0))===0}
+ finally{libRetryTask=null;libRenderRetryProgress();button.textContent='Retry all errors';button.disabled=libBusy||Number(($('lib-scan-error-count').textContent.split(' ')[0]||0))===0;await libLoadOverview().catch(libShowError)}
 }
 function libRenderScan(scan){
  const running=scan.state==='running',resumable=['paused','interrupted'].includes(scan.state);libSetBusy(running);$('lib-retry-all-errors').disabled=running||Number(($('lib-scan-error-count').textContent.split(' ')[0]||0))===0;$('lib-resume').disabled=!resumable;$('lib-start').disabled=running||resumable||libReanalysisBusy;$('lib-lossless').disabled=running||resumable||libReanalysisBusy;
@@ -338,6 +353,7 @@ function libRenderScan(scan){
  if(running){$('lib-message').textContent='Scan in progress. You can leave this page open; progress is saved in the database.'}
  else if(resumable){$('lib-message').textContent='Scan '+scan.state+'. Progress is saved; resume continues from the saved checkpoints.'}
  else if(scan.state&&scan.state!=='idle'){$('lib-message').textContent='Scan '+scan.state+' · '+(scan.analyzed||0)+' analysed · '+(scan.skipped||0)+' skipped · '+(scan.errors||0)+' errors · '+(scan.removed||0)+' missing records removed.'}
+ libRenderRetryProgress();
 }
 async function libLoadEacLogs(){
  const requestedPath=libFolderPath;
