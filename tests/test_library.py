@@ -2450,3 +2450,24 @@ def test_library_review_filter_includes_legacy_reviewed_rows_and_stale_reviews_a
     assert "A/stale-fake.mp3" in {row["path"] for row in unreviewed.json()["items"]}
 
 
+
+
+def test_folder_rollup_keeps_reviewed_inconclusive_out_of_unreviewed_count(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    uncertain = next(row for row in rows if row["path"] == "A/uncertain.mp3")
+    assert uncertain["status"] == "inconclusive"
+    assert client.post(
+        f"/api/library/files/{uncertain['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 200
+    folder = next(
+        item for item in client.get("/api/library/folders").json()["items"]
+        if item["name"] == "A"
+    )
+    assert folder["inconclusive"] == 0
+    assert folder["reviewed_false_positives"] == 1
+
+
