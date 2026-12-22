@@ -374,10 +374,12 @@ def make_router(get_library):
         return {"path": relative, "scan_state": scan_state, "items": items}
 
     @router.get("/albums")
-    def albums():
+    def albums(summary_only: bool = False):
         lib = get_library()
         items = []
-        for album in lib.db.albums_needing_review(str(lib.root.resolve())):
+        for album in lib.db.albums_needing_review(
+            str(lib.root.resolve()), include_details=not summary_only
+        ):
             try:
                 album["path"] = Path(album["path"]).relative_to(lib.root.resolve()).as_posix()
                 for key in ("suspicious_tracks", "validated_tracks", "confirmed_tracks"):
