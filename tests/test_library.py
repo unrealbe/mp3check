@@ -739,6 +739,27 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_decision"] == "indeed_transcode"
     assert client.post("/api/library/albums/accept", json={"path": "../..", "decision":"indeed_transcode"}).status_code == 400
 
+def test_folder_review_preview_counts_only_current_unreviewed_candidates(library, client):
+    touch(library.root / "A" / "Nested" / "nested_fake.mp3")
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    recursive = client.get(
+        "/api/library/folders/review-preview", params={"path": "A"}
+    )
+    direct = client.get(
+        "/api/library/folders/review-preview",
+        params={"path": "A", "direct_only": "true"},
+    )
+    assert recursive.status_code == 200
+    assert recursive.json()["count"] == 2
+    assert direct.status_code == 200
+    assert direct.json()["count"] == 1
+    assert client.get(
+        "/api/library/folders/review-preview", params={"path": "."}
+    ).status_code == 400
+
+
 def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(library, client):
     touch(library.root / "A" / "Nested" / "nested_fake.mp3")
     touch(library.root / "A" / "🎵" / "emoji_fake.mp3")
