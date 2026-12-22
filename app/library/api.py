@@ -377,8 +377,13 @@ def make_router(get_library):
         lib = get_library()
         items = []
         for album in lib.db.albums_needing_review(str(lib.root.resolve())):
-            try: album["path"] = Path(album["path"]).relative_to(lib.root.resolve()).as_posix()
-            except ValueError: continue
+            try:
+                album["path"] = Path(album["path"]).relative_to(lib.root.resolve()).as_posix()
+                for key in ("suspicious_tracks", "validated_tracks", "confirmed_tracks"):
+                    for track in album.get(key, []):
+                        track["path"] = Path(track["path"]).relative_to(lib.root.resolve()).as_posix()
+            except ValueError:
+                continue
             items.append(album)
         return {"items": items, "total": len(items)}
 
