@@ -100,6 +100,15 @@ def test_apply_creates_consistent_backup_preserves_reviews_and_is_idempotent(tmp
     assert report["backup"]
     backup = Path(report["backup"])
     assert backup.is_file()
+    snapshot = sqlite3.connect(backup)
+    snapshot_row = snapshot.execute(
+        "SELECT status,result_json,analyzer_revision FROM files WHERE path='/music/unreviewed.mp3'"
+    ).fetchone()
+    snapshot.close()
+    assert snapshot_row[0] == "inconclusive"
+    assert json.loads(snapshot_row[1])["assessment_revision"] if "assessment_revision" in json.loads(snapshot_row[1]) else True
+    assert "assessment_revision" not in json.loads(snapshot_row[1])
+    assert snapshot_row[2] == 15
 
     db = Database(path)
     row = db._all(
@@ -133,35 +142,37 @@ def test_apply_creates_consistent_backup_preserves_reviews_and_is_idempotent(tmp
     assert again["backup"] is None
 
 
-def test_apply_refuses_while_scan_is_active(tmp_path):
+@pytest.mark.parametrize("state", ["running", "paused", "interrupted"])
+def test_apply_refuses_for_every_active_scan_state(tmp_path, state):
     path = tmp_path / "mp3check.db"
     create_db(path)
     conn = sqlite3.connect(path)
     conn.execute(
         "INSERT INTO scans(target,state,started_at,total,analyzed,skipped,errors,removed,done,mode) "
-        "VALUES('/music','running','now',1,0,0,0,0,0,'standard')"
+        "VALUES('/music',?,'now',1,0,0,0,0,0,'standard')", (state,)
     )
     conn.commit()
     conn.close()
 
-    with pytest.raises(RuntimeError, match="scans is running"):
+    with pytest.raises(RuntimeError, match=f"scans is {state}"):
         reassess_database(path, apply=True)
 
     assert not list(tmp_path.glob("*.bak"))
 
 
-def test_apply_refuses_while_reanalysis_is_paused(tmp_path):
+@pytest.mark.parametrize("state", ["running", "paused", "interrupted"])
+def test_apply_refuses_for_every_active_reanalysis_state(tmp_path, state):
     path = tmp_path / "mp3check.db"
     create_db(path)
     conn = sqlite3.connect(path)
     conn.execute(
         "INSERT INTO reanalysis_runs(state,version,target,total,done,analyzed,skipped,errors) "
-        "VALUES('paused','v1','/music',1,0,0,0,0)"
+        "VALUES(?,'v1','/music',1,0,0,0,0)", (state,)
     )
     conn.commit()
     conn.close()
 
-    with pytest.raises(RuntimeError, match="reanalysis_runs is paused"):
+    with pytest.raises(RuntimeError, match=f"reanalysis_runs is {state}"):
         reassess_database(path, apply=True)
 
 
@@ -176,12 +187,48 @@ def test_library_root_verification_skips_missing_or_changed_files(tmp_path):
 
     db = Database(path)
     db.save_result(str(audio), stat.st_size, stat.st_mtime_ns, "old-version", result(), 15)
+    missing = root / "missing.mp3"
+    db.save_result(str(missing), 10, 123, "old-version", result(), 15)
     db._conn.close()
 
     audio.write_bytes(b"changed content")
     report = reassess_database(path, library_root=root)
 
     assert report["library_root_verified"] is True
-    assert report["examined"] == 1
+    assert report["examined"] == 2
+    assert report["would_update"] == 0
+    assert report["missing_or_changed_file"] == 2
+
+
+
+def test_malformed_measurement_types_are_skipped(tmp_path):
+    path = tmp_path / "mp3check.db"
+    db = Database(path)
+    malformed = result(cutoff_stable="false")
+    db.save_result("/music/malformed.mp3", 1000, 10, "old-version", malformed, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["would_update"] == 0
+    assert report["invalid_measurements"] == 1
+
+
+def test_library_root_verification_rejects_symlink(tmp_path):
+    path = tmp_path / "mp3check.db"
+    root = tmp_path / "music"
+    outside = tmp_path / "outside.mp3"
+    root.mkdir()
+    outside.write_bytes(b"audio")
+    link = root / "linked.mp3"
+    link.symlink_to(outside)
+    stat_result = outside.stat()
+
+    db = Database(path)
+    db.save_result(str(link), stat_result.st_size, stat_result.st_mtime_ns, "old-version", result(), 15)
+    db._conn.close()
+
+    report = reassess_database(path, library_root=root)
+
     assert report["would_update"] == 0
     assert report["missing_or_changed_file"] == 1
