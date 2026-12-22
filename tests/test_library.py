@@ -727,6 +727,27 @@ def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(lib
 
     assert client.post("/api/library/folders/accept-transcodes", json={"path":"../.."}).status_code == 400
 
+
+def test_folder_bulk_review_path_range_excludes_sibling_prefix_folders(library, client):
+    # Both files must be classified as review candidates for the bulk action
+    # to exercise the path-range selection rather than fixture filtering.
+    touch(library.root / "Album" / "track_fake.mp3")
+    touch(library.root / "Album Deluxe" / "bonus_fake.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+
+    result = client.post(
+        "/api/library/folders/review",
+        json={"path": "Album", "decision": "indeed_transcode"},
+    )
+    assert result.status_code == 200
+    assert result.json()["accepted"] == 1
+
+    rows = {row["path"]: row for row in client.get("/api/library/files").json()["items"]}
+    assert rows["Album/track_fake.mp3"]["review_decision"] == "indeed_transcode"
+    assert rows["Album Deluxe/bonus_fake.mp3"]["review_decision"] is None
+
+
 def test_album_bulk_review_only_affects_direct_child_tracks(library, client):
     touch(library.root / "A" / "Nested" / "nested_fake.mp3")
     assert client.post("/api/library/scan").status_code == 202
