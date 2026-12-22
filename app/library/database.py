@@ -505,15 +505,95 @@ class Database:
                 raise
 
     def albums_needing_review(self, root):
-        prefix = root.rstrip("/") + "/"
-        rows = self._all("SELECT files.path,files.status FROM files LEFT JOIN reviews ON reviews.path=files.path AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns WHERE files.path >= ? AND files.path < ? AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override, 0)=0 AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE", (prefix,prefix + "\uffff"))
+        """Return unresolved albums with whole-album context for prioritization."""
+        root_prefix = root.rstrip("/") + "/"
+        root_upper = root.rstrip("/") + "0"
+        candidates = self._all(
+            "SELECT files.path FROM files LEFT JOIN reviews "
+            "ON reviews.path=files.path AND reviews.size=files.size "
+            "AND reviews.mtime_ns=files.mtime_ns "
+            "WHERE files.path >= ? AND files.path < ? "
+            "AND files.status IN ('likely_transcoded','inconclusive') "
+            "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
+            "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
+            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
+            "AND COALESCE(files.compatibility_override,0)=0 "
+            "AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE",
+            (root_prefix, root_upper),
+        )
         albums = {}
-        for row in rows:
+        for row in candidates:
             parent = str(Path(row["path"]).parent)
-            item = albums.setdefault(parent,{"path":parent,"name":Path(parent).name,"tracks":0,"likely_transcoded":0,"inconclusive":0})
-            item["tracks"] += 1
-            item[row["status"]] += 1
-        return sorted(albums.values(),key=lambda x:(-x["likely_transcoded"],-x["inconclusive"],x["name"].casefold()))
+            albums.setdefault(parent, {"path": parent, "name": Path(parent).name})
+        if not albums:
+            return []
+
+        # Batch the VALUES CTE to stay below SQLite's parameter limit.
+        paths = list(albums)
+        for offset in range(0, len(paths), 200):
+            batch = paths[offset:offset + 200]
+            values = ",".join("(?,?,?)" for _ in batch)
+            args = []
+            for album_path in batch:
+                lower = album_path.rstrip("/") + "/"
+                upper = album_path.rstrip("/") + "0"
+                args.extend((album_path, lower, upper))
+            rows = self._all(
+                "WITH albums(path, lower_bound, upper_bound) AS (VALUES " + values + ") "
+                "SELECT albums.path AS album_path, files.status, "
+                "reviews.decision AS review_decision, COUNT(*) AS n "
+                "FROM albums JOIN files ON files.path >= albums.lower_bound "
+                "AND files.path < albums.upper_bound "
+                "AND instr(substr(files.path, length(albums.lower_bound) + 1), '/') = 0 "
+                "LEFT JOIN reviews ON reviews.path=files.path "
+                "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
+                "WHERE lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
+                "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
+                "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
+                "AND COALESCE(files.compatibility_override,0)=0 "
+                "GROUP BY albums.path, files.status, review_decision",
+                args,
+            )
+            for row in rows:
+                item = albums[row["album_path"]]
+                for key in ("tracks", "total_tracks", "likely_transcoded",
+                            "inconclusive", "consistent", "reviewed", "error",
+                            "not_analyzed", "analyzed_tracks"):
+                    item.setdefault(key, 0)
+                count = row["n"]
+                item["total_tracks"] += count
+                status = row["status"] or "unknown"
+                if status in ("likely_transcoded", "inconclusive", "consistent"):
+                    item["analyzed_tracks"] += count
+                if status == "error":
+                    item["error"] += count
+                elif status == "not_analyzed":
+                    item["not_analyzed"] += count
+                if row["review_decision"] is not None:
+                    item["reviewed"] += count
+                elif status == "consistent":
+                    item["consistent"] += count
+                elif status in ("likely_transcoded", "inconclusive"):
+                    item["tracks"] += count
+                    item[status] += count
+
+        queued = []
+        for item in albums.values():
+            if not item.get("tracks"):
+                continue
+            total = item.get("total_tracks", 0)
+            item["flagged_percent"] = round(100 * item["tracks"] / total, 1) if total else 0.0
+            item["analysis_coverage_percent"] = round(100 * item["analyzed_tracks"] / total, 1) if total else 0.0
+            queued.append(item)
+        return sorted(
+            queued,
+            key=lambda item: (
+                -(item["tracks"] / item["total_tracks"] if item["total_tracks"] else 0),
+                -item["likely_transcoded"], -item["inconclusive"],
+                item["name"].casefold(),
+            ),
+        )
+
     def remove_missing(self, seen, under):
         """Delete rows below under whose files were not seen in a completed scan."""
         prefix = under.rstrip("/") + "/"
