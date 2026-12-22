@@ -33,6 +33,7 @@ class FolderReviewRequest(BaseModel):
     path: str
     decision: Literal["indeed_transcode", "not_a_transcode"]
     direct_only: bool = False
+    expected_count: int | None = Field(default=None, ge=0)
 
 
 class FolderReviewUndoRequest(BaseModel):
@@ -449,8 +450,12 @@ def make_router(get_library):
             raise HTTPException(400, str(exc))
         if target == lib.root.resolve() or not target.is_dir():
             raise HTTPException(400, "Choose a subfolder inside the music library; bulk review of the entire library is disabled")
-        accepted, batch = lib.db.review_folder_unreviewed(
-            str(target), body.decision, direct_only=body.direct_only, return_batch=True)
+        try:
+            accepted, batch = lib.db.review_folder_unreviewed(
+                str(target), body.decision, direct_only=body.direct_only,
+                return_batch=True, expected_count=body.expected_count)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
         return {"accepted": accepted, "decision": body.decision, "batch": batch}
 
     @router.post("/folders/review/undo")
