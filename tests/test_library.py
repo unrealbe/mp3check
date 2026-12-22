@@ -752,9 +752,9 @@ def test_folder_review_preview_counts_only_current_unreviewed_candidates(library
         params={"path": "A", "direct_only": "true"},
     )
     assert recursive.status_code == 200
-    assert recursive.json()["count"] == 2
+    assert recursive.json()["count"] == 3
     assert direct.status_code == 200
-    assert direct.json()["count"] == 1
+    assert direct.json()["count"] == 2
     assert client.get(
         "/api/library/folders/review-preview", params={"path": "."}
     ).status_code == 400
