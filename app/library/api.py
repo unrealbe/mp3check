@@ -471,7 +471,10 @@ def make_router(get_library):
         try: target = lib.manager._resolve(body.path)
         except (ValueError, OSError) as exc: raise HTTPException(400, str(exc))
         if target == lib.root.resolve() or not target.is_dir(): raise HTTPException(400, "Choose an album folder inside the music library")
-        return {"accepted": lib.db.accept_folder(str(target), body.decision), "decision": body.decision}
+        accepted, _batch = lib.db.review_folder_unreviewed(
+            str(target), body.decision, direct_only=True, return_batch=True
+        )
+        return {"accepted": accepted, "decision": body.decision}
 
     @router.post("/files/{file_id}/accept")
     def accept_file(file_id: int, body: ReviewDecisionRequest):
