@@ -441,6 +441,28 @@ class Database:
                 raise
         return len(rows)
 
+    def count_folder_review_candidates(self, folder, direct_only=False):
+        """Count current unreviewed possible-transcode files in a folder scope."""
+        prefix, upper = _folder_path_bounds(folder)
+        direct_clause = " AND instr(substr(files.path, ?), '/') = 0" if direct_only else ""
+        args = [prefix, upper]
+        if direct_only:
+            args.append(len(prefix) + 1)
+        rows = self._all(
+            "SELECT COUNT(*) AS n FROM files LEFT JOIN reviews "
+            "ON reviews.path=files.path AND reviews.size=files.size "
+            "AND reviews.mtime_ns=files.mtime_ns "
+            "WHERE files.path >= ? AND files.path < ? "
+            "AND files.status IN ('likely_transcoded','inconclusive') "
+            "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
+            "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
+            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
+            "AND COALESCE(files.compatibility_override,0)=0 "
+            "AND reviews.path IS NULL" + direct_clause,
+            args,
+        )
+        return int(rows[0]["n"])
+
     def review_folder_unreviewed(self, folder, decision, direct_only=False, return_batch=False):
         """Apply a bulk decision to all unreviewed possible transcodes in this folder tree.
 
