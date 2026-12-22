@@ -172,8 +172,8 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
    <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
   </div>
  </details>
- <details id="lib-albums"><summary><span>Review queue</span> <span class="muted" id="lib-album-count">Loading…</span></summary><div class="lib-album-content"><div class="lib-review-queue-controls"><label><input id="lib-auto-advance" type="checkbox" checked> Automatically open the next folder after review</label></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Problem albums will appear here after scanning.</div></div></div></details>
- <details id="lib-verified"><summary><span>Verified transcodes</span> <span class="muted" id="lib-verified-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-verified-list" class="lib-verified-list"><div class="lib-empty">Manually confirmed transcodes will appear here.</div></div></div></details>
+ <details id="lib-albums" open><summary><span>Albums to Replace</span> <span class="muted" id="lib-album-count">Loading…</span></summary><div class="lib-album-content"><p class="muted">Albums are ranked by the share of eligible tracks flagged as likely transcodes or inconclusive. Review exceptions here; album and folder decisions apply only to currently eligible tracks, not files added later.</p><div class="lib-review-queue-controls"><label><input id="lib-auto-advance" type="checkbox" checked> Automatically open the next album after review</label></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Albums needing replacement will appear here after scanning.</div></div></div></details>
+ <details id="lib-verified"><summary><span>Confirmed transcodes</span> <span class="muted" id="lib-verified-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-verified-list" class="lib-verified-list"><div class="lib-empty">Manually confirmed transcodes will appear here.</div></div></div></details>
 </section>
 <div id="drop" role="button" tabindex="0"><strong>Drop audio files here</strong> or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
 <div id="progress"><span id="ptext"></span><i><b id="pbar"></b></i></div>
@@ -396,18 +396,22 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
 }
 async function libLoadAlbums(){
- const d=await libRequest('/api/library/albums'),list=$('lib-album-list');libReviewQueue=d.items||[];$('lib-album-count').textContent=(d.total||0)+' albums';
+ const d=await libRequest('/api/library/albums'),list=$('lib-album-list');libReviewQueue=d.items||[];$('lib-album-count').textContent=(d.total||0)+' albums to review';
  libUpdateReviewNav();
- if(!d.items.length){list.innerHTML='<div class="lib-empty">Review queue is empty.</div>';return}
+ if(!d.items.length){list.innerHTML='<div class="lib-empty">No albums currently need replacement.</div>';return}
+ const renderTracks=(tracks,empty)=>tracks&&tracks.length?'<ul>'+tracks.map(t=>'<li>'+esc(t.name)+' <span class="muted">· '+esc(t.status||'reviewed')+(t.reported_kbps?' · reported '+t.reported_kbps+' kbps':'')+(t.spectral_profile_kbps?' · profile '+t.spectral_profile_kbps+' kbps':'')+'</span></li>').join('')+'</ul>':'<p class="muted">'+empty+'</p>';
  list.innerHTML=d.items.map(x=>{
   const suspect=Number(x.likely_transcoded)||0,uncertain=Number(x.inconclusive)||0;
   const flagged=Number(x.tracks)||0,total=Number(x.total_tracks)||flagged;
   const consistent=Number(x.consistent)||0,reviewed=Number(x.reviewed)||0;
+  const validated=Number(x.validated_not_transcode)||0,confirmed=Number(x.confirmed_transcodes)||0;
   const percent=Number(x.flagged_percent)||0;
   const coverage=Number(x.analysis_coverage_percent)||0,error=Number(x.error)||0,pending=Number(x.not_analyzed)||0;
   const style=suspect&&uncertain?'lib-album-mixed':suspect?'lib-album-suspect':'lib-album-inconclusive';
-  const context=flagged+' / '+total+' tracks need review ('+percent+'%) · '+consistent+' consistent'+(reviewed?' · '+reviewed+' already reviewed':'')+' · '+coverage+'% analysed'+(error?' · '+error+' errors':'')+(pending?' · '+pending+' pending':'');
-  return '<div class="lib-album-card '+style+'"><div class="lib-album-heading"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-counts"><span class="lib-album-count">'+esc(context)+'</span><span class="lib-album-count suspect">'+suspect+' likely transcoded</span><span class="lib-album-count uncertain">'+uncertain+' inconclusive</span></span></button>'+(x.path==='.'?'':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-album-review="'+esc(x.path)+'" data-decision="indeed_transcode">All indeed transcodes</button><button type="button" class="lib-reject" data-lib-album-review="'+esc(x.path)+'" data-decision="not_a_transcode">All not a transcode</button></div>')+'</div></div>';
+  const context=flagged+' / '+total+' eligible tracks flagged ('+percent+'%) · '+consistent+' consistent'+(validated?' · '+validated+' validated':'')+(confirmed?' · '+confirmed+' confirmed':'')+' · '+coverage+'% analysed'+(error?' · '+error+' errors':'')+(pending?' · '+pending+' pending':'');
+  const detail='<details class="lib-album-track-details"><summary>Show tracks · '+flagged+' suspicious · '+validated+' validated</summary><h4>Suspicious tracks</h4>'+renderTracks(x.suspicious_tracks,'No unresolved suspicious tracks.')+'<h4>Validated · not a transcode</h4>'+renderTracks(x.validated_tracks,'No tracks validated yet.')+(confirmed?'<h4>Confirmed transcodes</h4>'+renderTracks(x.confirmed_tracks,''):'')+'</details>';
+  const actions=x.path==='.'?'':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-album-review="'+esc(x.path)+'" data-count="'+flagged+'" data-decision="indeed_transcode">Confirm '+flagged+' as transcodes</button><button type="button" class="lib-reject" data-lib-album-review="'+esc(x.path)+'" data-count="'+flagged+'" data-decision="not_a_transcode">Validate '+flagged+' as not transcodes</button></div>';
+  return '<div class="lib-album-card '+style+'"><div class="lib-album-heading"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-meta">'+esc(x.path)+'</span><span class="lib-album-counts"><span class="lib-album-count">'+esc(context)+'</span><span class="lib-album-count suspect">'+suspect+' likely transcodes</span><span class="lib-album-count uncertain">'+uncertain+' inconclusive</span></span></button>'+actions+'</div>'+detail+'</div>';
  }).join('');
 }
 async function libOpenReviewFolder(path){
