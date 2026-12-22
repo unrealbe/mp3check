@@ -572,7 +572,6 @@ $('lib-folder-actions').addEventListener('click',async e=>{
  try{
   const preview=await libRequest('/api/library/folders/review-preview?'+new URLSearchParams({path:libFolderPath}));
   if(!preview.count){$('lib-message').textContent='No unreviewed suspicious tracks in '+libFolderPath+'.';return}
-  const action=transcodes?'confirm as transcodes':'validate as not transcodes';
   if(!confirm('Apply this decision to '+preview.count+' currently unreviewed suspicious tracks in folder “'+libFolderPath+'”? New files added later will not inherit this decision.'))return;
   $('lib-message').textContent=transcodes?'Confirming unreviewed likely-transcoded and inconclusive tracks in '+libFolderPath+'…':'Marking unreviewed tracks as not a transcode in '+libFolderPath+'…';
   libSetReviewActionBusy(true);
