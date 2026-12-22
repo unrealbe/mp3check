@@ -631,9 +631,9 @@ class Database:
         )
         return {row["bucket"]: row["n"] for row in rows}
 
-    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None, exclude_review_queue=False):
+    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None, exclude_review_queue=False, review_decision=None):
         where, args = [], []
-        if exclude_review_queue:
+        if exclude_review_queue and not review_decision:
             where.append("""NOT (status IN ('likely_transcoded', 'inconclusive')
                 AND lower(coalesce(codec, '')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav')
                 AND lower(coalesce(codec, '')) NOT LIKE 'pcm_%'
@@ -644,6 +644,17 @@ class Database:
         if status:
             where.append("status = ?")
             args.append(status)
+        if review_decision in ("indeed_transcode", "not_a_transcode", "reviewed"):
+            where.append(
+                "EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path "
+                "AND r.size=files.size AND r.mtime_ns=files.mtime_ns AND r.decision=?)"
+            )
+            args.append(review_decision)
+        elif review_decision == "unreviewed":
+            where.append(
+                "NOT EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path "
+                "AND r.size=files.size AND r.mtime_ns=files.mtime_ns)"
+            )
         if prefix is not None:
             where.append("path >= ? AND path < ? AND instr(substr(path, ?), '/') = 0")
             args.extend((prefix, prefix + "\uffff", len(prefix) + 1))
@@ -700,17 +711,32 @@ class Database:
             item = folders.setdefault(row["name"], {
                 "name": row["name"], "total": 0, "likely_transcoded": 0,
                 "suspect": 0, "confirmed_transcodes": 0, "inconclusive": 0,
-                "consistent": 0, "error": 0, "unknown": 0, "outdated_suspect": 0,
+                "reviewed_false_positives": 0, "reviewed_other": 0,
+                "assessment_inconclusive": 0, "consistent": 0, "error": 0, "unknown": 0, "outdated_suspect": 0,
             })
             status = row["status"] or "unknown"
             key = status if status in ("likely_transcoded", "inconclusive", "consistent", "error") else "unknown"
             item["total"] += row["n"]
-            item[key] += row["n"]
+            if status == "inconclusive":
+                # Preserve the folder assessment signal even when a user has reviewed the track.
+                item["assessment_inconclusive"] += row["n"]
+            # The review buckets below are mutually exclusive. Keep automatic
+            # likely/inconclusive counts limited to unresolved rows so they do
+            # not overlap with manually confirmed/rejected decisions.
+            if key not in ("likely_transcoded", "inconclusive"):
+                item[key] += row["n"]
             if row["review_decision"] == "indeed_transcode":
                 item["confirmed_transcodes"] += row["n"]
-            elif (status == "likely_transcoded" and row["review_decision"] is None
-                  and not bool(row["compatibility_override"])):
-                item["suspect"] += row["n"]
+            elif row["review_decision"] == "not_a_transcode":
+                item["reviewed_false_positives"] += row["n"]
+            elif row["review_decision"] == "reviewed":
+                item["reviewed_other"] += row["n"]
+            elif row["review_decision"] is None and not bool(row["compatibility_override"]):
+                if status == "likely_transcoded":
+                    item["likely_transcoded"] += row["n"]
+                    item["suspect"] += row["n"]
+                elif status == "inconclusive":
+                    item["inconclusive"] += row["n"]
             if (status in ("likely_transcoded", "inconclusive")
                     and row["review_decision"] is None and current_version
                     and (row["analyzer_version"] != current_version
