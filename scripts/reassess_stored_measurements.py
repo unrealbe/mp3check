@@ -12,7 +12,12 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
+import stat
 import sys
+import math
+
+# Direct execution sets sys.path[0] to scripts/, not the repository root.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.analysis import assess_file
 
@@ -63,9 +68,65 @@ def _decode_result(raw: str | None):
 def _assessment_input(stored: dict, row: sqlite3.Row):
     # These fields are emitted by analyze_segments. Requiring their presence
     # avoids turning incomplete/legacy metadata into a fresh verdict.
-    required = ("cutoff_hz", "valid_segment_count", "total_segment_count", "cutoff_stable")
+    required = (
+        "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
+        "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
+        "cutoff_stable", "sampled_windows", "skipped_windows",
+        "decoded_duration_seconds", "decode_stopped_at_seconds",
+        "decode_interrupted",
+    )
     if any(key not in stored for key in required):
         return None
+    # Reject parseable but malformed JSON before it reaches assess_file(),
+    # where bool("false") would silently become True.
+    for key in ("valid_segment_count", "total_segment_count"):
+        value = stored[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+    if stored["total_segment_count"] < 1 or stored["valid_segment_count"] > stored["total_segment_count"]:
+        return None
+    ratio = stored["valid_segment_ratio"]
+    if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not math.isfinite(ratio) or not 0 <= ratio <= 1:
+        return None
+    if not isinstance(stored["cutoff_stable"], bool) or not isinstance(stored["decode_interrupted"], bool):
+        return None
+    for key, minimum in (("cutoff_hz", 0), ("cutoff_spread_hz", 0)):
+        value = stored[key]
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value < minimum
+            or (key == "cutoff_hz" and value == 0)
+        ):
+            return None
+    cutoffs = stored["segment_cutoffs_hz"]
+    if not isinstance(cutoffs, list) or len(cutoffs) != stored["total_segment_count"]:
+        return None
+    if any(value is not None and (
+        isinstance(value, bool) or not isinstance(value, (int, float))
+        or not math.isfinite(value) or value <= 0
+    ) for value in cutoffs):
+        return None
+    for key in ("sampled_windows", "skipped_windows"):
+        if not isinstance(stored[key], list):
+            return None
+        for window in stored[key]:
+            if not isinstance(window, dict):
+                return None
+            start, end = window.get("start_seconds"), window.get("end_seconds")
+            if (
+                isinstance(start, bool) or not isinstance(start, (int, float))
+                or isinstance(end, bool) or not isinstance(end, (int, float))
+                or not math.isfinite(start) or not math.isfinite(end)
+                or start < 0 or end <= start
+            ):
+                return None
+    for key in ("decoded_duration_seconds", "decode_stopped_at_seconds"):
+        value = stored[key]
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value < 0
+        ):
+            return None
 
     codec = str(stored.get("codec") or row["codec"] or "").lower()
     info = {
@@ -105,13 +166,16 @@ def _matches_library_file(row: sqlite3.Row, library_root: str | Path | None) -> 
     root = Path(library_root).resolve()
     candidate = Path(row["path"])
     try:
+        entry = candidate.lstat()
+        if stat.S_ISLNK(entry.st_mode) or not stat.S_ISREG(entry.st_mode):
+            return False
         resolved = candidate.resolve(strict=True)
         if resolved != root and root not in resolved.parents:
             return False
-        stat = resolved.stat()
+        metadata = resolved.stat()
     except (OSError, RuntimeError):
         return False
-    return stat.st_size == row["size"] and stat.st_mtime_ns == row["mtime_ns"]
+    return metadata.st_size == row["size"] and metadata.st_mtime_ns == row["mtime_ns"]
 
 
 def _select_candidates(conn: sqlite3.Connection):
@@ -189,6 +253,18 @@ def reassess_database(
             # consistent snapshot without copying a live database file blindly.
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             backup_path = path.with_name(f"{path.name}.before-assessment-{stamp}.bak")
+            suffix = 1
+            while True:
+                try:
+                    # Reserve a unique destination; never overwrite a prior snapshot.
+                    with backup_path.open("xb"):
+                        pass
+                    break
+                except FileExistsError:
+                    backup_path = path.with_name(
+                        f"{path.name}.before-assessment-{stamp}-{suffix}.bak"
+                    )
+                    suffix += 1
             backup_conn = sqlite3.connect(backup_path)
             source_conn = _connect(path, readonly=True)
             try:
@@ -198,6 +274,9 @@ def reassess_database(
                 backup_conn.close()
 
             for updated, row in updates:
+                if library_root is not None and not _matches_library_file(row, library_root):
+                    counts["missing_or_changed_file"] += 1
+                    continue
                 payload = json.dumps(updated, ensure_ascii=False, default=str)
                 cur = conn.execute(
                     """
