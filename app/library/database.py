@@ -463,9 +463,12 @@ class Database:
         )
         return int(rows[0]["n"])
 
-    def review_folder_unreviewed(self, folder, decision, direct_only=False, return_batch=False):
-        """Apply a bulk decision to all unreviewed possible transcodes in this folder tree.
+    def review_folder_unreviewed(self, folder, decision, direct_only=False,
+                                  return_batch=False, expected_count=None):
+        """Apply a bulk decision to current unreviewed candidates atomically.
 
+        If expected_count is supplied, reject the action unless the candidate
+        set still has that exact size inside the write transaction.
         With return_batch=True the result is (count, batch), where batch is the
         accepted_at stamp written to every row, so the decision can be undone.
         """
@@ -491,6 +494,11 @@ class Database:
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
                 ).fetchall()
+                if expected_count is not None and len(rows) != expected_count:
+                    raise ValueError(
+                        f"Review candidates changed: preview showed {expected_count}, "
+                        f"but {len(rows)} are currently eligible. Refresh and confirm again."
+                    )
                 # Keep the timestamp sortable while making the batch identifier unique.
                 accepted_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ") + "-" + uuid.uuid4().hex
                 self._conn.executemany(
