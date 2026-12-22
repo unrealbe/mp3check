@@ -710,12 +710,27 @@ def test_manual_review_is_separate_and_invalidates_when_file_changes(library, cl
 
 
 def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
     albums = client.get("/api/library/albums").json()
     assert albums["total"] == 1
-    assert albums["items"][0]["path"] == "A"
-    assert albums["items"][0]["tracks"] == 1
+    album = albums["items"][0]
+    assert album["path"] == "A"
+    assert album["tracks"] == 2
+    assert {track["path"] for track in album["suspicious_tracks"]} == {
+        "A/fake.mp3", "A/uncertain.mp3"
+    }
+    uncertain = next(row for row in client.get("/api/library/files", params={"path": "A"}).json()["items"]
+                     if row["path"] == "A/uncertain.mp3")
+    assert client.post(
+        f"/api/library/files/{uncertain['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 200
+    album = client.get("/api/library/albums").json()["items"][0]
+    assert album["validated_not_transcode"] == 1
+    assert [track["path"] for track in album["validated_tracks"]] == ["A/uncertain.mp3"]
+    assert [track["path"] for track in album["suspicious_tracks"]] == ["A/fake.mp3"]
     accepted = client.post("/api/library/albums/accept", json={"path": "A", "decision":"indeed_transcode"})
     assert accepted.json() == {"accepted": 1, "decision": "indeed_transcode"}
     assert client.get("/api/library/albums").json()["total"] == 0
