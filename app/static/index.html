@@ -580,7 +580,9 @@ $('lib-album-list').addEventListener('click',async e=>{
  const review=e.target.closest('[data-lib-album-review]');
  if(review){
   if(libReviewActionBusy)return;
-  const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button'),queueBefore=libReviewQueue.slice();
+  const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button'),queueBefore=libReviewQueue.slice(),count=Number(review.dataset.count)||0;
+  const actionText=decision==='indeed_transcode'?'confirm as transcodes':'validate as not transcodes';
+  if(!confirm('Apply this decision to '+count+' currently suspicious direct tracks in album “'+path+'”? New files added later will not inherit this decision.'))return;
   libSetReviewActionBusy(true);buttons.forEach(b=>b.disabled=true);
   try{
    const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});
