@@ -557,7 +557,7 @@ $('lib-reanalysis-resume').onclick=async()=>{try{await libRequest('/api/library/
 $('lib-reanalysis-stop').onclick=async()=>{try{await libRequest('/api/library/reanalysis/stop',{method:'POST'});await libLoadReanalysis()}catch(e){libShowError(e)}};
 $('lib-retry-all-errors').onclick=libRetryAllErrors;
 $('lib-start').onclick=libStartScan;$('lib-lossless').onclick=libStartLosslessScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
-$('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
+$('lib-breadcrumb').addEventListener('click',e=>{if(libReviewActionBusy)return;const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-next-review-folder-nav').onclick=()=>libAdvanceReviewQueue(true).catch(libShowError);
 $('lib-prev-review-folder-nav').onclick=()=>libPreviousReviewFolder().catch(libShowError);
 $('lib-undo-review-decision').onclick=()=>libUndoLastDecision();
@@ -584,20 +584,22 @@ $('lib-folder-actions').addEventListener('click',async e=>{
  }catch(err){libShowError(err)}
  finally{libSetReviewActionBusy(false)}
 });
-$('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
+$('lib-folder-list').addEventListener('click',e=>{if(libReviewActionBusy)return;const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
+ if(libReviewActionBusy)return;
  const review=e.target.closest('[data-lib-album-review]');
  if(review){
-  if(libReviewActionBusy)return;
-  const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button'),queueBefore=libReviewQueue.slice(),count=Number(review.dataset.count)||0;
-  if(!confirm('Apply this decision to '+count+' currently suspicious direct tracks in album “'+path+'”? New files added later will not inherit this decision.'))return;
+  const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button'),queueBefore=libReviewQueue.slice();
   libSetReviewActionBusy(true);buttons.forEach(b=>b.disabled=true);
   try{
-   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});
+   const preview=await libRequest('/api/library/folders/review-preview?'+new URLSearchParams({path,direct_only:'true'}));
+   if(!preview.count){$('lib-message').textContent='No unreviewed suspicious tracks remain in '+path+'.';return}
+   if(!confirm('Apply this decision to '+preview.count+' currently suspicious direct tracks in album “'+path+'”? New files added later will not inherit this decision.'))return;
+   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true,expected_count:preview.count})});
    libRecordDecision(path,decision,true,result);$('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.';
    await libRefresh();libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path,queueBefore);
-  }catch(err){buttons.forEach(b=>b.disabled=false);libShowError(err)}
-  finally{libSetReviewActionBusy(false);libUpdateReviewNav()}
+  }catch(err){libShowError(err)}
+  finally{buttons.forEach(b=>b.disabled=false);libSetReviewActionBusy(false);libUpdateReviewNav()}
   return;
  }
  const b=e.target.closest('[data-lib-album-path]');if(!b)return;
@@ -606,6 +608,7 @@ $('lib-album-list').addEventListener('click',async e=>{
 });
 $('lib-verified').addEventListener('toggle',()=>{if($('lib-verified').open)libLoadVerifiedTranscodes().catch(libShowError)});
 $('lib-verified-list').addEventListener('click',async e=>{
+ if(libReviewActionBusy)return;
  const b=e.target.closest('[data-lib-open-folder]');if(!b)return;
  libIncludeReviewQueue=false;libFolderPath=b.dataset.libOpenFolder||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-review-filter').value='';$('lib-folder-browser').open=true;
  try{await libLoadFolders();await libLoadFiles();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}
