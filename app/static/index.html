@@ -472,7 +472,7 @@ async function libUndoLastDecision(){
   if(libReviewQueue.some(x=>x.path===last.path||x.path.startsWith(last.path+'/')))await libOpenReviewFolder(last.path);
   $('lib-message').textContent=r.restored?'Undone: '+r.restored+' tracks in '+last.path+' are back in the review queue.':'Nothing to undo in '+last.path+'; those reviews were already changed.';
  }catch(e){libShowError(e)}
- finally{buttons.forEach(b=>b.disabled=false);libSetReviewActionBusy(false);libUpdateReviewNav()}
+ finally{libSetReviewActionBusy(false);libUpdateReviewNav()}
 }
 async function libLoadVerifiedTranscodes(){
   const list=$('lib-verified-list'),pageSize=500;
