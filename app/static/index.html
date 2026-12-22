@@ -78,6 +78,11 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 .lib-verified-list{display:grid;gap:9px}.lib-verified-folder{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}.lib-verified-folder>summary{padding:11px 12px;cursor:pointer;font-size:13px;font-weight:700;overflow-wrap:anywhere}.lib-verified-folder[open]>summary{border-bottom:1px solid var(--line)}.lib-verified-folder-content{display:grid;gap:7px;padding:9px}.lib-verified-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}.lib-verified-path{min-width:0;overflow-wrap:anywhere;font-size:12px}.lib-verified-meta{display:block;color:var(--mut);font-size:11px;margin-top:3px}.lib-verified-open{white-space:nowrap}
 .lib-album{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:12px}
 .lib-album-main{flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:2px;font-weight:700;overflow-wrap:anywhere}
+.lib-album-track-details{flex:0 0 100%;border-top:1px solid var(--line);padding:10px 12px 2px;font-size:12px}
+.lib-album-track-details>summary{cursor:pointer;font-weight:650;color:var(--mut)}
+.lib-album-track-details h4{margin:12px 0 4px;font-size:12px}
+.lib-album-track-details ul{margin:4px 0 10px;padding-left:20px;overflow-wrap:anywhere}
+.lib-album-track-details li{margin:4px 0}
 .lib-album-meta{display:block;color:var(--mut);font-size:11px;font-weight:400}
 .lib-accept{background:var(--bad-bg);border-color:color-mix(in srgb,var(--bad) 35%,var(--line));color:var(--bad);font-weight:700}.lib-reject{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 35%,var(--line));color:var(--ok);font-weight:700}.lib-review-actions{display:flex;gap:6px;flex-wrap:wrap}
 .lib-detail .lib-spectrogram[hidden]{display:none}
@@ -581,7 +586,6 @@ $('lib-album-list').addEventListener('click',async e=>{
  if(review){
   if(libReviewActionBusy)return;
   const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button'),queueBefore=libReviewQueue.slice(),count=Number(review.dataset.count)||0;
-  const actionText=decision==='indeed_transcode'?'confirm as transcodes':'validate as not transcodes';
   if(!confirm('Apply this decision to '+count+' currently suspicious direct tracks in album “'+path+'”? New files added later will not inherit this decision.'))return;
   libSetReviewActionBusy(true);buttons.forEach(b=>b.disabled=true);
   try{
