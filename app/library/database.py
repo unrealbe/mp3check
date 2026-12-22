@@ -565,8 +565,9 @@ class Database:
             for row in rows:
                 item = albums[row["album_path"]]
                 for key in ("tracks", "total_tracks", "likely_transcoded",
-                            "inconclusive", "consistent", "reviewed", "error",
-                            "not_analyzed", "analyzed_tracks"):
+                            "inconclusive", "consistent", "reviewed",
+                            "validated_not_transcode", "confirmed_transcodes",
+                            "error", "not_analyzed", "analyzed_tracks"):
                     item.setdefault(key, 0)
                 count = row["n"]
                 item["total_tracks"] += count
@@ -579,6 +580,10 @@ class Database:
                     item["not_analyzed"] += count
                 if row["review_decision"] is not None:
                     item["reviewed"] += count
+                    if row["review_decision"] == "not_a_transcode":
+                        item["validated_not_transcode"] += count
+                    elif row["review_decision"] == "indeed_transcode":
+                        item["confirmed_transcodes"] += count
                 elif status == "consistent":
                     item["consistent"] += count
                 elif status in ("likely_transcoded", "inconclusive"):
@@ -592,7 +597,55 @@ class Database:
             total = item.get("total_tracks", 0)
             item["flagged_percent"] = round(100 * item["tracks"] / total, 1) if total else 0.0
             item["analysis_coverage_percent"] = round(100 * item["analyzed_tracks"] / total, 1) if total else 0.0
+            item["suspicious_tracks"] = []
+            item["validated_tracks"] = []
+            item["confirmed_tracks"] = []
             queued.append(item)
+
+        # Attach direct-child track detail for the album cards. Keep the query
+        # batched so large libraries do not create one SQL round-trip per album.
+        for offset in range(0, len(queued), 200):
+            batch = queued[offset:offset + 200]
+            values = ",".join("(?,?,?)" for _ in batch)
+            args = []
+            for album in batch:
+                lower = album["path"].rstrip("/") + "/"
+                upper = album["path"].rstrip("/") + "0"
+                args.extend((album["path"], lower, upper))
+            details = self._all(
+                "WITH albums(path, lower_bound, upper_bound) AS (VALUES " + values + ") "
+                "SELECT albums.path AS album_path, files.path, files.status, "
+                "files.reported_kbps, files.spectral_profile_kbps, "
+                "reviews.decision AS review_decision "
+                "FROM albums JOIN files ON files.path >= albums.lower_bound "
+                "AND files.path < albums.upper_bound "
+                "AND instr(substr(files.path, length(albums.lower_bound) + 1), '/') = 0 "
+                "LEFT JOIN reviews ON reviews.path=files.path "
+                "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
+                "WHERE lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
+                "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
+                "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
+                "AND COALESCE(files.compatibility_override,0)=0 "
+                "ORDER BY albums.path, files.path COLLATE NOCASE",
+                args,
+            )
+            by_path = {album["path"]: album for album in batch}
+            for row in details:
+                album = by_path[row["album_path"]]
+                track = {
+                    "path": row["path"],
+                    "name": Path(row["path"]).name,
+                    "status": row["status"],
+                    "reported_kbps": row["reported_kbps"],
+                    "spectral_profile_kbps": row["spectral_profile_kbps"],
+                }
+                if row["review_decision"] == "not_a_transcode":
+                    album["validated_tracks"].append(track)
+                elif row["review_decision"] == "indeed_transcode":
+                    album["confirmed_tracks"].append(track)
+                elif row["status"] in ("likely_transcoded", "inconclusive"):
+                    album["suspicious_tracks"].append(track)
+
         return sorted(
             queued,
             key=lambda item: (
