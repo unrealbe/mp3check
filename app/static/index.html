@@ -78,6 +78,11 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
 .lib-verified-list{display:grid;gap:9px}.lib-verified-folder{border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}.lib-verified-folder>summary{padding:11px 12px;cursor:pointer;font-size:13px;font-weight:700;overflow-wrap:anywhere}.lib-verified-folder[open]>summary{border-bottom:1px solid var(--line)}.lib-verified-folder-content{display:grid;gap:7px;padding:9px}.lib-verified-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2)}.lib-verified-path{min-width:0;overflow-wrap:anywhere;font-size:12px}.lib-verified-meta{display:block;color:var(--mut);font-size:11px;margin-top:3px}.lib-verified-open{white-space:nowrap}
 .lib-album{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:12px}
 .lib-album-main{flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:2px;font-weight:700;overflow-wrap:anywhere}
+.lib-album-track-details{flex:0 0 100%;border-top:1px solid var(--line);padding:10px 12px 2px;font-size:12px}
+.lib-album-track-details>summary{cursor:pointer;font-weight:650;color:var(--mut)}
+.lib-album-track-details h4{margin:12px 0 4px;font-size:12px}
+.lib-album-track-details ul{margin:4px 0 10px;padding-left:20px;overflow-wrap:anywhere}
+.lib-album-track-details li{margin:4px 0}
 .lib-album-meta{display:block;color:var(--mut);font-size:11px;font-weight:400}
 .lib-accept{background:var(--bad-bg);border-color:color-mix(in srgb,var(--bad) 35%,var(--line));color:var(--bad);font-weight:700}.lib-reject{background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 35%,var(--line));color:var(--ok);font-weight:700}.lib-review-actions{display:flex;gap:6px;flex-wrap:wrap}
 .lib-detail .lib-spectrogram[hidden]{display:none}
@@ -172,8 +177,8 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
    <div class="lib-pager"><span id="lib-page-label">0 files</span><button id="lib-prev" type="button" disabled>Previous</button><button id="lib-next" type="button" disabled>Next</button></div>
   </div>
  </details>
- <details id="lib-albums"><summary><span>Review queue</span> <span class="muted" id="lib-album-count">Loading…</span></summary><div class="lib-album-content"><div class="lib-review-queue-controls"><label><input id="lib-auto-advance" type="checkbox" checked> Automatically open the next folder after review</label></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Problem albums will appear here after scanning.</div></div></div></details>
- <details id="lib-verified"><summary><span>Verified transcodes</span> <span class="muted" id="lib-verified-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-verified-list" class="lib-verified-list"><div class="lib-empty">Manually confirmed transcodes will appear here.</div></div></div></details>
+ <details id="lib-albums" open><summary><span>Albums to Replace</span> <span class="muted" id="lib-album-count">Loading…</span></summary><div class="lib-album-content"><p class="muted">Albums are ranked by the share of eligible tracks flagged as likely transcodes or inconclusive. Review exceptions here; album and folder decisions apply only to currently eligible tracks, not files added later.</p><div class="lib-review-queue-controls"><label><input id="lib-auto-advance" type="checkbox" checked> Automatically open the next album after review</label></div><div id="lib-album-list" class="lib-album-list"><div class="lib-empty">Albums needing replacement will appear here after scanning.</div></div></div></details>
+ <details id="lib-verified"><summary><span>Confirmed transcodes</span> <span class="muted" id="lib-verified-count">Loading…</span></summary><div class="lib-album-content"><div id="lib-verified-list" class="lib-verified-list"><div class="lib-empty">Manually confirmed transcodes will appear here.</div></div></div></details>
 </section>
 <div id="drop" role="button" tabindex="0"><strong>Drop audio files here</strong> or click to choose<input id="pick" type="file" accept="audio/*,.mp3,.flac,.m4a,.wav,.ogg,.opus" multiple hidden></div>
 <div id="progress"><span id="ptext"></span><i><b id="pbar"></b></i></div>
@@ -396,18 +401,22 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
 }
 async function libLoadAlbums(){
- const d=await libRequest('/api/library/albums'),list=$('lib-album-list');libReviewQueue=d.items||[];$('lib-album-count').textContent=(d.total||0)+' albums';
+ const d=await libRequest('/api/library/albums'),list=$('lib-album-list');libReviewQueue=d.items||[];$('lib-album-count').textContent=(d.total||0)+' albums to review';
  libUpdateReviewNav();
- if(!d.items.length){list.innerHTML='<div class="lib-empty">Review queue is empty.</div>';return}
+ if(!d.items.length){list.innerHTML='<div class="lib-empty">No albums currently need replacement.</div>';return}
+ const renderTracks=(tracks,empty)=>tracks&&tracks.length?'<ul>'+tracks.map(t=>'<li>'+esc(t.path||t.name)+' <span class="muted">· '+esc(t.status||'reviewed')+(t.reported_kbps?' · reported '+t.reported_kbps+' kbps':'')+(t.spectral_profile_kbps?' · profile '+t.spectral_profile_kbps+' kbps':'')+'</span></li>').join('')+'</ul>':'<p class="muted">'+empty+'</p>';
  list.innerHTML=d.items.map(x=>{
   const suspect=Number(x.likely_transcoded)||0,uncertain=Number(x.inconclusive)||0;
   const flagged=Number(x.tracks)||0,total=Number(x.total_tracks)||flagged;
   const consistent=Number(x.consistent)||0,reviewed=Number(x.reviewed)||0;
+  const validated=Number(x.validated_not_transcode)||0,confirmed=Number(x.confirmed_transcodes)||0;
   const percent=Number(x.flagged_percent)||0;
   const coverage=Number(x.analysis_coverage_percent)||0,error=Number(x.error)||0,pending=Number(x.not_analyzed)||0;
   const style=suspect&&uncertain?'lib-album-mixed':suspect?'lib-album-suspect':'lib-album-inconclusive';
-  const context=flagged+' / '+total+' tracks need review ('+percent+'%) · '+consistent+' consistent'+(reviewed?' · '+reviewed+' already reviewed':'')+' · '+coverage+'% analysed'+(error?' · '+error+' errors':'')+(pending?' · '+pending+' pending':'');
-  return '<div class="lib-album-card '+style+'"><div class="lib-album-heading"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-counts"><span class="lib-album-count">'+esc(context)+'</span><span class="lib-album-count suspect">'+suspect+' likely transcoded</span><span class="lib-album-count uncertain">'+uncertain+' inconclusive</span></span></button>'+(x.path==='.'?'':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-album-review="'+esc(x.path)+'" data-decision="indeed_transcode">All indeed transcodes</button><button type="button" class="lib-reject" data-lib-album-review="'+esc(x.path)+'" data-decision="not_a_transcode">All not a transcode</button></div>')+'</div></div>';
+  const context=flagged+' / '+total+' eligible tracks flagged ('+percent+'%) · '+consistent+' consistent'+(validated?' · '+validated+' validated':'')+(confirmed?' · '+confirmed+' confirmed':'')+' · '+coverage+'% analysed'+(error?' · '+error+' errors':'')+(pending?' · '+pending+' pending':'');
+  const detail='<details class="lib-album-track-details"><summary>Show tracks · '+flagged+' suspicious · '+validated+' validated</summary><h4>Suspicious tracks</h4>'+renderTracks(x.suspicious_tracks,'No unresolved suspicious tracks.')+'<h4>Validated · not a transcode</h4>'+renderTracks(x.validated_tracks,'No tracks validated yet.')+(confirmed?'<h4>Confirmed transcodes</h4>'+renderTracks(x.confirmed_tracks,''):'')+'</details>';
+  const actions=x.path==='.'?'':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-album-review="'+esc(x.path)+'" data-count="'+flagged+'" data-decision="indeed_transcode">Confirm '+flagged+' as transcodes</button><button type="button" class="lib-reject" data-lib-album-review="'+esc(x.path)+'" data-count="'+flagged+'" data-decision="not_a_transcode">Validate '+flagged+' as not transcodes</button></div>';
+  return '<div class="lib-album-card '+style+'"><div class="lib-album-heading"><button type="button" class="lib-album-main" data-lib-album-path="'+esc(x.path)+'">'+esc(x.name)+'<span class="lib-album-meta">'+esc(x.path)+'</span><span class="lib-album-counts"><span class="lib-album-count">'+esc(context)+'</span><span class="lib-album-count suspect">'+suspect+' likely transcodes</span><span class="lib-album-count uncertain">'+uncertain+' inconclusive</span></span></button>'+actions+'</div>'+detail+'</div>';
  }).join('');
 }
 async function libOpenReviewFolder(path){
@@ -548,7 +557,7 @@ $('lib-reanalysis-resume').onclick=async()=>{try{await libRequest('/api/library/
 $('lib-reanalysis-stop').onclick=async()=>{try{await libRequest('/api/library/reanalysis/stop',{method:'POST'});await libLoadReanalysis()}catch(e){libShowError(e)}};
 $('lib-retry-all-errors').onclick=libRetryAllErrors;
 $('lib-start').onclick=libStartScan;$('lib-lossless').onclick=libStartLosslessScan;$('lib-pause').onclick=libPauseScan;$('lib-resume').onclick=libResumeScan;$('lib-cancel').onclick=libCancelScan;$('lib-refresh').onclick=libRefresh;
-$('lib-breadcrumb').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
+$('lib-breadcrumb').addEventListener('click',e=>{if(libReviewActionBusy)return;const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-next-review-folder-nav').onclick=()=>libAdvanceReviewQueue(true).catch(libShowError);
 $('lib-prev-review-folder-nav').onclick=()=>libPreviousReviewFolder().catch(libShowError);
 $('lib-undo-review-decision').onclick=()=>libUndoLastDecision();
@@ -558,32 +567,39 @@ $('lib-folder-actions').addEventListener('click',async e=>{
  const transcodes=e.target.closest('#lib-bulk-transcodes'),falsePositives=e.target.closest('#lib-bulk-false-positives');
  const bulk=transcodes||falsePositives;if(!bulk)return;
  if(libReviewActionBusy)return;
- if(!libFolderPath){libShowError(new Error('Select a folder first; whole-library bulk review is disabled.'));return}
+ const targetPath=libFolderPath;
+ if(!targetPath){libShowError(new Error('Select a folder first; whole-library bulk review is disabled.'));return}
  const decision=transcodes?'indeed_transcode':'not_a_transcode',queueBefore=libReviewQueue.slice();
- $('lib-message').textContent=transcodes?'Confirming unreviewed likely-transcoded and inconclusive tracks in '+libFolderPath+'…':'Marking unreviewed tracks as not a transcode in '+libFolderPath+'…';
  libSetReviewActionBusy(true);
  try{
-  const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:libFolderPath,decision})});
-  libRecordDecision(libFolderPath,decision,false,result);
-  $('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' unreviewed tracks in '+libFolderPath+'.';
+  const preview=await libRequest('/api/library/folders/review-preview?'+new URLSearchParams({path:targetPath}));
+  if(!preview.count){$('lib-message').textContent='No unreviewed suspicious tracks in '+targetPath+'.';return}
+  if(!confirm('Apply this decision to '+preview.count+' currently unreviewed suspicious tracks in folder “'+targetPath+'”? New files added later will not inherit this decision.'))return;
+  $('lib-message').textContent=transcodes?'Confirming unreviewed likely-transcoded and inconclusive tracks in '+targetPath+'…':'Marking unreviewed tracks as not a transcode in '+targetPath+'…';
+  const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:targetPath,decision,expected_count:preview.count})});
+  libRecordDecision(targetPath,decision,false,result);
+  $('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' unreviewed tracks in '+targetPath+'.';
   await libLoadOverview();await libLoadFolders();await libLoadFiles();await libLoadAlbums();if($('lib-verified').open)await libLoadVerifiedTranscodes();
-  libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath,queueBefore);
+  libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,targetPath,queueBefore);
  }catch(err){libShowError(err)}
  finally{libSetReviewActionBusy(false)}
 });
-$('lib-folder-list').addEventListener('click',e=>{const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
+$('lib-folder-list').addEventListener('click',e=>{if(libReviewActionBusy)return;const b=e.target.closest('[data-lib-path]');if(!b)return;libIncludeReviewQueue=false;$('lib-review-filter').value='';$('lib-folder-browser').open=true;libFolderPath=b.dataset.libPath||'';libOffset=0;libLoadFolders().then(()=>Promise.all([libLoadFiles(),libLoadReanalysis()])).catch(libShowError)});
 $('lib-album-list').addEventListener('click',async e=>{
+ if(libReviewActionBusy)return;
  const review=e.target.closest('[data-lib-album-review]');
  if(review){
-  if(libReviewActionBusy)return;
   const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button'),queueBefore=libReviewQueue.slice();
   libSetReviewActionBusy(true);buttons.forEach(b=>b.disabled=true);
   try{
-   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});
+   const preview=await libRequest('/api/library/folders/review-preview?'+new URLSearchParams({path,direct_only:'true'}));
+   if(!preview.count){$('lib-message').textContent='No unreviewed suspicious tracks remain in '+path+'.';return}
+   if(!confirm('Apply this decision to '+preview.count+' currently suspicious direct tracks in album “'+path+'”? New files added later will not inherit this decision.'))return;
+   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true,expected_count:preview.count})});
    libRecordDecision(path,decision,true,result);$('lib-message').textContent=(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.';
    await libRefresh();libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path,queueBefore);
-  }catch(err){buttons.forEach(b=>b.disabled=false);libShowError(err)}
-  finally{libSetReviewActionBusy(false);libUpdateReviewNav()}
+  }catch(err){libShowError(err)}
+  finally{buttons.forEach(b=>b.disabled=false);libSetReviewActionBusy(false);libUpdateReviewNav()}
   return;
  }
  const b=e.target.closest('[data-lib-album-path]');if(!b)return;
@@ -592,6 +608,7 @@ $('lib-album-list').addEventListener('click',async e=>{
 });
 $('lib-verified').addEventListener('toggle',()=>{if($('lib-verified').open)libLoadVerifiedTranscodes().catch(libShowError)});
 $('lib-verified-list').addEventListener('click',async e=>{
+ if(libReviewActionBusy)return;
  const b=e.target.closest('[data-lib-open-folder]');if(!b)return;
  libIncludeReviewQueue=false;libFolderPath=b.dataset.libOpenFolder||'';libOffset=0;$('lib-search').value='';$('lib-status').value='';$('lib-review-filter').value='';$('lib-folder-browser').open=true;
  try{await libLoadFolders();await libLoadFiles();$('lib-folders').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){libShowError(err)}

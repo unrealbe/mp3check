@@ -710,19 +710,99 @@ def test_manual_review_is_separate_and_invalidates_when_file_changes(library, cl
 
 
 def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
     assert client.post("/api/library/scan").status_code == 202
     library.manager.join(10)
     albums = client.get("/api/library/albums").json()
     assert albums["total"] == 1
-    assert albums["items"][0]["path"] == "A"
-    assert albums["items"][0]["tracks"] == 1
-    accepted = client.post("/api/library/albums/accept", json={"path": "A", "decision":"indeed_transcode"})
-    assert accepted.json() == {"accepted": 1, "decision": "indeed_transcode"}
+    album = albums["items"][0]
+    assert album["path"] == "A"
+    assert album["tracks"] == 2
+    assert {track["path"] for track in album["suspicious_tracks"]} == {
+        "A/fake.mp3", "A/uncertain.mp3"
+    }
+    uncertain = next(row for row in client.get("/api/library/files", params={"path": "A"}).json()["items"]
+                     if row["path"] == "A/uncertain.mp3")
+    assert client.post(
+        f"/api/library/files/{uncertain['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 200
+    album = client.get("/api/library/albums").json()["items"][0]
+    assert album["validated_not_transcode"] == 1
+    assert [track["path"] for track in album["validated_tracks"]] == ["A/uncertain.mp3"]
+    assert [track["path"] for track in album["suspicious_tracks"]] == ["A/fake.mp3"]
+    album_preview = client.get(
+        "/api/library/folders/review-preview",
+        params={"path": "A", "direct_only": "true"},
+    )
+    assert album_preview.json()["count"] == 1
+    stale_album = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "indeed_transcode",
+              "direct_only": True, "expected_count": 2},
+    )
+    assert stale_album.status_code == 409
+    accepted = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "indeed_transcode",
+              "direct_only": True, "expected_count": album_preview.json()["count"]},
+    )
+    assert accepted.json()["accepted"] == 1
     assert client.get("/api/library/albums").json()["total"] == 0
     rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_accepted"] is True
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_decision"] == "indeed_transcode"
     assert client.post("/api/library/albums/accept", json={"path": "../..", "decision":"indeed_transcode"}).status_code == 400
+
+def test_folder_review_preview_counts_only_current_unreviewed_candidates(library, client):
+    touch(library.root / "A" / "Nested" / "nested_fake.mp3")
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    recursive = client.get(
+        "/api/library/folders/review-preview", params={"path": "A"}
+    )
+    direct = client.get(
+        "/api/library/folders/review-preview",
+        params={"path": "A", "direct_only": "true"},
+    )
+    assert recursive.status_code == 200
+    assert recursive.json()["count"] == 3
+    assert direct.status_code == 200
+    assert direct.json()["count"] == 2
+
+    files = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    reviewed = next(row for row in files if row["path"] == "A/uncertain.mp3")
+    assert client.post(
+        f"/api/library/files/{reviewed['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 200
+    recursive = client.get(
+        "/api/library/folders/review-preview", params={"path": "A"}
+    )
+    direct = client.get(
+        "/api/library/folders/review-preview",
+        params={"path": "A", "direct_only": "true"},
+    )
+    assert recursive.json()["count"] == 2
+    assert direct.json()["count"] == 1
+
+    stale = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "indeed_transcode", "expected_count": 3},
+    )
+    assert stale.status_code == 409
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "indeed_transcode", "expected_count": 2},
+    ).json()["accepted"] == 2
+    assert client.get(
+        "/api/library/folders/review-preview", params={"path": "A"}
+    ).json()["count"] == 0
+    assert client.get(
+        "/api/library/folders/review-preview", params={"path": "."}
+    ).status_code == 400
+
 
 def test_bulk_folder_transcode_review_accepts_unreviewed_possible_transcodes(library, client):
     touch(library.root / "A" / "Nested" / "nested_fake.mp3")

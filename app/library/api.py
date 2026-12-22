@@ -33,6 +33,7 @@ class FolderReviewRequest(BaseModel):
     path: str
     decision: Literal["indeed_transcode", "not_a_transcode"]
     direct_only: bool = False
+    expected_count: int | None = Field(default=None, ge=0)
 
 
 class FolderReviewUndoRequest(BaseModel):
@@ -377,8 +378,13 @@ def make_router(get_library):
         lib = get_library()
         items = []
         for album in lib.db.albums_needing_review(str(lib.root.resolve())):
-            try: album["path"] = Path(album["path"]).relative_to(lib.root.resolve()).as_posix()
-            except ValueError: continue
+            try:
+                album["path"] = Path(album["path"]).relative_to(lib.root.resolve()).as_posix()
+                for key in ("suspicious_tracks", "validated_tracks", "confirmed_tracks"):
+                    for track in album.get(key, []):
+                        track["path"] = Path(track["path"]).relative_to(lib.root.resolve()).as_posix()
+            except ValueError:
+                continue
             items.append(album)
         return {"items": items, "total": len(items)}
 
@@ -423,6 +429,18 @@ def make_router(get_library):
             raise HTTPException(400, "Choose a folder inside the music library")
         return {"accepted": lib.db.accept_folder_transcodes(str(target))}
 
+    @router.get("/folders/review-preview")
+    def folder_review_preview(path: str, direct_only: bool = False):
+        lib = get_library()
+        try:
+            target = lib.manager._resolve(path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc))
+        if target == lib.root.resolve() or not target.is_dir():
+            raise HTTPException(400, "Choose a subfolder inside the music library")
+        return {"path": path, "direct_only": direct_only,
+                "count": lib.db.count_folder_review_candidates(str(target), direct_only=direct_only)}
+
     @router.post("/folders/review")
     def review_folder(body: FolderReviewRequest):
         lib = get_library()
@@ -432,8 +450,12 @@ def make_router(get_library):
             raise HTTPException(400, str(exc))
         if target == lib.root.resolve() or not target.is_dir():
             raise HTTPException(400, "Choose a subfolder inside the music library; bulk review of the entire library is disabled")
-        accepted, batch = lib.db.review_folder_unreviewed(
-            str(target), body.decision, direct_only=body.direct_only, return_batch=True)
+        try:
+            accepted, batch = lib.db.review_folder_unreviewed(
+                str(target), body.decision, direct_only=body.direct_only,
+                return_batch=True, expected_count=body.expected_count)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
         return {"accepted": accepted, "decision": body.decision, "batch": batch}
 
     @router.post("/folders/review/undo")
@@ -454,7 +476,10 @@ def make_router(get_library):
         try: target = lib.manager._resolve(body.path)
         except (ValueError, OSError) as exc: raise HTTPException(400, str(exc))
         if target == lib.root.resolve() or not target.is_dir(): raise HTTPException(400, "Choose an album folder inside the music library")
-        return {"accepted": lib.db.accept_folder(str(target), body.decision), "decision": body.decision}
+        accepted, _batch = lib.db.review_folder_unreviewed(
+            str(target), body.decision, direct_only=True, return_batch=True
+        )
+        return {"accepted": accepted, "decision": body.decision}
 
     @router.post("/files/{file_id}/accept")
     def accept_file(file_id: int, body: ReviewDecisionRequest):
