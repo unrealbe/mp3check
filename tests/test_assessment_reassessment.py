@@ -106,7 +106,6 @@ def test_apply_creates_consistent_backup_preserves_reviews_and_is_idempotent(tmp
     ).fetchone()
     snapshot.close()
     assert snapshot_row[0] == "inconclusive"
-    assert json.loads(snapshot_row[1])["assessment_revision"] if "assessment_revision" in json.loads(snapshot_row[1]) else True
     assert "assessment_revision" not in json.loads(snapshot_row[1])
     assert snapshot_row[2] == 15
 
