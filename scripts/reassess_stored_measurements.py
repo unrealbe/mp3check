@@ -11,7 +11,6 @@ from collections import Counter
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-import shutil
 import sqlite3
 import sys
 
@@ -88,12 +87,31 @@ def _calculate(row: sqlite3.Row):
     inputs = _assessment_input(stored, row)
     if inputs is None:
         return None, "missing_measurements"
-    info, measurements = inputs
-    assessment = assess_file(info, measurements)
+    try:
+        info, measurements = inputs
+        assessment = assess_file(info, measurements)
+    except (TypeError, ValueError, OverflowError, KeyError):
+        return None, "invalid_measurements"
     updated = {**stored, **assessment, "assessment_revision": ASSESSMENT_REVISION}
     if "message" in updated:
         updated["message"] = assessment.get("explanation", updated.get("message"))
     return updated, None
+
+
+def _matches_library_file(row: sqlite3.Row, library_root: str | Path | None) -> bool:
+    """Check path identity and metadata without opening or reading audio bytes."""
+    if library_root is None:
+        return True
+    root = Path(library_root).resolve()
+    candidate = Path(row["path"])
+    try:
+        resolved = candidate.resolve(strict=True)
+        if resolved != root and root not in resolved.parents:
+            return False
+        stat = resolved.stat()
+    except (OSError, RuntimeError):
+        return False
+    return stat.st_size == row["size"] and stat.st_mtime_ns == row["mtime_ns"]
 
 
 def _select_candidates(conn: sqlite3.Connection):
@@ -113,7 +131,10 @@ def _select_candidates(conn: sqlite3.Connection):
     ).fetchall()
 
 
-def reassess_database(db_path: str | Path, apply: bool = False) -> dict:
+def reassess_database(
+    db_path: str | Path, apply: bool = False,
+    library_root: str | Path | None = None,
+) -> dict:
     path = Path(db_path)
     if not path.is_file():
         raise FileNotFoundError(f"Database not found: {path}")
@@ -133,6 +154,9 @@ def reassess_database(db_path: str | Path, apply: bool = False) -> dict:
         updates = []
         for row in rows:
             counts["examined"] += 1
+            if not _matches_library_file(row, library_root):
+                counts["missing_or_changed_file"] += 1
+                continue
             updated, skipped = _calculate(row)
             if skipped:
                 counts[skipped] += 1
@@ -162,9 +186,11 @@ def reassess_database(db_path: str | Path, apply: bool = False) -> dict:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             backup_path = path.with_name(f"{path.name}.before-assessment-{stamp}.bak")
             backup_conn = sqlite3.connect(backup_path)
+            source_conn = _connect(path, readonly=True)
             try:
-                conn.backup(backup_conn)
+                source_conn.backup(backup_conn)
             finally:
+                source_conn.close()
                 backup_conn.close()
 
             for updated, row in updates:
@@ -201,6 +227,9 @@ def reassess_database(db_path: str | Path, apply: bool = False) -> dict:
             "already_current": counts["already_current"],
             "missing_measurements": counts["missing_measurements"],
             "invalid_json": counts["invalid_json"],
+            "invalid_measurements": counts["invalid_measurements"],
+            "missing_or_changed_file": counts["missing_or_changed_file"],
+            "library_root_verified": library_root is not None,
             "backup": str(backup_path) if backup_path else None,
             "status_counts": {
                 key.removeprefix("status_"): value
@@ -219,12 +248,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", default="/data/mp3check.db", help="Path to mp3check.db")
     parser.add_argument(
+        "--library-root", default="/music",
+        help="Library mount used to verify path, size and mtime without reading audio bytes",
+    )
+    parser.add_argument(
         "--apply", action="store_true",
         help="Apply assessments and create a SQLite-consistent backup (default: dry-run)",
     )
     args = parser.parse_args(argv)
     try:
-        result = reassess_database(args.db, apply=args.apply)
+        result = reassess_database(args.db, apply=args.apply, library_root=args.library_root)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
