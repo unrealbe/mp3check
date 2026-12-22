@@ -2481,3 +2481,27 @@ def test_folder_rollup_keeps_reviewed_inconclusive_out_of_unreviewed_count(libra
     assert folder["reviewed_false_positives"] == 1
 
 
+
+
+def test_reviewed_inconclusive_track_keeps_folder_assessment_orange(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+
+    files = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    inconclusive = next(item for item in files if item["status"] == "inconclusive")
+    likely = next(item for item in files if item["status"] == "likely_transcoded")
+    for item in (inconclusive, likely):
+        response = client.post(
+            f"/api/library/files/{item['id']}/accept",
+            json={"decision": "not_a_transcode"},
+        )
+        assert response.status_code == 200
+
+    folder = next(
+        item for item in client.get("/api/library/folders").json()["items"]
+        if item["name"] == "A"
+    )
+    assert folder["inconclusive"] == 0
+    assert folder["assessment_inconclusive"] == 1
+    assert folder["assessment"] == "orange"
