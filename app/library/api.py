@@ -428,6 +428,18 @@ def make_router(get_library):
             raise HTTPException(400, "Choose a folder inside the music library")
         return {"accepted": lib.db.accept_folder_transcodes(str(target))}
 
+    @router.get("/folders/review-preview")
+    def folder_review_preview(path: str, direct_only: bool = False):
+        lib = get_library()
+        try:
+            target = lib.manager._resolve(path)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc))
+        if target == lib.root.resolve() or not target.is_dir():
+            raise HTTPException(400, "Choose a subfolder inside the music library")
+        return {"path": path, "direct_only": direct_only,
+                "count": lib.db.count_folder_review_candidates(str(target), direct_only=direct_only)}
+
     @router.post("/folders/review")
     def review_folder(body: FolderReviewRequest):
         lib = get_library()
