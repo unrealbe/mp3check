@@ -731,8 +731,23 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert album["validated_not_transcode"] == 1
     assert [track["path"] for track in album["validated_tracks"]] == ["A/uncertain.mp3"]
     assert [track["path"] for track in album["suspicious_tracks"]] == ["A/fake.mp3"]
-    accepted = client.post("/api/library/albums/accept", json={"path": "A", "decision":"indeed_transcode"})
-    assert accepted.json() == {"accepted": 1, "decision": "indeed_transcode"}
+    album_preview = client.get(
+        "/api/library/folders/review-preview",
+        params={"path": "A", "direct_only": "true"},
+    )
+    assert album_preview.json()["count"] == 1
+    stale_album = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "indeed_transcode",
+              "direct_only": True, "expected_count": 2},
+    )
+    assert stale_album.status_code == 409
+    accepted = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "indeed_transcode",
+              "direct_only": True, "expected_count": album_preview.json()["count"]},
+    )
+    assert accepted.json()["accepted"] == 1
     assert client.get("/api/library/albums").json()["total"] == 0
     rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
     assert next(row for row in rows if row["path"] == "A/fake.mp3")["review_accepted"] is True
