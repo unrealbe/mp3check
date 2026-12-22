@@ -396,7 +396,7 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  $('lib-prev').disabled=libOffset===0;$('lib-next').disabled=libOffset+LIB_PAGE_SIZE>=libTotal;
 }
 async function libLoadAlbums(){
- const d=await libRequest('/api/library/albums'),list=$('lib-album-list');libReviewQueue=d.items||[];$('lib-album-count').textContent=(d.total||0)+' albums to review';
+ const d=await libRequest('/api/library/albums?summary_only=true'),list=$('lib-album-list');libReviewQueue=d.items||[];$('lib-album-count').textContent=(d.total||0)+' albums to review';
  libUpdateReviewNav();
  if(!d.items.length){list.innerHTML='<div class="lib-empty">No albums currently need replacement.</div>';return}
  list.innerHTML=d.items.map(x=>{
@@ -472,7 +472,7 @@ async function libUndoLastDecision(){
   if(libReviewQueue.some(x=>x.path===last.path||x.path.startsWith(last.path+'/')))await libOpenReviewFolder(last.path);
   $('lib-message').textContent=r.restored?'Undone: '+r.restored+' tracks in '+last.path+' are back in the review queue.':'Nothing to undo in '+last.path+'; those reviews were already changed.';
  }catch(e){libShowError(e)}
- finally{libSetReviewActionBusy(false);libUpdateReviewNav()}
+ finally{buttons.forEach(b=>b.disabled=false);libSetReviewActionBusy(false);libUpdateReviewNav()}
 }
 async function libLoadVerifiedTranscodes(){
   const list=$('lib-verified-list'),pageSize=500;
