@@ -162,7 +162,11 @@ def reassess_database(
                 counts[skipped] += 1
                 continue
             current = _decode_result(row["result_json"])
-            if current.get("assessment_revision", 0) >= ASSESSMENT_REVISION:
+            try:
+                current_revision = int(current.get("assessment_revision") or 0)
+            except (TypeError, ValueError, OverflowError):
+                current_revision = 0
+            if current_revision >= ASSESSMENT_REVISION:
                 counts["already_current"] += 1
                 continue
             old_status = row["status"]
