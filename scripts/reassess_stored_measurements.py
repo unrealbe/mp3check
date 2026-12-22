@@ -145,9 +145,18 @@ def _calculate(row: sqlite3.Row):
     stored = _decode_result(row["result_json"])
     if stored is None:
         return None, "invalid_json"
+    required = (
+        "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
+        "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
+        "cutoff_stable", "sampled_windows", "skipped_windows",
+        "decoded_duration_seconds", "decode_stopped_at_seconds",
+        "decode_interrupted",
+    )
+    if any(key not in stored for key in required):
+        return None, "missing_measurements"
     inputs = _assessment_input(stored, row)
     if inputs is None:
-        return None, "missing_measurements"
+        return None, "invalid_measurements"
     try:
         info, measurements = inputs
         assessment = assess_file(info, measurements)
