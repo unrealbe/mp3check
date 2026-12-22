@@ -163,3 +163,25 @@ def test_apply_refuses_while_reanalysis_is_paused(tmp_path):
 
     with pytest.raises(RuntimeError, match="reanalysis_runs is paused"):
         reassess_database(path, apply=True)
+
+
+
+def test_library_root_verification_skips_missing_or_changed_files(tmp_path):
+    path = tmp_path / "mp3check.db"
+    root = tmp_path / "music"
+    audio = root / "changed.mp3"
+    audio.parent.mkdir()
+    audio.write_bytes(b"first")
+    stat = audio.stat()
+
+    db = Database(path)
+    db.save_result(str(audio), stat.st_size, stat.st_mtime_ns, "old-version", result(), 15)
+    db._conn.close()
+
+    audio.write_bytes(b"changed content")
+    report = reassess_database(path, library_root=root)
+
+    assert report["library_root_verified"] is True
+    assert report["examined"] == 1
+    assert report["would_update"] == 0
+    assert report["missing_or_changed_file"] == 1
