@@ -587,7 +587,7 @@ $('lib-album-list').addEventListener('click',async e=>{
   if(!confirm('Apply this decision to '+count+' currently suspicious tracks in album “'+path+'”? New files added later will not inherit this decision.'))return;
   libSetReviewActionBusy(true);buttons.forEach(b=>b.disabled=true);
   try{
-   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true})});
+   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true,expected_count:count})});
    $('lib-message').textContent=result.accepted?(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.':'No tracks were changed. Refreshing the album queue.';
    libRecordDecision(path,decision,true,result);
    await libRefresh();libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path,queueBefore);
