@@ -364,7 +364,7 @@ def make_router(get_library):
                 item["assessment"] = "red"
             elif scan_state in ("running", "paused", "interrupted"):
                 item["assessment"] = "orange"
-            elif item["inconclusive"] or item["error"] or item["unknown"] or not covered:
+            elif item.get("assessment_inconclusive", item["inconclusive"]) or item["error"] or item["unknown"] or not covered:
                 item["assessment"] = "orange"
             elif scan_state == "done" and item["total"] and item["consistent"] == item["total"]:
                 item["assessment"] = "green"
@@ -473,7 +473,7 @@ def make_router(get_library):
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, row) for row in rows]}
 
     @router.get("/files")
-    def files(status: str | None = None, q: str | None = None, path: str | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
+    def files(status: str | None = None, q: str | None = None, path: str | None = None, review_decision: Literal["indeed_transcode", "not_a_transcode", "reviewed", "unreviewed"] | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), exclude_review_queue: bool = False):
         lib = get_library()
         prefix = None
@@ -490,7 +490,7 @@ def make_router(get_library):
             # "." and absolute-root forms) means no file prefix filter.
             if target != lib.root.resolve():
                 prefix = str(target).rstrip("/") + "/"
-        rows, total = lib.db.list_files(status, q, sort, order, limit, offset, prefix=prefix, exclude_review_queue=exclude_review_queue)
+        rows, total = lib.db.list_files(status, q, sort, order, limit, offset, prefix=prefix, exclude_review_queue=exclude_review_queue, review_decision=review_decision)
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, r) for r in rows]}
 
     @router.get("/files/{file_id}")

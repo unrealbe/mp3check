@@ -600,6 +600,35 @@ def test_folder_browser_aggregates_status_and_lists_direct_files(client, library
     assert client.get("/api/library/files", params={"path": "../.."}).status_code == 400
 
 
+def test_folder_rollup_separates_automatic_statuses_from_review_buckets(library, client):
+    rows = [
+        ("compat-likely.mp3", "likely_transcoded", 1),
+        ("compat-inconclusive.mp3", "inconclusive", 1),
+        ("legacy-reviewed.mp3", "likely_transcoded", 0),
+    ]
+    for name, status, compatibility_override in rows:
+        path = str(library.root / "A" / name)
+        library.db._upsert(
+            path, 100, 1, "v1", status=status, codec="mp3",
+            compatibility_override=compatibility_override,
+        )
+    legacy_path = str(library.root / "A" / "legacy-reviewed.mp3")
+    library.db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
+        (legacy_path, 100, 1, "2026-12-22T00:00:00Z", "reviewed"),
+    )
+
+    folder = next(
+        item for item in client.get("/api/library/folders").json()["items"]
+        if item["name"] == "A"
+    )
+    assert folder["automatic_likely_transcoded"] == 2
+    assert folder["likely_transcoded"] == 0
+    assert folder["automatic_inconclusive"] == 1
+    assert folder["inconclusive"] == 0
+    assert folder["reviewed_other"] == 1
+
+
 def test_folder_assessment_never_marks_partial_scan_green(library):
     # Existing rows from a previous complete scan remain amber while a new scan is active.
     assert scan(library)["state"] == "done"
@@ -794,6 +823,82 @@ def test_verified_transcodes_endpoint_lists_only_current_indeed_transcode_review
     assert result["items"][0]["id"] == suspect["id"]
     assert result["items"][0]["review_decision"] == "indeed_transcode"
     assert client.get("/api/library/reviews/transcodes", params={"limit":1,"offset":1}).json()["items"] == []
+
+
+
+
+def test_library_file_list_filters_current_manual_review_decisions(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    suspect = next(row for row in rows if row["status"] == "likely_transcoded")
+    inconclusive = next(row for row in rows if row["status"] == "inconclusive")
+
+    assert client.post(
+        f"/api/library/files/{suspect['id']}/accept",
+        json={"decision": "indeed_transcode"},
+    ).status_code == 200
+    assert client.post(
+        f"/api/library/files/{inconclusive['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 200
+
+    confirmed = client.get(
+        "/api/library/files", params={"path": "A", "review_decision": "indeed_transcode"}
+    ).json()
+    false_positives = client.get(
+        "/api/library/files", params={"path": "A", "review_decision": "not_a_transcode"}
+    ).json()
+    unreviewed = client.get(
+        "/api/library/files", params={"path": "A", "review_decision": "unreviewed"}
+    ).json()
+
+    assert confirmed["total"] == 1
+    assert confirmed["items"][0]["id"] == suspect["id"]
+    assert false_positives["total"] == 1
+    assert false_positives["items"][0]["id"] == inconclusive["id"]
+    assert suspect["id"] not in {row["id"] for row in unreviewed["items"]}
+    assert inconclusive["id"] not in {row["id"] for row in unreviewed["items"]}
+    assert client.get(
+        "/api/library/files", params={"review_decision": "invalid"}
+    ).status_code == 422
+
+
+def test_folder_browser_reports_confirmed_transcodes_in_parent_folder(library, client):
+    touch(library.root / "A" / "Nested" / "nested-fake.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    before = client.get("/api/library/folders").json()["items"]
+    folder = next(item for item in before if item["name"] == "A")
+    assert folder["confirmed_transcodes"] == 0
+
+    suspect = next(
+        row for row in client.get("/api/library/files", params={"path": "A"}).json()["items"]
+        if row["status"] == "likely_transcoded"
+    )
+    assert client.post(
+        f"/api/library/files/{suspect['id']}/accept",
+        json={"decision": "indeed_transcode"},
+    ).status_code == 200
+
+    after = client.get("/api/library/folders").json()["items"]
+    folder = next(item for item in after if item["name"] == "A")
+    assert folder["confirmed_transcodes"] == 1
+    assert folder["suspect"] == 1
+
+    nested = next(
+        row for row in client.get("/api/library/files").json()["items"]
+        if row["path"] == "A/Nested/nested-fake.mp3"
+    )
+    assert client.post(
+        f"/api/library/files/{nested['id']}/accept",
+        json={"decision": "indeed_transcode"},
+    ).status_code == 200
+    recursive = client.get("/api/library/folders").json()["items"]
+    folder = next(item for item in recursive if item["name"] == "A")
+    assert folder["confirmed_transcodes"] == 2
+    assert folder["suspect"] == 0
 
 
 def test_review_decision_can_be_changed(library, client):
@@ -2362,6 +2467,94 @@ def test_performance_metrics_reset_before_scan_enters_running_state(library, mon
     release.set()
     manager.join(5)
     assert manager.status()["state"] == "paused"
+
+
+def test_library_review_filter_includes_legacy_reviewed_rows_and_stale_reviews_are_unreviewed(library, client):
+    touch(library.root / "A" / "real.mp3")
+    touch(library.root / "A" / "stale-fake.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = {
+        row["path"]: row
+        for row in client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    }
+    real = rows["A/real.mp3"]
+    stale = rows["A/stale-fake.mp3"]
+    real_meta = library.db._all(
+        "SELECT path,size,mtime_ns FROM files WHERE id=?", (real["id"],)
+    )[0]
+    stale_meta = library.db._all(
+        "SELECT path,size,mtime_ns FROM files WHERE id=?", (stale["id"],)
+    )[0]
+    library.db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at) VALUES(?,?,?,?)",
+        (real_meta["path"], real_meta["size"], real_meta["mtime_ns"], "2026-12-22T00:00:00Z"),
+    )
+    library.db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
+        (stale_meta["path"], stale_meta["size"] + 1, stale_meta["mtime_ns"], "2026-12-22T00:00:00Z", "indeed_transcode"),
+    )
+
+    legacy = client.get("/api/library/files", params={"review_decision": "reviewed"})
+    unreviewed = client.get(
+        "/api/library/files",
+        params={"review_decision": "unreviewed", "exclude_review_queue": "true"},
+    )
+    assert legacy.status_code == 200
+    assert legacy.json()["total"] == 1
+    assert legacy.json()["items"][0]["path"] == "A/real.mp3"
+    assert unreviewed.status_code == 200
+    assert unreviewed.json()["total"] == 3
+    assert {row["path"] for row in unreviewed.json()["items"]} == {
+        "A/fake.mp3", "A/stale-fake.mp3", "B/song.flac"
+    }
+
+
+
+
+def test_folder_rollup_keeps_reviewed_inconclusive_out_of_unreviewed_count(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+    rows = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    uncertain = next(row for row in rows if row["path"] == "A/uncertain.mp3")
+    assert uncertain["status"] == "inconclusive"
+    assert client.post(
+        f"/api/library/files/{uncertain['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 200
+    folder = next(
+        item for item in client.get("/api/library/folders").json()["items"]
+        if item["name"] == "A"
+    )
+    assert folder["inconclusive"] == 0
+    assert folder["reviewed_false_positives"] == 1
+
+
+
+
+def test_reviewed_inconclusive_track_keeps_folder_assessment_orange(library, client):
+    touch(library.root / "A" / "uncertain.mp3")
+    assert client.post("/api/library/scan").status_code == 202
+    library.manager.join(10)
+
+    files = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    inconclusive = next(item for item in files if item["status"] == "inconclusive")
+    likely = next(item for item in files if item["status"] == "likely_transcoded")
+    for item in (inconclusive, likely):
+        response = client.post(
+            f"/api/library/files/{item['id']}/accept",
+            json={"decision": "not_a_transcode"},
+        )
+        assert response.status_code == 200
+
+    folder = next(
+        item for item in client.get("/api/library/folders").json()["items"]
+        if item["name"] == "A"
+    )
+    assert folder["inconclusive"] == 0
+    assert folder["assessment_inconclusive"] == 1
+    assert folder["assessment"] == "orange"
 
 
 
