@@ -231,6 +231,28 @@ python /srv/scripts/backfill_strong_unknown_320.py \
 
 The script creates a timestamped backup beside the database before updating qualifying rows in a transaction. The resulting **Likely transcoded** entries remain candidates for human review; they are not automatically marked as confirmed transcodes. This maintenance operation is intentionally separate from normal scanning and application startup.
 
+
+## Assessment-only reassessment of stored measurements
+
+The maintenance script `scripts/reassess_stored_measurements.py` reapplies the current assessment rules to results that already contain complete spectral measurements. It is intended for assessment-policy updates that do not require new audio decoding.
+
+- It reads only `result_json` and the indexed metadata in SQLite; it never opens audio bytes or invokes FFmpeg.
+- It verifies each indexed path, size and modification time against the configured library mount before including the row.
+- It skips files with a current manual review decision, compatibility overrides, corrupt JSON or incomplete measurements.
+- It preserves analyzer version/revision and all original measurement fields. `ANALYZER_REVISION` is not changed.
+- Dry-run is the default. Apply refuses to run while a scan or reanalysis is running, paused or interrupted, and creates a SQLite-consistent backup before committing changes.
+
+Run a dry-run first:
+
+```bash
+docker exec -it <mp3check-container-name> python /srv/scripts/reassess_stored_measurements.py \
+  --db /data/mp3check.db \
+  --library-root /music
+```
+
+Only after reviewing the counts, run with `--apply`. This applies the assessment rules currently in `app/analysis.py`; it does not itself introduce new classification thresholds. Assessment-policy changes must be reviewed and tested before incrementing the script's `ASSESSMENT_REVISION`.
+
+
 ## Library scanning and data safety
 
 The scanner is designed for large collections:
