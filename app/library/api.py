@@ -364,7 +364,7 @@ def make_router(get_library):
                 item["assessment"] = "red"
             elif scan_state in ("running", "paused", "interrupted"):
                 item["assessment"] = "orange"
-            elif item["inconclusive"] or item["error"] or item["unknown"] or not covered:
+            elif item.get("assessment_inconclusive", item["inconclusive"]) or item["error"] or item["unknown"] or not covered:
                 item["assessment"] = "orange"
             elif scan_state == "done" and item["total"] and item["consistent"] == item["total"]:
                 item["assessment"] = "green"
