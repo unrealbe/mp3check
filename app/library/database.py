@@ -711,6 +711,7 @@ class Database:
             item = folders.setdefault(row["name"], {
                 "name": row["name"], "total": 0, "likely_transcoded": 0,
                 "suspect": 0, "confirmed_transcodes": 0, "inconclusive": 0,
+                "automatic_likely_transcoded": 0, "automatic_inconclusive": 0,
                 "reviewed_false_positives": 0, "reviewed_other": 0,
                 "assessment_inconclusive": 0, "consistent": 0, "error": 0, "unknown": 0, "outdated_suspect": 0,
             })
@@ -720,6 +721,10 @@ class Database:
             if status == "inconclusive":
                 # Preserve the folder assessment signal even when a user has reviewed the track.
                 item["assessment_inconclusive"] += row["n"]
+            if status == "likely_transcoded":
+                item["automatic_likely_transcoded"] += row["n"]
+            elif status == "inconclusive":
+                item["automatic_inconclusive"] += row["n"]
             # The review buckets below are mutually exclusive. Keep automatic
             # likely/inconclusive counts limited to unresolved rows so they do
             # not overlap with manually confirmed/rejected decisions.
