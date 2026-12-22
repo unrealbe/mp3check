@@ -600,6 +600,35 @@ def test_folder_browser_aggregates_status_and_lists_direct_files(client, library
     assert client.get("/api/library/files", params={"path": "../.."}).status_code == 400
 
 
+def test_folder_rollup_separates_automatic_statuses_from_review_buckets(library, client):
+    rows = [
+        ("compat-likely.mp3", "likely_transcoded", 1),
+        ("compat-inconclusive.mp3", "inconclusive", 1),
+        ("legacy-reviewed.mp3", "likely_transcoded", 0),
+    ]
+    for name, status, compatibility_override in rows:
+        path = str(library.root / "A" / name)
+        library.db._upsert(
+            path, 100, 1, "v1", status=status, codec="mp3",
+            compatibility_override=compatibility_override,
+        )
+    legacy_path = str(library.root / "A" / "legacy-reviewed.mp3")
+    library.db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
+        (legacy_path, 100, 1, "2026-12-22T00:00:00Z", "reviewed"),
+    )
+
+    folder = next(
+        item for item in client.get("/api/library/folders").json()["items"]
+        if item["name"] == "A"
+    )
+    assert folder["automatic_likely_transcoded"] == 2
+    assert folder["likely_transcoded"] == 0
+    assert folder["automatic_inconclusive"] == 1
+    assert folder["inconclusive"] == 0
+    assert folder["reviewed_other"] == 1
+
+
 def test_folder_assessment_never_marks_partial_scan_green(library):
     # Existing rows from a previous complete scan remain amber while a new scan is active.
     assert scan(library)["state"] == "done"
