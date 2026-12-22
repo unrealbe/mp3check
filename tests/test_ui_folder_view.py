@@ -23,13 +23,14 @@ def test_folder_view_never_hides_review_queue_files():
         "libExcludesReviewQueue(false,''),"
         "libExcludesReviewQueue(false,'Hardcore Punk/Roach Motel'),"
         "libExcludesReviewQueue(true,''),"
-        "libExcludesReviewQueue(true,'A')]));"
+        "libExcludesReviewQueue(true,'A'),"
+        "libExcludesReviewQueue(false,'','indeed_transcode')]));"
     )
     out = subprocess.run(
         [node, "-e", program], capture_output=True, text=True, check=True
     )
     # Only the library-wide list (no folder, queue not requested) hides the queue.
-    assert json.loads(out.stdout) == [True, False, False, False]
+    assert json.loads(out.stdout) == [True, False, False, False, False]
     source = HTML.read_text(encoding="utf-8")
     # Verify the helper is wired to the query parameter inside libLoadFiles.
     import re
