@@ -755,6 +755,35 @@ def test_folder_review_preview_counts_only_current_unreviewed_candidates(library
     assert recursive.json()["count"] == 3
     assert direct.status_code == 200
     assert direct.json()["count"] == 2
+
+    files = client.get("/api/library/files", params={"path": "A"}).json()["items"]
+    reviewed = next(row for row in files if row["path"] == "A/uncertain.mp3")
+    assert client.post(
+        f"/api/library/files/{reviewed['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 200
+    recursive = client.get(
+        "/api/library/folders/review-preview", params={"path": "A"}
+    )
+    direct = client.get(
+        "/api/library/folders/review-preview",
+        params={"path": "A", "direct_only": "true"},
+    )
+    assert recursive.json()["count"] == 2
+    assert direct.json()["count"] == 1
+
+    stale = client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "indeed_transcode", "expected_count": 3},
+    )
+    assert stale.status_code == 409
+    assert client.post(
+        "/api/library/folders/review",
+        json={"path": "A", "decision": "indeed_transcode", "expected_count": 2},
+    ).json()["accepted"] == 2
+    assert client.get(
+        "/api/library/folders/review-preview", params={"path": "A"}
+    ).json()["count"] == 0
     assert client.get(
         "/api/library/folders/review-preview", params={"path": "."}
     ).status_code == 400
