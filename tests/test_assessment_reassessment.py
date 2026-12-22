@@ -36,6 +36,10 @@ def result(**overrides):
             {"start_seconds": 80.0, "end_seconds": 100.0},
             {"start_seconds": 100.0, "end_seconds": 120.0},
         ],
+        "skipped_windows": [],
+        "decoded_duration_seconds": 120.0,
+        "decode_stopped_at_seconds": None,
+        "decode_interrupted": False,
         "findings": [],
         "explanation": "Old explanation",
         "message": "Old explanation",
@@ -231,3 +235,41 @@ def test_library_root_verification_rejects_symlink(tmp_path):
 
     assert report["would_update"] == 0
     assert report["missing_or_changed_file"] == 1
+
+
+
+def test_file_replaced_after_initial_check_is_skipped_before_update(tmp_path, monkeypatch):
+    from scripts import reassess_stored_measurements as reassess_module
+
+    path = tmp_path / "mp3check.db"
+    root = tmp_path / "music"
+    audio = root / "track.mp3"
+    audio.parent.mkdir()
+    audio.write_bytes(b"audio")
+    stat_result = audio.stat()
+
+    db = Database(path)
+    db.save_result(str(audio), stat_result.st_size, stat_result.st_mtime_ns, "old-version", result(), 15)
+    db._conn.close()
+
+    checks = {"count": 0}
+    original = reassess_module._matches_library_file
+
+    def change_between_checks(row, library_root):
+        checks["count"] += 1
+        if checks["count"] == 2:
+            audio.write_bytes(b"replaced audio")
+        return original(row, library_root)
+
+    monkeypatch.setattr(reassess_module, "_matches_library_file", change_between_checks)
+    report = reassess_database(path, apply=True, library_root=root)
+
+    assert checks["count"] == 2
+    assert report["would_update"] == 1
+    assert report["missing_or_changed_file"] == 1
+    conn = sqlite3.connect(path)
+    stored = json.loads(conn.execute(
+        "SELECT result_json FROM files WHERE path=?", (str(audio),)
+    ).fetchone()[0])
+    conn.close()
+    assert "assessment_revision" not in stored
