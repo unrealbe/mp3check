@@ -36,10 +36,10 @@ def test_folder_view_never_hides_review_queue_files():
     # Verify the helper is wired to the query parameter inside libLoadFiles,
     # allowing harmless formatting and whitespace changes.
     assert re.search(
-        r"if\\s*\\(\\s*libExcludesReviewQueue\\(includeReviewQueue,\\s*libFolderPath,\\s*"
-        r"\\$\\('lib-review-filter'\\)\\.value\\)\\s*&&\\s*"
-        r"\\$\\('lib-status'\\)\\.value\\s*!==\\s*'transcodes'\\s*\\)\\s*"
-        r"q\\.set\\('exclude_review_queue',\\s*'true'\\)",
+        r"if\s*\(\s*libExcludesReviewQueue\(includeReviewQueue,\s*libFolderPath,\s*"
+        r"\$\('lib-review-filter'\)\.value\)\s*&&\s*"
+        r"\$\('lib-status'\)\.value\s*!==\s*'transcodes'\s*\)\s*"
+        r"q\.set\('exclude_review_queue',\s*'true'\)",
         source,
     )
 
