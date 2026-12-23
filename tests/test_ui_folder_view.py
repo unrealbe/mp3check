@@ -71,3 +71,10 @@ def test_transcodes_only_label_explains_automatic_lower_bitrate_candidates():
     assert "reported bitrate below 320 kbps are automatic replacement candidates only when the analyzer marks the file as likely transcoded" in source
     assert "automatic_lower_bitrate_transcodes" in source
     assert "Automatic replacement · likely transcode below 320 kbps" in source
+
+
+
+def test_review_queue_auto_advance_uses_summary_only_album_api():
+    source = HTML.read_text(encoding="utf-8")
+    assert "libRequest('/api/library/albums?summary_only=true')" in source
+    assert "const before=(oldQueue||[]).slice(),d=await libRequest('/api/library/albums?summary_only=true')" in source
