@@ -346,6 +346,36 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
 
 
 
+def test_transcodes_only_filter_includes_suspected_and_confirmed_but_not_false_positives(library, client):
+    touch(library.root / "A" / "confirmed_fake.mp3")
+    touch(library.root / "A" / "false_fake.mp3")
+    touch(library.root / "A" / "uncertain.mp3")
+    assert scan(library)["state"] == "done"
+
+    items = client.get("/api/library/files").json()["items"]
+    by_name = {Path(item["path"]).name: item for item in items}
+    assert by_name["fake.mp3"]["status"] == "likely_transcoded"
+    assert by_name["confirmed_fake.mp3"]["status"] == "likely_transcoded"
+    assert by_name["false_fake.mp3"]["status"] == "likely_transcoded"
+    assert by_name["uncertain.mp3"]["status"] == "inconclusive"
+
+    assert client.post(
+        f"/api/library/files/{by_name['confirmed_fake.mp3']['id']}/accept",
+        json={"decision": "indeed_transcode"},
+    ).status_code == 200
+    assert client.post(
+        f"/api/library/files/{by_name['false_fake.mp3']['id']}/accept",
+        json={"decision": "not_a_transcode"},
+    ).status_code == 200
+
+    response = client.get("/api/library/files", params={"transcodes_only": "true", "sort": "suspicion"})
+    assert response.status_code == 200
+    assert response.json()["total"] == 2
+    assert {Path(item["path"]).name for item in response.json()["items"]} == {
+        "fake.mp3", "confirmed_fake.mp3"
+    }
+
+
 def test_unsupported_vbr_is_not_sent_to_manual_review_queue(tmp_path):
     root = tmp_path / "music"
     touch(root / "Album" / "vbr.mp3")
