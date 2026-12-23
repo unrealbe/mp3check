@@ -180,7 +180,7 @@ def test_missing_empty_skipped_windows_is_unknown_coverage_not_decode_error(tmp_
         "SELECT result_json FROM files WHERE path='/music/legacy-unknown-coverage.mp3'"
     ).fetchone()[0])
     conn.close()
-    assert "decode_interrupted" not in stored["findings"]
+    assert not any(item.get("key") == "decode_interrupted" for item in stored["findings"])
 
 
 def test_missing_skipped_windows_blocks_high_320_cutoff_compatibility(tmp_path):
