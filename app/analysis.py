@@ -759,7 +759,7 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             "status": "likely_transcoded",
             "estimated_kbps": estimated,
             "findings": findings,
-            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. This substantial mismatch is consistent with a lower-bitrate source being re-encoded at a higher bitrate, but does not prove that history.",
+            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. This mismatch is consistent with a lower-bitrate source being re-encoded at a higher bitrate, but does not prove that history.",
         }
 
     findings.append({
