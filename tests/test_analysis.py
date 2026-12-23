@@ -390,14 +390,35 @@ def test_320_kbps_cutoff_clearly_below_boundary_remains_suspect():
 
 
 
-def test_adjacent_higher_spectral_tier_is_inconclusive():
+def test_adjacent_lower_spectral_tier_is_flagged_for_review():
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
         _mp3_measurements(17_400),
     )
-    assert result["status"] == "inconclusive"
+    assert result["status"] == "likely_transcoded"
     assert result["estimated_kbps"] == 160
-    assert any(f["key"] == "bitrate_mismatch_uncertain" for f in result["findings"])
+    assert any(f["key"] == "bitrate_mismatch" for f in result["findings"])
+    assert "does not prove" in result["explanation"]
+
+
+def test_unknown_mode_320_with_clearly_lower_256_profile_is_flagged_for_review():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        _mp3_measurements(19_434),
+    )
+    assert result["status"] == "likely_transcoded"
+    assert result["estimated_kbps"] is None
+    assert result["spectral_profile_kbps"] == 256
+    assert any(f["key"] == "strong_spectral_profile_mismatch" for f in result["findings"])
+
+
+def test_unknown_mode_320_inside_256_320_transition_band_stays_inconclusive():
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        _mp3_measurements(19_700),
+    )
+    assert result["status"] == "inconclusive"
+    assert result["spectral_profile_kbps"] == 256
 
 
 def test_two_tier_upward_mismatch_remains_likely_transcoded():
