@@ -72,8 +72,6 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
         "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
         "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
         "cutoff_stable", "sampled_windows", "skipped_windows",
-        "decoded_duration_seconds", "decode_stopped_at_seconds",
-        "decode_interrupted",
     )
     if any(key not in stored for key in required):
         return None
@@ -88,7 +86,9 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
     ratio = stored["valid_segment_ratio"]
     if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not math.isfinite(ratio) or not 0 <= ratio <= 1:
         return None
-    if not isinstance(stored["cutoff_stable"], bool) or not isinstance(stored["decode_interrupted"], bool):
+    if not isinstance(stored["cutoff_stable"], bool):
+        return None
+    if "decode_interrupted" in stored and not isinstance(stored["decode_interrupted"], bool):
         return None
     for key, minimum in (("cutoff_hz", 0), ("cutoff_spread_hz", 0)):
         value = stored[key]
@@ -121,7 +121,7 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
             ):
                 return None
     for key in ("decoded_duration_seconds", "decode_stopped_at_seconds"):
-        value = stored[key]
+        value = stored.get(key)
         if value is not None and (
             isinstance(value, bool) or not isinstance(value, (int, float))
             or not math.isfinite(value) or value < 0
@@ -149,8 +149,6 @@ def _calculate(row: sqlite3.Row):
         "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
         "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
         "cutoff_stable", "sampled_windows", "skipped_windows",
-        "decoded_duration_seconds", "decode_stopped_at_seconds",
-        "decode_interrupted",
     )
     if any(key not in stored for key in required):
         return None, "missing_measurements"
