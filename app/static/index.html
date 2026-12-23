@@ -443,7 +443,7 @@ async function libOpenPlainFolder(path){
 }
 // oldQueue is the queue as it was before the decision, so the next folder is the one that followed the current one.
 async function libAdvanceReviewQueue(forceNext=false,fromPath=libFolderPath,oldQueue=libReviewQueue){
- const before=(oldQueue||[]).slice(),d=await libRequest('/api/library/albums'),queue=d.items||[];libReviewQueue=queue;
+ const before=(oldQueue||[]).slice(),d=await libRequest('/api/library/albums?summary_only=true'),queue=d.items||[];libReviewQueue=queue;
  if(!queue.length){libUpdateReviewNav();$('lib-message').textContent='Review complete — no folders have unreviewed possible transcodes.';return false}
  const containsCurrent=fromPath?queue.some(x=>x.path===fromPath||x.path.startsWith(fromPath+'/')):queue.length>0;
  if(!forceNext&&containsCurrent){libUpdateReviewNav();return false}
