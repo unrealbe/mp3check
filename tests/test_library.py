@@ -368,7 +368,7 @@ def test_transcodes_only_filter_includes_suspected_and_confirmed_but_not_false_p
         json={"decision": "not_a_transcode"},
     ).status_code == 200
 
-    response = client.get("/api/library/files", params={"transcodes_only": "true", "sort": "suspicion"})
+    response = client.get("/api/library/files", params={"transcodes_only": "true", "exclude_review_queue": "true", "sort": "suspicion"})
     assert response.status_code == 200
     assert response.json()["total"] == 2
     assert {Path(item["path"]).name for item in response.json()["items"]} == {
