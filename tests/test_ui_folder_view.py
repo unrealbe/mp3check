@@ -35,11 +35,7 @@ def test_folder_view_never_hides_review_queue_files():
     # Verify the helper is wired to the query parameter inside libLoadFiles.
     import re
 
-    assert re.search(
-        r"if\s*\(\s*libExcludesReviewQueue\(includeReviewQueue,\s*libFolderPath,\s*\$\('lib-review-filter'\)\.value\)\s*\)\s*"
-        r"q\.set\('exclude_review_queue',\s*'true'\)",
-        source,
-    )
+    assert "if(libExcludesReviewQueue(includeReviewQueue,libFolderPath,$('lib-review-filter').value)&&$('lib-status').value!=='transcodes')q.set('exclude_review_queue','true');" in source
 
 
 def test_scan_error_retry_is_reported_in_library_progress_bar():
@@ -53,3 +49,10 @@ def test_scan_error_retry_is_reported_in_library_progress_bar():
     assert "progress.classList.toggle('retry-active',!!libRetryTask)" in source
     assert "@keyframes lib-retry-indeterminate" in source
 
+
+
+def test_transcodes_only_filter_is_exposed_and_sent_to_the_api():
+    source = HTML.read_text(encoding="utf-8")
+    assert '<option value="transcodes">Transcodes · suspected + confirmed</option>' in source
+    assert "if($('lib-status').value==='transcodes')q.set('transcodes_only','true');" in source
+    assert "else if($('lib-status').value)q.set('status',$('lib-status').value);" in source
