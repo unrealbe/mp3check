@@ -72,7 +72,10 @@ SORTS = {
     "suspicion": "CASE status WHEN 'likely_transcoded' THEN 0 WHEN 'inconclusive' THEN 1 WHEN 'error' THEN 2 ELSE 3 END",
 }
 COLUMNS = ("id, path, size, status, reported_kbps, estimated_kbps, spectral_profile_kbps, spectral_profile_confidence, cutoff_hz, codec, vbr, "
-           "sample_rate, duration, analyzed_at, error, analyzer_version, analyzer_revision, compatibility_override, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
+           "sample_rate, duration, analyzed_at, error, analyzer_version, analyzer_revision, compatibility_override, "
+           "CASE WHEN lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 "
+           "AND COALESCE(files.compatibility_override,0)=0 AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path "
+           "AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS automatic_low_bitrate_transcode, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
 
 
 def now():
@@ -396,6 +399,7 @@ class Database:
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1) "
+                    "AND NOT (lower(coalesce(codec,''))='mp3' AND reported_kbps BETWEEN 1 AND 319) "
                     "AND COALESCE(compatibility_override,0)=0",
                     (prefix,upper),
                 ).fetchall()
@@ -424,7 +428,7 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     "WHERE files.path >= ? AND files.path < ? "
-                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
+                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319) AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
                     (prefix, upper),
                 ).fetchall()
                 accepted_at = now()
@@ -491,6 +495,7 @@ class Database:
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
+                    "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319) "
                     "AND COALESCE(files.compatibility_override,0)=0 "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
@@ -556,6 +561,7 @@ class Database:
             "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
+            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319) "
             "AND COALESCE(files.compatibility_override,0)=0 "
             "AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE",
             (root_prefix, root_upper),
@@ -623,7 +629,7 @@ class Database:
                         item["validated_not_transcode"] += count
                     elif row["review_decision"] == "indeed_transcode":
                         item["confirmed_transcodes"] += count
-                elif status == "consistent":
+                elif status == "consistent" and not automatic_low_bitrate:
                     item["consistent"] += count
                 elif status in ("likely_transcoded", "inconclusive") and not automatic_low_bitrate:
                     item["tracks"] += count
@@ -683,7 +689,9 @@ class Database:
                         album["validated_tracks"].append(track)
                     elif row["review_decision"] == "indeed_transcode":
                         album["confirmed_tracks"].append(track)
-                    elif row["status"] in ("likely_transcoded", "inconclusive"):
+                    elif (row["status"] in ("likely_transcoded", "inconclusive")
+                          and not (row["reported_kbps"] is not None
+                                   and 0 < int(row["reported_kbps"]) < 320)):
                         album["suspicious_tracks"].append(track)
 
         return sorted(
@@ -855,17 +863,17 @@ class Database:
             if automatic_low_bitrate:
                 item["automatic_lower_bitrate_transcodes"] += row["n"]
                 item["suspect"] += row["n"]
-            if status == "inconclusive":
+            if status == "inconclusive" and not automatic_low_bitrate:
                 # Preserve the folder assessment signal even when a user has reviewed the track.
                 item["assessment_inconclusive"] += row["n"]
-            if status == "likely_transcoded":
+            if status == "likely_transcoded" and not automatic_low_bitrate:
                 item["automatic_likely_transcoded"] += row["n"]
-            elif status == "inconclusive":
+            elif status == "inconclusive" and not automatic_low_bitrate:
                 item["automatic_inconclusive"] += row["n"]
             # The review buckets below are mutually exclusive. Keep automatic
             # likely/inconclusive counts limited to unresolved rows so they do
             # not overlap with manually confirmed/rejected decisions.
-            if key not in ("likely_transcoded", "inconclusive"):
+            if key not in ("likely_transcoded", "inconclusive") and not automatic_low_bitrate:
                 item[key] += row["n"]
             if row["review_decision"] == "indeed_transcode":
                 item["confirmed_transcodes"] += row["n"]
@@ -873,7 +881,8 @@ class Database:
                 item["reviewed_false_positives"] += row["n"]
             elif row["review_decision"] == "reviewed":
                 item["reviewed_other"] += row["n"]
-            elif row["review_decision"] is None and not bool(row["compatibility_override"]):
+            elif (row["review_decision"] is None and not bool(row["compatibility_override"])
+                  and not automatic_low_bitrate):
                 if status == "likely_transcoded":
                     item["likely_transcoded"] += row["n"]
                     item["suspect"] += row["n"]
