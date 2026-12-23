@@ -658,7 +658,7 @@ class Database:
                     args.extend((album["path"], lower, upper))
                 details = self._all(
                     "WITH albums(path, lower_bound, upper_bound) AS (VALUES " + values + ") "
-                    "SELECT albums.path AS album_path, files.path, files.status, "
+                    "SELECT albums.path AS album_path, files.path, files.status, files.codec, "
                     "files.reported_kbps, files.spectral_profile_kbps, "
                     "reviews.decision AS review_decision "
                     "FROM albums JOIN files ON files.path >= albums.lower_bound "
