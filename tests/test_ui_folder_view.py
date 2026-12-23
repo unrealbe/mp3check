@@ -59,7 +59,7 @@ def test_scan_error_retry_is_reported_in_library_progress_bar():
 
 def test_transcodes_only_filter_is_exposed_and_sent_to_the_api():
     source = HTML.read_text(encoding="utf-8")
-    assert '<option value="transcodes">Transcodes · suspected + confirmed + below 320 kbps</option>' in source
+    assert '<option value="transcodes">Transcodes · suspected + confirmed + likely-transcoded below 320 kbps</option>' in source
     assert "if($('lib-status').value==='transcodes')q.set('transcodes_only','true');" in source
     assert "else if($('lib-status').value)q.set('status',$('lib-status').value);" in source
 
@@ -67,7 +67,7 @@ def test_transcodes_only_filter_is_exposed_and_sent_to_the_api():
 
 def test_transcodes_only_label_explains_automatic_lower_bitrate_candidates():
     source = HTML.read_text(encoding="utf-8")
-    assert "Transcodes · suspected + confirmed + below 320 kbps" in source
-    assert "reported bitrate below 320 kbps are automatic replacement candidates" in source
+    assert "Transcodes · suspected + confirmed + likely-transcoded below 320 kbps" in source
+    assert "reported bitrate below 320 kbps are automatic replacement candidates only when the analyzer marks the file as likely transcoded" in source
     assert "automatic_lower_bitrate_transcodes" in source
     assert "Automatic replacement · reported below 320 kbps" in source
