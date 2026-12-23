@@ -88,3 +88,10 @@ def test_review_actions_are_serialized_to_prevent_concurrent_undo():
     assert "if(libReviewActionBusy)return;" in html
     assert "finally{libSetReviewActionBusy(false);libUpdateReviewNav()}" in html
     assert "libSetReviewActionBusy(true);" in html
+
+
+def test_track_review_preserves_pre_decision_queue_for_auto_advance():
+    html = HTML.read_text(encoding="utf-8")
+    handler = html.split("$('lib-rows').addEventListener('click',async e=>{", 1)[1].split("const reanalyse=", 1)[0]
+    assert "queueBefore=libReviewQueue.slice()" in handler
+    assert "await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath,queueBefore)" in handler
