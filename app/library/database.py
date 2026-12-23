@@ -396,7 +396,7 @@ class Database:
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1) "
-                    "AND NOT (lower(coalesce(codec,''))='mp3' AND reported_kbps BETWEEN 1 AND 319 AND status='likely_transcoded') "
+                    "AND NOT (lower(coalesce(codec,''))='mp3' AND COALESCE(reported_kbps,0) BETWEEN 1 AND 319 AND status='likely_transcoded') "
                     "AND COALESCE(compatibility_override,0)=0",
                     (prefix,upper),
                 ).fetchall()
@@ -425,7 +425,7 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     "WHERE files.path >= ? AND files.path < ? "
-                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 AND files.status='likely_transcoded') AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
+                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.COALESCE(reported_kbps,0) BETWEEN 1 AND 319 AND files.status='likely_transcoded') AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
                     (prefix, upper),
                 ).fetchall()
                 accepted_at = now()
@@ -458,7 +458,7 @@ class Database:
             "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
-            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 AND files.status='likely_transcoded') "
+            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.COALESCE(reported_kbps,0) BETWEEN 1 AND 319 AND files.status='likely_transcoded') "
             "AND COALESCE(files.compatibility_override,0)=0 "
             "AND reviews.path IS NULL" + direct_clause,
             args,
@@ -492,7 +492,7 @@ class Database:
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
-                    "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 AND files.status='likely_transcoded') "
+                    "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.COALESCE(reported_kbps,0) BETWEEN 1 AND 319 AND files.status='likely_transcoded') "
                     "AND COALESCE(files.compatibility_override,0)=0 "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
@@ -558,7 +558,7 @@ class Database:
             "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
-            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 AND files.status='likely_transcoded') "
+            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.COALESCE(reported_kbps,0) BETWEEN 1 AND 319 AND files.status='likely_transcoded') "
             "AND COALESCE(files.compatibility_override,0)=0 "
             "AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE",
             (root_prefix, root_upper),
@@ -726,7 +726,7 @@ class Database:
             "CASE WHEN reviews.decision='indeed_transcode' THEN 'confirmed_transcode' "
             "WHEN reviews.decision='not_a_transcode' THEN 'reviewed_false_positive' "
             "WHEN reviews.path IS NULL AND lower(coalesce(files.codec,''))='mp3' "
-            "AND files.reported_kbps BETWEEN 1 AND 319 "
+            "AND files.COALESCE(reported_kbps,0) BETWEEN 1 AND 319 "
             "AND files.status='likely_transcoded' "
             "AND COALESCE(files.compatibility_override,0)=0 THEN 'automatic_low_bitrate_transcode' "
             "ELSE COALESCE(files.status, 'unknown') END AS bucket, COUNT(*) AS n "
@@ -765,7 +765,7 @@ class Database:
                 )
                 OR (
                     lower(coalesce(files.codec,''))='mp3'
-                    AND files.reported_kbps BETWEEN 1 AND 319
+                    AND files.COALESCE(reported_kbps,0) BETWEEN 1 AND 319
                     AND files.status='likely_transcoded'
                     AND COALESCE(files.compatibility_override,0)=0
                     AND NOT EXISTS (
