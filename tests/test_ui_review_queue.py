@@ -93,5 +93,8 @@ def test_review_actions_are_serialized_to_prevent_concurrent_undo():
 def test_track_review_preserves_pre_decision_queue_for_auto_advance():
     html = HTML.read_text(encoding="utf-8")
     handler = html.split("$('lib-rows').addEventListener('click',async e=>{", 1)[1].split("const reanalyse=", 1)[0]
-    assert "queueBefore=libReviewQueue.slice()" in handler
+    snapshot_pos = handler.index("queueBefore=libReviewQueue.slice()")
+    request_pos = handler.index("await libRequest(")
+    refresh_pos = handler.index("await libRefresh()")
+    assert snapshot_pos < request_pos < refresh_pos
     assert "await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath,queueBefore)" in handler
