@@ -28,7 +28,7 @@ MEASUREMENT_KEYS = {
     "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
     "cutoff_stable", "sampled_windows", "skipped_windows",
     "decoded_duration_seconds", "decode_stopped_at_seconds",
-    "decode_interrupted",
+    "decode_interrupted", "coverage_unknown",
 }
 
 
@@ -140,11 +140,12 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
         "duration": stored.get("duration", row["duration"]),
     }
     measurements = {key: stored[key] for key in MEASUREMENT_KEYS if key in stored}
-    # Legacy analyzer results did not record skipped windows. Treat that
-    # coverage as unknown, not as proof that every planned window decoded.
-    # This specifically prevents the 320 kbps no-cliff compatibility path.
+    # Legacy results may omit an empty skipped_windows list. That means
+    # coverage is unknown; it is not evidence of an actual decoder error.
+    # Keep this separate so the assessor can withhold full-coverage
+    # compatibility verdicts without displaying a false decode warning.
     if "skipped_windows" not in stored:
-        measurements["decode_interrupted"] = True
+        measurements["coverage_unknown"] = True
     return info, measurements
 
 
