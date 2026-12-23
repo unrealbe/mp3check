@@ -70,3 +70,12 @@ def test_transcodes_only_label_explains_automatic_lower_bitrate_candidates():
     assert "Transcodes · suspected + confirmed + below 320 kbps" in source
     assert "reported bitrate below 320 kbps are automatic replacement candidates" in source
     assert "automatic_lower_bitrate_transcodes" in source
+
+
+
+def test_transcodes_only_label_explains_automatic_lower_bitrate_candidates():
+    source = HTML.read_text(encoding="utf-8")
+    assert "Transcodes · suspected + confirmed + below 320 kbps" in source
+    assert "reported bitrate below 320 kbps are automatic replacement candidates" in source
+    assert "automatic_lower_bitrate_transcodes" in source
+    assert "Automatic replacement · reported below 320 kbps" in source
