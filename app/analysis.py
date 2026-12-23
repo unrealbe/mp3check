@@ -168,6 +168,7 @@ def is_high_320_compatible(info: dict, measurements: dict) -> bool:
         and cutoff is not None
         and cutoff >= 19_850
         and measurements.get("cutoff_stable") is True
+        and not measurements.get("coverage_unknown", False)
         and measurements.get("valid_segment_ratio", 0) >= 0.9
         and spread is not None
         and spread <= 100
@@ -258,6 +259,7 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             and int(measurements.get("valid_segment_count") or 0) == 0
             and len(sampled_windows) >= 4
             and not skipped_windows
+            and not measurements.get("coverage_unknown", False)
             and not measurements.get("decode_interrupted")
             and measurements.get("decode_stopped_at_seconds") is None
         )
