@@ -56,7 +56,7 @@ def test_album_queue_search_matches_album_name_and_path(albums):
 def test_album_queue_sorting_is_explicit_and_deterministic(albums):
     assert _filter(albums, sort="likely") == ["Other/Gamma", "Artist/Beta", "Artist/Alpha"]
     assert _filter(albums, sort="inconclusive") == ["Artist/Alpha", "Other/Gamma", "Artist/Beta"]
-    assert _filter(albums, sort="name") == ["Artist/Alpha", "Beta"] if False else ["Artist/Alpha", "Artist/Beta", "Other/Gamma"]
+    assert _filter(albums, sort="name") == ["Artist/Alpha", "Artist/Beta", "Other/Gamma"]
 
 
 def test_album_queue_controls_and_compact_responsive_layout_exist():
