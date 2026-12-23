@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.analysis import assess_file
 
-ASSESSMENT_REVISION = 2
+ASSESSMENT_REVISION = 3
 LOSSLESS_CODECS = {"flac", "alac", "ape", "wavpack", "wv", "tta", "tak", "wav"}
 MEASUREMENT_KEYS = {
     "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
@@ -71,7 +71,7 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
     required = (
         "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
         "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
-        "cutoff_stable", "sampled_windows", "skipped_windows",
+        "cutoff_stable",
     )
     if any(key not in stored for key in required):
         return None
@@ -107,6 +107,8 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
     ) for value in cutoffs):
         return None
     for key in ("sampled_windows", "skipped_windows"):
+        if key not in stored:
+            continue
         if not isinstance(stored[key], list):
             return None
         for window in stored[key]:
@@ -138,6 +140,11 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
         "duration": stored.get("duration", row["duration"]),
     }
     measurements = {key: stored[key] for key in MEASUREMENT_KEYS if key in stored}
+    # Legacy analyzer results did not record skipped windows. Treat that
+    # coverage as unknown, not as proof that every planned window decoded.
+    # This specifically prevents the 320 kbps no-cliff compatibility path.
+    if "skipped_windows" not in stored:
+        measurements["decode_interrupted"] = True
     return info, measurements
 
 
@@ -148,7 +155,7 @@ def _calculate(row: sqlite3.Row):
     required = (
         "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
         "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
-        "cutoff_stable", "sampled_windows", "skipped_windows",
+        "cutoff_stable",
     )
     if any(key not in stored for key in required):
         return None, "missing_measurements"
