@@ -113,6 +113,124 @@ def test_legacy_measurements_without_decoder_metadata_are_reassessed(tmp_path):
     assert report["status_counts"] == {"likely_transcoded": 1}
 
 
+def test_legacy_measurements_without_window_metadata_are_reassessed_conservatively(tmp_path):
+    path = tmp_path / "mp3check.db"
+    legacy = result()
+    legacy.pop("skipped_windows")
+    legacy.pop("sampled_windows")
+
+    db = Database(path)
+    db.save_result("/music/legacy-no-windows.mp3", 1000, 10, "old-version", legacy, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["examined"] == 1
+    assert report["missing_measurements"] == 0
+    assert report["invalid_measurements"] == 0
+    assert report["would_update"] == 1
+
+
+def test_legacy_missing_skipped_windows_does_not_assume_complete_320_sampling(tmp_path):
+    path = tmp_path / "mp3check.db"
+    legacy = result(
+        cutoff_hz=None,
+        segment_cutoffs_hz=[None, None, None, None, None, None],
+        valid_segment_count=0,
+        valid_segment_ratio=0.0,
+        cutoff_spread_hz=None,
+        cutoff_stable=False,
+    )
+    legacy.pop("skipped_windows")
+    legacy.pop("decoded_duration_seconds")
+    legacy.pop("decode_stopped_at_seconds")
+    legacy.pop("decode_interrupted")
+
+    db = Database(path)
+    db.save_result("/music/legacy-320.mp3", 1000, 10, "old-version", legacy, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["examined"] == 1
+    assert report["missing_measurements"] == 0
+    assert report["invalid_measurements"] == 0
+    assert report["would_update"] == 1
+    assert report["status_counts"] == {"inconclusive": 1}
+
+
+def test_modern_empty_skipped_windows_can_be_omitted_without_losing_coverage(tmp_path):
+    path = tmp_path / "mp3check.db"
+    modern = result(
+        cutoff_hz=None,
+        segment_cutoffs_hz=[None, None, None, None, None, None],
+        valid_segment_count=0,
+        valid_segment_ratio=0.0,
+        cutoff_spread_hz=None,
+        cutoff_stable=False,
+    )
+    modern.pop("skipped_windows")
+
+    db = Database(path)
+    db.save_result("/music/modern-320.mp3", 1000, 10, "new-version", modern, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["status_counts"] == {"consistent": 1}
+
+
+def test_missing_empty_skipped_windows_is_unknown_coverage_not_decode_error(tmp_path):
+    path = tmp_path / "mp3check.db"
+    legacy = result(
+        cutoff_hz=None,
+        segment_cutoffs_hz=[None, None, None, None, None, None],
+        valid_segment_count=0,
+        valid_segment_ratio=0.0,
+        cutoff_spread_hz=None,
+        cutoff_stable=False,
+    )
+    legacy.pop("skipped_windows")
+    legacy.pop("decoded_duration_seconds")
+    legacy.pop("decode_stopped_at_seconds")
+    legacy.pop("decode_interrupted")
+
+    db = Database(path)
+    db.save_result("/music/legacy-unknown-coverage.mp3", 1000, 10, "old-version", legacy, 15)
+    db._conn.close()
+
+    report = reassess_database(path, apply=True)
+
+    assert report["status_counts"] == {"inconclusive": 1}
+    conn = sqlite3.connect(path)
+    stored = json.loads(conn.execute(
+        "SELECT result_json FROM files WHERE path='/music/legacy-unknown-coverage.mp3'"
+    ).fetchone()[0])
+    conn.close()
+    assert not any(item.get("key") == "decode_interrupted" for item in stored["findings"])
+
+
+def test_missing_skipped_windows_blocks_high_320_cutoff_compatibility(tmp_path):
+    path = tmp_path / "mp3check.db"
+    legacy = result(
+        cutoff_hz=19900,
+        segment_cutoffs_hz=[19900, 19910, 19890, 19905, 19900, 19895],
+        cutoff_spread_hz=20,
+    )
+    legacy.pop("skipped_windows")
+    legacy.pop("decoded_duration_seconds")
+    legacy.pop("decode_stopped_at_seconds")
+    legacy.pop("decode_interrupted")
+
+    db = Database(path)
+    db.save_result("/music/legacy-320-cutoff.mp3", 1000, 10, "old-version", legacy, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["status_counts"] == {"inconclusive": 1}
+
+
 def test_apply_creates_consistent_backup_preserves_reviews_and_is_idempotent(tmp_path):
     path = tmp_path / "mp3check.db"
     create_db(path)

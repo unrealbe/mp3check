@@ -21,14 +21,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.analysis import assess_file
 
-ASSESSMENT_REVISION = 2
+ASSESSMENT_REVISION = 3
 LOSSLESS_CODECS = {"flac", "alac", "ape", "wavpack", "wv", "tta", "tak", "wav"}
 MEASUREMENT_KEYS = {
     "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
     "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
     "cutoff_stable", "sampled_windows", "skipped_windows",
     "decoded_duration_seconds", "decode_stopped_at_seconds",
-    "decode_interrupted",
+    "decode_interrupted", "coverage_unknown",
 }
 
 
@@ -71,7 +71,7 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
     required = (
         "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
         "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
-        "cutoff_stable", "sampled_windows", "skipped_windows",
+        "cutoff_stable",
     )
     if any(key not in stored for key in required):
         return None
@@ -107,6 +107,8 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
     ) for value in cutoffs):
         return None
     for key in ("sampled_windows", "skipped_windows"):
+        if key not in stored:
+            continue
         if not isinstance(stored[key], list):
             return None
         for window in stored[key]:
@@ -138,6 +140,17 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
         "duration": stored.get("duration", row["duration"]),
     }
     measurements = {key: stored[key] for key in MEASUREMENT_KEYS if key in stored}
+    # Legacy results may omit an empty skipped_windows list. That means
+    # coverage is unknown; it is not evidence of an actual decoder error.
+    # Keep this separate so the assessor can withhold full-coverage
+    # compatibility verdicts without displaying a false decode warning.
+    if "skipped_windows" not in stored and not all(
+        key in stored for key in (
+            "decoded_duration_seconds", "decode_stopped_at_seconds",
+            "decode_interrupted",
+        )
+    ):
+        measurements["coverage_unknown"] = True
     return info, measurements
 
 
@@ -148,7 +161,7 @@ def _calculate(row: sqlite3.Row):
     required = (
         "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
         "total_segment_count", "valid_segment_ratio", "cutoff_spread_hz",
-        "cutoff_stable", "sampled_windows", "skipped_windows",
+        "cutoff_stable",
     )
     if any(key not in stored for key in required):
         return None, "missing_measurements"
