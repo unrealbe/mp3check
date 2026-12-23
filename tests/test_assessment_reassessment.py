@@ -156,6 +156,27 @@ def test_legacy_missing_skipped_windows_does_not_assume_complete_320_sampling(tm
     assert report["status_counts"] == {"inconclusive": 1}
 
 
+def test_modern_empty_skipped_windows_can_be_omitted_without_losing_coverage(tmp_path):
+    path = tmp_path / "mp3check.db"
+    modern = result(
+        cutoff_hz=None,
+        segment_cutoffs_hz=[None, None, None, None, None, None],
+        valid_segment_count=0,
+        valid_segment_ratio=0.0,
+        cutoff_spread_hz=None,
+        cutoff_stable=False,
+    )
+    modern.pop("skipped_windows")
+
+    db = Database(path)
+    db.save_result("/music/modern-320.mp3", 1000, 10, "new-version", modern, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["status_counts"] == {"consistent": 1}
+
+
 def test_missing_empty_skipped_windows_is_unknown_coverage_not_decode_error(tmp_path):
     path = tmp_path / "mp3check.db"
     legacy = result(
