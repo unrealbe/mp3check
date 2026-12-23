@@ -2885,6 +2885,7 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
         ("suspect320.mp3", "likely_transcoded", 320),
         ("uncertain160.mp3", "inconclusive", 160),
         ("reviewed160.mp3", "inconclusive", 160),
+        ("confirmed160.mp3", "inconclusive", 160),
     ]
     for name, status, bitrate in rows:
         db._run(
@@ -2896,6 +2897,10 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
         "SELECT id FROM files WHERE path=?", (str(album / "reviewed160.mp3"),)
     )[0]["id"]
     assert db.accept_file(reviewed_id, "not_a_transcode") is True
+    confirmed_id = db._all(
+        "SELECT id FROM files WHERE path=?", (str(album / "confirmed160.mp3"),)
+    )[0]["id"]
+    assert db.accept_file(confirmed_id, "indeed_transcode") is True
 
     queued = db.albums_needing_review(str(root), include_details=False)
     assert len(queued) == 1
@@ -2906,12 +2911,13 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
 
     transcode_rows, total = db.list_files(transcodes_only=True, limit=None)
     transcode_paths = {row["path"] for row in transcode_rows}
-    assert total == 3
+    assert total == 4
     assert str(album / "suspect192.mp3") in transcode_paths
     assert str(album / "suspect320.mp3") in transcode_paths
     assert str(album / "low128.mp3") not in transcode_paths
     assert str(album / "uncertain160.mp3") not in transcode_paths
     assert str(album / "reviewed160.mp3") not in transcode_paths
+    assert str(album / "confirmed160.mp3") in transcode_paths
 
     folders = db.folder_children(str(root) + "/")
     artist = next(item for item in folders if item["name"] == "Artist")
@@ -2921,6 +2927,7 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
     counts = db.counts()
     assert counts["automatic_low_bitrate_transcode"] == 1
     assert counts["reviewed_false_positive"] == 1
+    assert counts["confirmed_transcode"] == 1
 
 
 
