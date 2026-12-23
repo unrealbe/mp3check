@@ -2880,8 +2880,9 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
     root = tmp_path / "music"
     album = root / "Artist" / "Album"
     rows = [
-        ("low128.mp3", "inconclusive", 128),
-        ("suspect320.mp3", "likely_transcoded", 320),
+        ("low128.mp3", "consistent", 128),
+        ("suspect192.mp3", "likely_transcoded", 192),
+        ("uncertain160.mp3", "inconclusive", 160),
         ("reviewed160.mp3", "inconclusive", 160),
     ]
     for name, status, bitrate in rows:
@@ -2898,14 +2899,17 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
     queued = db.albums_needing_review(str(root), include_details=False)
     assert len(queued) == 1
     assert queued[0]["tracks"] == 1
-    assert queued[0]["likely_transcoded"] == 1
+    assert queued[0]["likely_transcoded"] == 0
+    assert queued[0]["inconclusive"] == 1
     assert queued[0]["automatic_lower_bitrate"] == 1
 
     transcode_rows, total = db.list_files(transcodes_only=True, limit=None)
     transcode_paths = {row["path"] for row in transcode_rows}
     assert total == 2
-    assert str(album / "low128.mp3") in transcode_paths
+    assert str(album / "suspect192.mp3") in transcode_paths
     assert str(album / "suspect320.mp3") in transcode_paths
+    assert str(album / "low128.mp3") not in transcode_paths
+    assert str(album / "uncertain160.mp3") not in transcode_paths
     assert str(album / "reviewed160.mp3") not in transcode_paths
 
     folders = db.folder_children(str(root) + "/")
@@ -2926,7 +2930,7 @@ def test_low_bitrate_mp3_candidate_is_exposed_to_file_api(library, client):
     stat = path.stat()
     library.db.save_result(
         str(path), stat.st_size, stat.st_mtime_ns, "v1",
-        {**fake_result(str(path)), "status": "inconclusive", "claimed_kbps": 128,
+        {**fake_result(str(path)), "status": "likely_transcoded", "claimed_kbps": 128,
          "estimated_kbps": None, "codec": "mp3", "vbr": False},
     )
     response = client.get("/api/library/files", params={"transcodes_only": "true"})
