@@ -144,7 +144,12 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
     # coverage is unknown; it is not evidence of an actual decoder error.
     # Keep this separate so the assessor can withhold full-coverage
     # compatibility verdicts without displaying a false decode warning.
-    if "skipped_windows" not in stored:
+    if "skipped_windows" not in stored and not all(
+        key in stored for key in (
+            "decoded_duration_seconds", "decode_stopped_at_seconds",
+            "decode_interrupted",
+        )
+    ):
         measurements["coverage_unknown"] = True
     return info, measurements
 
