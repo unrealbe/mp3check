@@ -688,7 +688,8 @@ class Database:
                     elif row["review_decision"] == "indeed_transcode":
                         album["confirmed_tracks"].append(track)
                     elif (row["status"] in ("likely_transcoded", "inconclusive")
-                          and not (row["reported_kbps"] is not None
+                          and not (row["status"] == "likely_transcoded"
+                                   and row["reported_kbps"] is not None
                                    and 0 < int(row["reported_kbps"]) < 320)):
                         album["suspicious_tracks"].append(track)
 
