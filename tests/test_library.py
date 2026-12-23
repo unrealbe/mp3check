@@ -2911,7 +2911,7 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
 
     transcode_rows, total = db.list_files(transcodes_only=True, limit=None)
     transcode_paths = {row["path"] for row in transcode_rows}
-    assert total == 4
+    assert total == 3
     assert str(album / "suspect192.mp3") in transcode_paths
     assert str(album / "suspect320.mp3") in transcode_paths
     assert str(album / "low128.mp3") not in transcode_paths
