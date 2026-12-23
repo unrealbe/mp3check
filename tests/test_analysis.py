@@ -421,6 +421,18 @@ def test_unknown_mode_320_inside_256_320_transition_band_stays_inconclusive():
     assert result["spectral_profile_kbps"] == 256
 
 
+def test_adjacent_mismatch_with_insufficient_repeatability_stays_inconclusive():
+    measurements = _mp3_measurements(17_400)
+    measurements["cutoff_spread_hz"] = 301
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+    assert result["estimated_kbps"] == 160
+    assert any(f["key"] == "bitrate_mismatch_uncertain" for f in result["findings"])
+
+
 def test_two_tier_upward_mismatch_remains_likely_transcoded():
     result = assess_file(
         {"codec": "mp3", "lossless": False, "claimed_kbps": 192, "vbr": False, "sample_rate": 44_100},
