@@ -2916,3 +2916,20 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
     counts = db.counts()
     assert counts["automatic_low_bitrate_transcode"] == 1
     assert counts["reviewed_false_positive"] == 1
+
+
+
+def test_low_bitrate_mp3_candidate_is_exposed_to_file_api(library, client):
+    path = library.root / "A" / "low-bitrate.mp3"
+    touch(path)
+    assert scan(library)["state"] == "done"
+    stat = path.stat()
+    library.db.save_result(
+        str(path), stat.st_size, stat.st_mtime_ns, "v1",
+        {**fake_result(str(path)), "status": "inconclusive", "claimed_kbps": 128,
+         "estimated_kbps": None, "codec": "mp3", "vbr": False},
+    )
+    response = client.get("/api/library/files", params={"transcodes_only": "true"})
+    assert response.status_code == 200
+    item = next(x for x in response.json()["items"] if x["path"].endswith("low-bitrate.mp3"))
+    assert item["automatic_low_bitrate_transcode"] is True
