@@ -717,7 +717,7 @@ class Database:
 
     def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None, exclude_review_queue=False, review_decision=None, transcodes_only=False):
         where, args = [], []
-        if exclude_review_queue and not review_decision:
+        if exclude_review_queue and not review_decision and not transcodes_only:
             where.append("""NOT (status IN ('likely_transcoded', 'inconclusive')
                 AND lower(coalesce(codec, '')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav')
                 AND lower(coalesce(codec, '')) NOT LIKE 'pcm_%'
