@@ -167,6 +167,9 @@ def test_missing_empty_skipped_windows_is_unknown_coverage_not_decode_error(tmp_
         cutoff_stable=False,
     )
     legacy.pop("skipped_windows")
+    legacy.pop("decoded_duration_seconds")
+    legacy.pop("decode_stopped_at_seconds")
+    legacy.pop("decode_interrupted")
 
     db = Database(path)
     db.save_result("/music/legacy-unknown-coverage.mp3", 1000, 10, "old-version", legacy, 15)
@@ -191,6 +194,9 @@ def test_missing_skipped_windows_blocks_high_320_cutoff_compatibility(tmp_path):
         cutoff_spread_hz=20,
     )
     legacy.pop("skipped_windows")
+    legacy.pop("decoded_duration_seconds")
+    legacy.pop("decode_stopped_at_seconds")
+    legacy.pop("decode_interrupted")
 
     db = Database(path)
     db.save_result("/music/legacy-320-cutoff.mp3", 1000, 10, "old-version", legacy, 15)
