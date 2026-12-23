@@ -380,12 +380,15 @@ def test_transcodes_only_filter_respects_current_reviews_and_compatibility(libra
         )
         assert response.status_code == 200
 
+    def db_path(name):
+        return library.db.get(by_name[name]["id"])["path"]
+
     # An explicit confirmation must remain visible even if its assessment
     # status is no longer likely_transcoded.
     accept("confirmed_fake.mp3", "indeed_transcode")
     library.db._run(
         "UPDATE files SET status='consistent' WHERE path=?",
-        ("A/confirmed_fake.mp3",),
+        (db_path("confirmed_fake.mp3"),),
     )
 
     # A current false-positive decision suppresses an automatic suspicion.
@@ -397,24 +400,24 @@ def test_transcodes_only_filter_respects_current_reviews_and_compatibility(libra
     accept("stale_confirmed_fake.mp3", "indeed_transcode")
     library.db._run(
         "UPDATE files SET size=size+1, status='consistent' WHERE path=?",
-        ("A/stale_confirmed_fake.mp3",),
+        (db_path("stale_confirmed_fake.mp3"),),
     )
     accept("stale_false_positive_fake.mp3", "not_a_transcode")
     library.db._run(
         "UPDATE files SET size=size+1 WHERE path=?",
-        ("A/stale_false_positive_fake.mp3",),
+        (db_path("stale_false_positive_fake.mp3"),),
     )
 
     # Compatibility overrides and legacy generic review decisions are not
     # unresolved automatic suspects.
     library.db._run(
         "UPDATE files SET compatibility_override=1 WHERE path=?",
-        ("A/compatibility_fake.mp3",),
+        (db_path("compatibility_fake.mp3"),),
     )
     library.db._run(
         "INSERT INTO reviews(path,size,mtime_ns,accepted_at) "
         "SELECT path,size,mtime_ns,'2026-12-23T00:00:00Z' FROM files WHERE path=?",
-        ("A/legacy_reviewed_fake.mp3",),
+        (db_path("legacy_reviewed_fake.mp3"),),
     )
 
     response = client.get(
