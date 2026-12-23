@@ -717,6 +717,37 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a LAME CBR profile near {estimated} kbps. This opposite-direction difference is not evidence of a transcode, but the measurements do not agree closely enough for a consistent verdict.",
         }
 
+    # A one-tier mismatch is a smaller signal than a multi-tier gap. Require
+    # exceptionally repeatable measurements before promoting that case to the
+    # manual review queue; larger mismatches retain the existing stable-cutoff
+    # requirement above.
+    if claimed > estimated and claimed < estimated * 1.25:
+        ratio = float(measurements.get("valid_segment_ratio") or 0.0)
+        spread = measurements.get("cutoff_spread_hz")
+        if ratio < 0.9 or spread is None or spread > 300:
+            findings.append({
+                "key": "bitrate_mismatch_uncertain",
+                "label": f"Reported {claimed} kbps is above the spectral indication near {estimated} kbps",
+                "level": "uncertain",
+                "detail": (
+                    "The difference is only one nearby calibration tier, and the "
+                    "measurement does not meet the stricter repeatability requirement "
+                    "(at least 90% segment coverage and no more than 300 Hz spread)."
+                ),
+            })
+            return {
+                "status": "inconclusive",
+                "estimated_kbps": estimated,
+                "findings": findings,
+                "explanation": (
+                    f"The file reports {claimed} kbps, while its stable spectral cliff "
+                    f"resembles a LAME CBR profile near {estimated} kbps. Because this is "
+                    "only a one-tier difference and the measurements are not exceptionally "
+                    "repeatable, MP3Check leaves it inconclusive rather than adding a "
+                    "potential false positive to the review queue."
+                ),
+            }
+
     if claimed > estimated:
         findings.append({
             "key": "bitrate_mismatch",
