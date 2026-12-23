@@ -396,7 +396,7 @@ class Database:
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1) "
-                    "AND NOT (lower(coalesce(codec,''))='mp3' AND reported_kbps BETWEEN 1 AND 319) "
+                    "AND NOT (lower(coalesce(codec,''))='mp3' AND reported_kbps BETWEEN 1 AND 319 AND status='likely_transcoded') "
                     "AND COALESCE(compatibility_override,0)=0",
                     (prefix,upper),
                 ).fetchall()
@@ -425,7 +425,7 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     "WHERE files.path >= ? AND files.path < ? "
-                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319) AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
+                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 AND files.status='likely_transcoded') AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
                     (prefix, upper),
                 ).fetchall()
                 accepted_at = now()
@@ -458,7 +458,7 @@ class Database:
             "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
-            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319) "
+            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 AND files.status='likely_transcoded') "
             "AND COALESCE(files.compatibility_override,0)=0 "
             "AND reviews.path IS NULL" + direct_clause,
             args,
@@ -492,7 +492,7 @@ class Database:
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
-                    "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319) "
+                    "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 AND files.status='likely_transcoded') "
                     "AND COALESCE(files.compatibility_override,0)=0 "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
@@ -558,7 +558,7 @@ class Database:
             "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
-            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319) "
+            "AND NOT (lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 AND files.status='likely_transcoded') "
             "AND COALESCE(files.compatibility_override,0)=0 "
             "AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE",
             (root_prefix, root_upper),
@@ -616,7 +616,7 @@ class Database:
                     str(row["codec"] or "").lower() == "mp3"
                     and row["reported_kbps"] is not None
                     and 0 < int(row["reported_kbps"]) < 320
-                    and row["status"] in ("consistent", "likely_transcoded", "inconclusive")
+                    and row["status"] == "likely_transcoded"
                     and row["review_decision"] is None
                 )
                 if automatic_low_bitrate:
@@ -725,7 +725,7 @@ class Database:
             "WHEN reviews.decision='not_a_transcode' THEN 'reviewed_false_positive' "
             "WHEN reviews.path IS NULL AND lower(coalesce(files.codec,''))='mp3' "
             "AND files.reported_kbps BETWEEN 1 AND 319 "
-            "AND files.status IN ('consistent','likely_transcoded','inconclusive') "
+            "AND files.status='likely_transcoded' "
             "AND COALESCE(files.compatibility_override,0)=0 THEN 'automatic_low_bitrate_transcode' "
             "ELSE COALESCE(files.status, 'unknown') END AS bucket, COUNT(*) AS n "
             "FROM files LEFT JOIN reviews ON reviews.path=files.path "
@@ -764,7 +764,7 @@ class Database:
                 OR (
                     lower(coalesce(files.codec,''))='mp3'
                     AND files.reported_kbps BETWEEN 1 AND 319
-                    AND files.status IN ('consistent','likely_transcoded','inconclusive')
+                    AND files.status='likely_transcoded'
                     AND COALESCE(files.compatibility_override,0)=0
                     AND NOT EXISTS (
                         SELECT 1 FROM reviews r
@@ -857,7 +857,7 @@ class Database:
                 str(row["codec"] or "").lower() == "mp3"
                 and row["reported_kbps"] is not None
                 and 0 < int(row["reported_kbps"]) < 320
-                and row["status"] in ("consistent", "likely_transcoded", "inconclusive")
+                and row["status"] == "likely_transcoded"
                 and row["review_decision"] is None
                 and not bool(row["compatibility_override"])
             )
