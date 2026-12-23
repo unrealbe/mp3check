@@ -72,10 +72,7 @@ SORTS = {
     "suspicion": "CASE status WHEN 'likely_transcoded' THEN 0 WHEN 'inconclusive' THEN 1 WHEN 'error' THEN 2 ELSE 3 END",
 }
 COLUMNS = ("id, path, size, status, reported_kbps, estimated_kbps, spectral_profile_kbps, spectral_profile_confidence, cutoff_hz, codec, vbr, "
-           "sample_rate, duration, analyzed_at, error, analyzer_version, analyzer_revision, compatibility_override, "
-           "CASE WHEN lower(coalesce(files.codec,''))='mp3' AND files.reported_kbps BETWEEN 1 AND 319 "
-           "AND COALESCE(files.compatibility_override,0)=0 AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path "
-           "AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS automatic_low_bitrate_transcode, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
+           "sample_rate, duration, analyzed_at, error, analyzer_version, analyzer_revision, compatibility_override, CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) THEN 1 ELSE 0 END AS accepted, (SELECT r.decision FROM reviews r WHERE r.path=files.path AND r.size=files.size AND r.mtime_ns=files.mtime_ns) AS review_decision")
 
 
 def now():
