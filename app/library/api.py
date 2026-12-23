@@ -501,7 +501,7 @@ def make_router(get_library):
 
     @router.get("/files")
     def files(status: str | None = None, q: str | None = None, path: str | None = None, review_decision: Literal["indeed_transcode", "not_a_transcode", "reviewed", "unreviewed"] | None = None, sort: Literal["path", "status", "reported_kbps", "estimated_kbps", "cutoff_hz", "analyzed_at", "duration", "suspicion"] = "path", order: Literal["asc", "desc"] = "asc",
-              limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), exclude_review_queue: bool = False):
+              limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), exclude_review_queue: bool = False, transcodes_only: bool = False):
         lib = get_library()
         prefix = None
         # An empty path represents the library root, not a literal folder prefix.
@@ -517,7 +517,7 @@ def make_router(get_library):
             # "." and absolute-root forms) means no file prefix filter.
             if target != lib.root.resolve():
                 prefix = str(target).rstrip("/") + "/"
-        rows, total = lib.db.list_files(status, q, sort, order, limit, offset, prefix=prefix, exclude_review_queue=exclude_review_queue, review_decision=review_decision)
+        rows, total = lib.db.list_files(status, q, sort, order, limit, offset, prefix=prefix, exclude_review_queue=exclude_review_queue, review_decision=review_decision, transcodes_only=transcodes_only)
         return {"total": total, "limit": limit, "offset": offset, "items": [_item(lib, r) for r in rows]}
 
     @router.get("/files/{file_id}")
