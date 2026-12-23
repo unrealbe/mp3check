@@ -567,7 +567,6 @@ $('lib-folder-actions').addEventListener('click',async e=>{
  try{
   const preview=await libRequest('/api/library/folders/review-preview?'+new URLSearchParams({path:targetPath}));
   if(!preview.count){$('lib-message').textContent='No unreviewed suspicious tracks in '+targetPath+'.';return}
-  if(!confirm('Apply this decision to '+preview.count+' currently unreviewed suspicious tracks in folder “'+targetPath+'”? New files added later will not inherit this decision.'))return;
   $('lib-message').textContent=transcodes?'Confirming unreviewed likely-transcoded and inconclusive tracks in '+targetPath+'…':'Marking unreviewed tracks as not a transcode in '+targetPath+'…';
   const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path:targetPath,decision,expected_count:preview.count})});
   libRecordDecision(targetPath,decision,false,result);
@@ -585,7 +584,6 @@ $('lib-album-list').addEventListener('click',async e=>{
   const path=review.dataset.libAlbumReview,decision=review.dataset.decision,card=review.closest('.lib-album-card'),buttons=card.querySelectorAll('button'),queueBefore=libReviewQueue.slice();
   const count=Number(review.dataset.count||0);
   if(!count){$('lib-message').textContent='No eligible tracks are available for this album.';return}
-  if(!confirm('Apply this decision to '+count+' currently suspicious tracks in album “'+path+'”? New files added later will not inherit this decision.'))return;
   libSetReviewActionBusy(true);buttons.forEach(b=>b.disabled=true);
   try{
    const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true,expected_count:count})});
