@@ -346,6 +346,97 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
 
 
 
+def test_transcodes_only_filter_respects_current_reviews_and_compatibility(library, client):
+    for name in (
+        "confirmed_fake.mp3",
+        "false_fake.mp3",
+        "uncertain.mp3",
+        "stale_confirmed_fake.mp3",
+        "stale_false_positive_fake.mp3",
+        "compatibility_fake.mp3",
+        "legacy_reviewed_fake.mp3",
+    ):
+        touch(library.root / "A" / name)
+    assert scan(library)["state"] == "done"
+
+    items = client.get("/api/library/files").json()["items"]
+    by_name = {Path(item["path"]).name: item for item in items}
+    assert by_name["fake.mp3"]["status"] == "likely_transcoded"
+    for name in (
+        "confirmed_fake.mp3",
+        "false_fake.mp3",
+        "stale_confirmed_fake.mp3",
+        "stale_false_positive_fake.mp3",
+        "compatibility_fake.mp3",
+        "legacy_reviewed_fake.mp3",
+    ):
+        assert by_name[name]["status"] == "likely_transcoded"
+    assert by_name["uncertain.mp3"]["status"] == "inconclusive"
+
+    def accept(name, decision):
+        response = client.post(
+            f"/api/library/files/{by_name[name]['id']}/accept",
+            json={"decision": decision},
+        )
+        assert response.status_code == 200
+
+    def db_path(name):
+        return library.db.get(by_name[name]["id"])["path"]
+
+    # An explicit confirmation must remain visible even if its assessment
+    # status is no longer likely_transcoded.
+    accept("confirmed_fake.mp3", "indeed_transcode")
+    library.db._run(
+        "UPDATE files SET status='consistent' WHERE path=?",
+        (db_path("confirmed_fake.mp3"),),
+    )
+
+    # A current false-positive decision suppresses an automatic suspicion.
+    accept("false_fake.mp3", "not_a_transcode")
+
+    # Changed file metadata invalidates old decisions: a stale confirmation
+    # cannot qualify on its own, while a stale false-positive cannot suppress
+    # a still-likely row.
+    accept("stale_confirmed_fake.mp3", "indeed_transcode")
+    library.db._run(
+        "UPDATE files SET size=size+1, status='consistent' WHERE path=?",
+        (db_path("stale_confirmed_fake.mp3"),),
+    )
+    accept("stale_false_positive_fake.mp3", "not_a_transcode")
+    library.db._run(
+        "UPDATE files SET size=size+1 WHERE path=?",
+        (db_path("stale_false_positive_fake.mp3"),),
+    )
+
+    # Compatibility overrides and legacy generic review decisions are not
+    # unresolved automatic suspects.
+    library.db._run(
+        "UPDATE files SET compatibility_override=1 WHERE path=?",
+        (db_path("compatibility_fake.mp3"),),
+    )
+    library.db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at) "
+        "SELECT path,size,mtime_ns,'2026-12-23T00:00:00Z' FROM files WHERE path=?",
+        (db_path("legacy_reviewed_fake.mp3"),),
+    )
+
+    response = client.get(
+        "/api/library/files",
+        params={
+            "transcodes_only": "true",
+            "exclude_review_queue": "true",
+            "sort": "suspicion",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["total"] == 3
+    assert {Path(item["path"]).name for item in response.json()["items"]} == {
+        "fake.mp3",
+        "confirmed_fake.mp3",
+        "stale_false_positive_fake.mp3",
+    }
+
+
 def test_unsupported_vbr_is_not_sent_to_manual_review_queue(tmp_path):
     root = tmp_path / "music"
     touch(root / "Album" / "vbr.mp3")

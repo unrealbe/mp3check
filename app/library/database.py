@@ -715,9 +715,9 @@ class Database:
         )
         return {row["bucket"]: row["n"] for row in rows}
 
-    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None, exclude_review_queue=False, review_decision=None):
+    def list_files(self, status=None, q=None, sort="path", order="asc", limit=100, offset=0, with_result=False, prefix=None, exclude_review_queue=False, review_decision=None, transcodes_only=False):
         where, args = [], []
-        if exclude_review_queue and not review_decision:
+        if exclude_review_queue and not review_decision and not transcodes_only:
             where.append("""NOT (status IN ('likely_transcoded', 'inconclusive')
                 AND lower(coalesce(codec, '')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav')
                 AND lower(coalesce(codec, '')) NOT LIKE 'pcm_%'
@@ -725,6 +725,24 @@ class Database:
                 AND COALESCE(compatibility_override, 0)=0
                 AND NOT EXISTS (SELECT 1 FROM reviews WHERE reviews.path=files.path
                     AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns))""")
+        if transcodes_only:
+            # Show unresolved automatic likely-transcodes plus explicit user
+            # confirmations. A current false-positive decision suppresses the
+            # automatic suspicion; stale decisions do not apply to changed files.
+            where.append("""(
+                (files.status = 'likely_transcoded'
+                    AND COALESCE(files.compatibility_override, 0)=0
+                    AND NOT EXISTS (
+                        SELECT 1 FROM reviews r
+                        WHERE r.path=files.path AND r.size=files.size
+                        AND r.mtime_ns=files.mtime_ns
+                    ))
+                OR EXISTS (
+                    SELECT 1 FROM reviews r
+                    WHERE r.path=files.path AND r.size=files.size
+                    AND r.mtime_ns=files.mtime_ns AND r.decision='indeed_transcode'
+                )
+            )""")
         if status:
             where.append("status = ?")
             args.append(status)

@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -32,11 +33,12 @@ def test_folder_view_never_hides_review_queue_files():
     # Only the library-wide list (no folder, queue not requested) hides the queue.
     assert json.loads(out.stdout) == [True, False, False, False, False]
     source = HTML.read_text(encoding="utf-8")
-    # Verify the helper is wired to the query parameter inside libLoadFiles.
-    import re
-
+    # Verify the helper is wired to the query parameter inside libLoadFiles,
+    # allowing harmless formatting and whitespace changes.
     assert re.search(
-        r"if\s*\(\s*libExcludesReviewQueue\(includeReviewQueue,\s*libFolderPath,\s*\$\('lib-review-filter'\)\.value\)\s*\)\s*"
+        r"if\s*\(\s*libExcludesReviewQueue\(includeReviewQueue,\s*libFolderPath,\s*"
+        r"\$\('lib-review-filter'\)\.value\)\s*&&\s*"
+        r"\$\('lib-status'\)\.value\s*!==\s*'transcodes'\s*\)\s*"
         r"q\.set\('exclude_review_queue',\s*'true'\)",
         source,
     )
@@ -53,3 +55,10 @@ def test_scan_error_retry_is_reported_in_library_progress_bar():
     assert "progress.classList.toggle('retry-active',!!libRetryTask)" in source
     assert "@keyframes lib-retry-indeterminate" in source
 
+
+
+def test_transcodes_only_filter_is_exposed_and_sent_to_the_api():
+    source = HTML.read_text(encoding="utf-8")
+    assert '<option value="transcodes">Transcodes · suspected + confirmed</option>' in source
+    assert "if($('lib-status').value==='transcodes')q.set('transcodes_only','true');" in source
+    assert "else if($('lib-status').value)q.set('status',$('lib-status').value);" in source
