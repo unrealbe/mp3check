@@ -142,6 +142,9 @@ def test_legacy_missing_skipped_windows_does_not_assume_complete_320_sampling(tm
         cutoff_stable=False,
     )
     legacy.pop("skipped_windows")
+    legacy.pop("decoded_duration_seconds")
+    legacy.pop("decode_stopped_at_seconds")
+    legacy.pop("decode_interrupted")
 
     db = Database(path)
     db.save_result("/music/legacy-320.mp3", 1000, 10, "old-version", legacy, 15)
@@ -196,7 +199,7 @@ def test_missing_empty_skipped_windows_is_unknown_coverage_not_decode_error(tmp_
     db.save_result("/music/legacy-unknown-coverage.mp3", 1000, 10, "old-version", legacy, 15)
     db._conn.close()
 
-    report = reassess_database(path)
+    report = reassess_database(path, apply=True)
 
     assert report["status_counts"] == {"inconclusive": 1}
     conn = sqlite3.connect(path)
