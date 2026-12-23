@@ -346,33 +346,91 @@ def test_api_scan_list_filter_sort_detail_and_exports(client, library):
 
 
 
-def test_transcodes_only_filter_includes_suspected_and_confirmed_but_not_false_positives(library, client):
-    touch(library.root / "A" / "confirmed_fake.mp3")
-    touch(library.root / "A" / "false_fake.mp3")
-    touch(library.root / "A" / "uncertain.mp3")
+def test_transcodes_only_filter_respects_current_reviews_and_compatibility(library, client):
+    for name in (
+        "confirmed_fake.mp3",
+        "false_fake.mp3",
+        "uncertain.mp3",
+        "stale_confirmed.mp3",
+        "stale_false_positive.mp3",
+        "compatibility_fake.mp3",
+        "legacy_reviewed.mp3",
+    ):
+        touch(library.root / "A" / name)
     assert scan(library)["state"] == "done"
 
     items = client.get("/api/library/files").json()["items"]
     by_name = {Path(item["path"]).name: item for item in items}
     assert by_name["fake.mp3"]["status"] == "likely_transcoded"
-    assert by_name["confirmed_fake.mp3"]["status"] == "likely_transcoded"
-    assert by_name["false_fake.mp3"]["status"] == "likely_transcoded"
+    for name in (
+        "confirmed_fake.mp3",
+        "false_fake.mp3",
+        "stale_confirmed.mp3",
+        "stale_false_positive.mp3",
+        "compatibility_fake.mp3",
+        "legacy_reviewed.mp3",
+    ):
+        assert by_name[name]["status"] == "likely_transcoded"
     assert by_name["uncertain.mp3"]["status"] == "inconclusive"
 
-    assert client.post(
-        f"/api/library/files/{by_name['confirmed_fake.mp3']['id']}/accept",
-        json={"decision": "indeed_transcode"},
-    ).status_code == 200
-    assert client.post(
-        f"/api/library/files/{by_name['false_fake.mp3']['id']}/accept",
-        json={"decision": "not_a_transcode"},
-    ).status_code == 200
+    def accept(name, decision):
+        response = client.post(
+            f"/api/library/files/{by_name[name]['id']}/accept",
+            json={"decision": decision},
+        )
+        assert response.status_code == 200
 
-    response = client.get("/api/library/files", params={"transcodes_only": "true", "exclude_review_queue": "true", "sort": "suspicion"})
+    # An explicit confirmation must remain visible even if its assessment
+    # status is no longer likely_transcoded.
+    accept("confirmed_fake.mp3", "indeed_transcode")
+    library.db._run(
+        "UPDATE files SET status='consistent' WHERE path=?",
+        ("A/confirmed_fake.mp3",),
+    )
+
+    # A current false-positive decision suppresses an automatic suspicion.
+    accept("false_fake.mp3", "not_a_transcode")
+
+    # Changed file metadata invalidates old decisions: a stale confirmation
+    # cannot qualify on its own, while a stale false-positive cannot suppress
+    # a still-likely row.
+    accept("stale_confirmed.mp3", "indeed_transcode")
+    library.db._run(
+        "UPDATE files SET size=size+1, status='consistent' WHERE path=?",
+        ("A/stale_confirmed.mp3",),
+    )
+    accept("stale_false_positive.mp3", "not_a_transcode")
+    library.db._run(
+        "UPDATE files SET size=size+1 WHERE path=?",
+        ("A/stale_false_positive.mp3",),
+    )
+
+    # Compatibility overrides and legacy generic review decisions are not
+    # unresolved automatic suspects.
+    library.db._run(
+        "UPDATE files SET compatibility_override=1 WHERE path=?",
+        ("A/compatibility_fake.mp3",),
+    )
+    library.db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at) "
+        "SELECT path,size,mtime_ns,'2026-12-23T00:00:00Z' FROM files WHERE path=?",
+        ("A/legacy_reviewed.mp3",),
+    )
+
+    response = client.get(
+        "/api/library/files",
+        params={
+            "transcodes_only": "true",
+            "exclude_review_queue": "true",
+            "sort": "suspicion",
+        },
+    )
     assert response.status_code == 200
-    assert response.json()["total"] == 2
+    assert response.json()["total"] == 3
     assert {Path(item["path"]).name for item in response.json()["items"]} == {
-        "fake.mp3", "confirmed_fake.mp3"
+        "fake.mp3",
+        "confirmed_fake.mp3",
+        "stale_false_positive.mp3",
     }
 
 
