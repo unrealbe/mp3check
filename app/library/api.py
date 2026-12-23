@@ -135,7 +135,13 @@ def _item(lib, row):
         "cutoff_hz": row["cutoff_hz"], "codec": row["codec"],
         "vbr": None if row["vbr"] is None else bool(row["vbr"]),
         "sample_rate": row["sample_rate"], "duration_s": row["duration"],
-        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"], "analyzer_revision": row["analyzer_revision"], "compatibility_override": bool(row["compatibility_override"]), "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version()) or row["analyzer_revision"] is None or row["analyzer_revision"] != ANALYZER_REVISION),
+        "analyzed_at": row["analyzed_at"], "error": row["error"], "review_accepted": bool(row["accepted"]), "review_decision": row["review_decision"], "analyzer_revision": row["analyzer_revision"], "compatibility_override": bool(row["compatibility_override"]), "automatic_low_bitrate_transcode": (
+            str(row["codec"] or "").lower() == "mp3"
+            and row["reported_kbps"] is not None
+            and 0 < int(row["reported_kbps"]) < 320
+            and not bool(row["accepted"])
+            and not bool(row["compatibility_override"])
+        ), "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version()) or row["analyzer_revision"] is None or row["analyzer_revision"] != ANALYZER_REVISION),
     }
 
 
