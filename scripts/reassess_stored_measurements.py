@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.analysis import assess_file
 
-ASSESSMENT_REVISION = 1
+ASSESSMENT_REVISION = 2
 LOSSLESS_CODECS = {"flac", "alac", "ape", "wavpack", "wv", "tta", "tak", "wav"}
 MEASUREMENT_KEYS = {
     "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
