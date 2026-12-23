@@ -429,9 +429,14 @@ def _assess_file(info: dict, measurements: dict) -> dict:
                 else None
             )
             if profile is not None:
+                # Unknown-mode files still lack a calibrated CBR verdict, but a
+                # reported 320 kbps file with a clearly lower, repeatable profile
+                # is useful review evidence. Keep the 256/320 transition band
+                # excluded because those profiles are not reliably separable.
                 strong_320_mismatch = (
                     claimed == 320
-                    and profile <= 192
+                    and profile <= 256
+                    and cutoff < HIGH_BITRATE_BOUNDARY_HZ - HIGH_BITRATE_BOUNDARY_MARGIN_HZ
                     and int(measurements.get("valid_segment_count") or 0) >= MIN_VALID_SEGMENTS
                     and int(measurements.get("total_segment_count") or 0) >= MIN_VALID_SEGMENTS
                 )
@@ -680,9 +685,10 @@ def _assess_file(info: dict, measurements: dict) -> dict:
         "detail": "Heuristic comparison with LAME CBR cutoffs measured at 44.1 kHz. Other encoders, earlier filtering or processing can shift the cutoff. This is not a recovered source bitrate.",
     })
     # A spectral tier is a coarse indication, not an exact source-bitrate
-    # measurement. Only a substantial upward mismatch supports a transcode
-    # verdict. Smaller mismatches, and mismatches in the opposite direction,
-    # remain inconclusive rather than being presented as consistent.
+    # measurement. For a stable, calibrated CBR profile, any downward mismatch
+    # is a useful transcode-review signal. This is deliberately a review status,
+    # not proof of provenance or a recovered source bitrate. The ambiguous
+    # 256/320 transition band is handled separately above.
     if claimed is None or claimed <= 0:
         findings.append({
             "key": "reported_bitrate_unavailable",
@@ -711,21 +717,7 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a LAME CBR profile near {estimated} kbps. This opposite-direction difference is not evidence of a transcode, but the measurements do not agree closely enough for a consistent verdict.",
         }
 
-    if claimed > estimated and claimed < estimated * 1.25:
-        findings.append({
-            "key": "bitrate_mismatch_uncertain",
-            "label": f"Reported {claimed} kbps is somewhat higher than the spectral indication near {estimated} kbps",
-            "level": "uncertain",
-            "detail": "The difference is below MP3Check's threshold for a likely transcode. Adjacent LAME CBR cutoff tiers are approximate and cannot support a confident verdict on their own.",
-        })
-        return {
-            "status": "inconclusive",
-            "estimated_kbps": estimated,
-            "findings": findings,
-            "explanation": f"The file reports {claimed} kbps, while its stable spectral cliff resembles a common LAME CBR profile near {estimated} kbps. The difference is not large enough to support a likely-transcoded verdict, but is too large to call the measurements consistent.",
-        }
-
-    if claimed >= estimated * 1.25:
+    if claimed > estimated:
         findings.append({
             "key": "bitrate_mismatch",
             "label": f"Reported {claimed} kbps is substantially higher than the spectral indication",
