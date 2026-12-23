@@ -164,7 +164,7 @@ footer{margin-top:28px;color:var(--mut);font-size:12px;text-align:center}
   <div class="lib-results-content">
    <div class="lib-controls lib-results-controls">
     <input id="lib-search" type="search" placeholder="Search file path…" aria-label="Search library paths">
-    <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option><option value="not_analyzed">Lossless · pending analysis</option></select>
+    <select id="lib-status" aria-label="Filter by assessment"><option value="">All assessments</option><option value="transcodes">Transcodes · suspected + confirmed</option><option value="likely_transcoded">Likely transcoded</option><option value="inconclusive">Inconclusive</option><option value="consistent">Consistent</option><option value="error">Errors</option><option value="not_analyzed">Lossless · pending analysis</option></select>
     <select id="lib-review-filter" aria-label="Filter by manual review"><option value="">All review decisions</option><option value="indeed_transcode">Confirmed transcodes</option><option value="not_a_transcode">Reviewed · not a transcode</option><option value="reviewed">Reviewed · legacy decision</option><option value="unreviewed">Not manually reviewed</option></select>
     <select id="lib-sort" aria-label="Sort library"><option value="path">Path</option><option value="suspicion">Most suspicious</option><option value="reported_kbps">Reported bitrate</option><option value="estimated_kbps">Spectral profile indication</option></select>
    </div>
@@ -375,10 +375,11 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
  if(libFolderPath)$('lib-results').open=true;
  try{await libLoadEacLogs()}catch(err){libShowError(err)}
  const q=new URLSearchParams({limit:String(LIB_PAGE_SIZE),offset:String(libOffset),sort:$('lib-sort').value,order:$('lib-sort').value==='path'||$('lib-sort').value==='suspicion'?'asc':'desc'});
-  if(libExcludesReviewQueue(includeReviewQueue,libFolderPath,$('lib-review-filter').value))q.set('exclude_review_queue','true');
+  if(libExcludesReviewQueue(includeReviewQueue,libFolderPath,$('lib-review-filter').value)&&$('lib-status').value!=='transcodes')q.set('exclude_review_queue','true');
  if(libFolderPath)q.set('path',libFolderPath);
  if($('lib-search').value.trim())q.set('q',$('lib-search').value.trim());
- if($('lib-status').value)q.set('status',$('lib-status').value);
+ if($('lib-status').value==='transcodes')q.set('transcodes_only','true');
+ else if($('lib-status').value)q.set('status',$('lib-status').value);
  if($('lib-review-filter').value)q.set('review_decision',$('lib-review-filter').value);
  const d=await libRequest('/api/library/files?'+q);libTotal=d.total||0;
  const rows=$('lib-rows');
