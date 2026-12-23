@@ -751,9 +751,9 @@ def _assess_file(info: dict, measurements: dict) -> dict:
     if claimed > estimated:
         findings.append({
             "key": "bitrate_mismatch",
-            "label": f"Reported {claimed} kbps is substantially higher than the spectral indication",
+            "label": f"Reported {claimed} kbps is above the stable spectral profile near {estimated} kbps",
             "level": "warning",
-            "detail": "A higher-bitrate re-encode can retain the spectral limitations of a lower-bitrate source.",
+            "detail": "A file re-encoded at a higher bitrate can retain the spectral limitations of a lower-bitrate source. This is a review signal, not proof of that history.",
         })
         return {
             "status": "likely_transcoded",
