@@ -123,6 +123,8 @@ def test_apply_creates_consistent_backup_preserves_reviews_and_is_idempotent(tmp
     assert stored["segment_cutoffs_hz"] == [16680, 16700, 16720, 16710, 16690, 16700]
     assert row["analyzer_revision"] == 15
     assert row["analyzer_version"] == "old-version"
+    assert row["status"] == "likely_transcoded"
+    assert row["estimated_kbps"] == 128
 
     reviewed = db._all(
         "SELECT status,result_json FROM files WHERE path='/music/reviewed.mp3'"
