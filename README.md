@@ -102,7 +102,7 @@ The current bitrate indication is based on measured cutoffs from **LAME constant
 - VBR MP3s (such as LAME V0/V2) are reported as inconclusive and are not placed in the manual review queue because the current CBR-only calibration cannot support a useful manual bitrate verdict. When the encoding mode is unknown, a stable cliff detected in at least 90% of sampled segments, with no more than 300 Hz interquartile spread may show the closest LAME CBR reference profile as a **spectral indication only**; the assessment remains inconclusive and this is not a source-bitrate estimate or transcode verdict. A separate narrow exception allows a stable cutoff near 20 kHz on a reported 320 kbps file to be marked consistent without a bitrate estimate.
 - Sample rates other than 44.1 kHz are not assigned a LAME CBR bitrate indication.
 - Other encoders, mastering choices, earlier filtering, resampling and source material can affect the spectrum.
-- The current calibration cannot reliably distinguish every neighbouring bitrate tier; in particular, 96/112 kbps and 224/256 kbps have similar measured cutoffs.
+- For a stable, calibrated 44.1 kHz CBR MP3 profile, any reported bitrate above the indicated spectral tier is now flagged as **likely transcoded** for review, including a one-tier difference. This is a review signal—not proof of provenance or a recovered source bitrate. The ambiguous 256/320 transition band remains inconclusive, and 96/112 kbps and 224/256 kbps remain difficult to distinguish. Unknown-mode MP3s remain more conservative; only a reported 320 kbps file with a repeatable profile clearly below the 256/320 transition band is flagged.
 - AAC, Opus and lossless files are not assigned an MP3 source-bitrate estimate.
 - A full-band spectrum does not prove that a file is lossless. For opposite-direction comparisons (reported bitrate below the CBR spectral indication), a wide interquartile cutoff spread above 300 Hz suppresses the profile estimate rather than presenting an unstable tier.
 - Analysis uses at most 120 seconds of decoded audio. Tracks up to 120 seconds are analysed in full; longer tracks use six 20-second windows distributed across the full duration, rather than only sampling the opening. A stable cutoff requires at least four confirming 20-second segments, or all available segments when fewer than four exist. For example, a five-segment sample can pass with four confirming segments. Distributed sampling improves temporal coverage but does not replace validation against a broad labelled corpus.
@@ -250,7 +250,7 @@ docker exec -it <mp3check-container-name> python /srv/scripts/reassess_stored_me
   --library-root /music
 ```
 
-Only after reviewing the counts, run with `--apply`. This applies the assessment rules currently in `app/analysis.py`; it does not itself introduce new classification thresholds. Assessment-policy changes must be reviewed and tested before incrementing the script's `ASSESSMENT_REVISION`.
+Only after reviewing the counts, run with `--apply`. This applies the assessment rules currently in `app/analysis.py`. The current assessment revision is 2: stable calibrated CBR profile mismatches are flagged for review even when the indicated profile is only one tier below the reported bitrate, while the ambiguous 256/320 transition band remains inconclusive. The same rules also flag a reported 320 kbps unknown-mode MP3 when its stable spectral profile is clearly below that transition band.
 
 
 ## Library scanning and data safety
