@@ -616,6 +616,7 @@ class Database:
                     str(row["codec"] or "").lower() == "mp3"
                     and row["reported_kbps"] is not None
                     and 0 < int(row["reported_kbps"]) < 320
+                    and row["status"] in ("consistent", "likely_transcoded", "inconclusive")
                     and row["review_decision"] is None
                 )
                 if automatic_low_bitrate:
@@ -724,6 +725,7 @@ class Database:
             "WHEN reviews.decision='not_a_transcode' THEN 'reviewed_false_positive' "
             "WHEN reviews.path IS NULL AND lower(coalesce(files.codec,''))='mp3' "
             "AND files.reported_kbps BETWEEN 1 AND 319 "
+            "AND files.status IN ('consistent','likely_transcoded','inconclusive') "
             "AND COALESCE(files.compatibility_override,0)=0 THEN 'automatic_low_bitrate_transcode' "
             "ELSE COALESCE(files.status, 'unknown') END AS bucket, COUNT(*) AS n "
             "FROM files LEFT JOIN reviews ON reviews.path=files.path "
@@ -762,6 +764,7 @@ class Database:
                 OR (
                     lower(coalesce(files.codec,''))='mp3'
                     AND files.reported_kbps BETWEEN 1 AND 319
+                    AND files.status IN ('consistent','likely_transcoded','inconclusive')
                     AND COALESCE(files.compatibility_override,0)=0
                     AND NOT EXISTS (
                         SELECT 1 FROM reviews r
@@ -854,6 +857,7 @@ class Database:
                 str(row["codec"] or "").lower() == "mp3"
                 and row["reported_kbps"] is not None
                 and 0 < int(row["reported_kbps"]) < 320
+                and row["status"] in ("consistent", "likely_transcoded", "inconclusive")
                 and row["review_decision"] is None
                 and not bool(row["compatibility_override"])
             )
