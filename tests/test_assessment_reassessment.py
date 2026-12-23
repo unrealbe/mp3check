@@ -113,6 +113,49 @@ def test_legacy_measurements_without_decoder_metadata_are_reassessed(tmp_path):
     assert report["status_counts"] == {"likely_transcoded": 1}
 
 
+def test_legacy_measurements_without_window_metadata_are_reassessed_conservatively(tmp_path):
+    path = tmp_path / "mp3check.db"
+    legacy = result()
+    legacy.pop("skipped_windows")
+    legacy.pop("sampled_windows")
+
+    db = Database(path)
+    db.save_result("/music/legacy-no-windows.mp3", 1000, 10, "old-version", legacy, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["examined"] == 1
+    assert report["missing_measurements"] == 0
+    assert report["invalid_measurements"] == 0
+    assert report["would_update"] == 1
+
+
+def test_legacy_missing_skipped_windows_does_not_assume_complete_320_sampling(tmp_path):
+    path = tmp_path / "mp3check.db"
+    legacy = result(
+        cutoff_hz=None,
+        segment_cutoffs_hz=[None, None, None, None, None, None],
+        valid_segment_count=0,
+        valid_segment_ratio=0.0,
+        cutoff_spread_hz=None,
+        cutoff_stable=False,
+    )
+    legacy.pop("skipped_windows")
+
+    db = Database(path)
+    db.save_result("/music/legacy-320.mp3", 1000, 10, "old-version", legacy, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["examined"] == 1
+    assert report["missing_measurements"] == 0
+    assert report["invalid_measurements"] == 0
+    assert report["would_update"] == 1
+    assert report["status_counts"].get("consistent", 0) == 0
+
+
 def test_apply_creates_consistent_backup_preserves_reviews_and_is_idempotent(tmp_path):
     path = tmp_path / "mp3check.db"
     create_db(path)
