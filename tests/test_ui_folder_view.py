@@ -70,4 +70,4 @@ def test_transcodes_only_label_explains_automatic_lower_bitrate_candidates():
     assert "Transcodes · suspected + confirmed + likely-transcoded below 320 kbps" in source
     assert "reported bitrate below 320 kbps are automatic replacement candidates only when the analyzer marks the file as likely transcoded" in source
     assert "automatic_lower_bitrate_transcodes" in source
-    assert "Automatic replacement · reported below 320 kbps" in source
+    assert "Automatic replacement · likely transcode below 320 kbps" in source
