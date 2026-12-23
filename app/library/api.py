@@ -139,6 +139,7 @@ def _item(lib, row):
             str(row["codec"] or "").lower() == "mp3"
             and row["reported_kbps"] is not None
             and 0 < int(row["reported_kbps"]) < 320
+            and row["status"] in ("consistent", "likely_transcoded", "inconclusive")
             and not bool(row["accepted"])
             and not bool(row["compatibility_override"])
         ), "outdated": row["status"] != "not_analyzed" and (row["analyzer_version"] is None or row["analyzer_version"] != (lib.manager.version or analyzer_version()) or row["analyzer_revision"] is None or row["analyzer_revision"] != ANALYZER_REVISION),
