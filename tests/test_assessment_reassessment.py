@@ -93,6 +93,26 @@ def test_dry_run_uses_saved_measurements_and_does_not_write(tmp_path):
     assert after == before
 
 
+def test_legacy_measurements_without_decoder_metadata_are_reassessed(tmp_path):
+    path = tmp_path / "mp3check.db"
+    legacy = result()
+    legacy.pop("decoded_duration_seconds")
+    legacy.pop("decode_stopped_at_seconds")
+    legacy.pop("decode_interrupted")
+
+    db = Database(path)
+    db.save_result("/music/legacy.mp3", 1000, 10, "old-version", legacy, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["examined"] == 1
+    assert report["missing_measurements"] == 0
+    assert report["invalid_measurements"] == 0
+    assert report["would_update"] == 1
+    assert report["status_counts"] == {"likely_transcoded": 1}
+
+
 def test_apply_creates_consistent_backup_preserves_reviews_and_is_idempotent(tmp_path):
     path = tmp_path / "mp3check.db"
     create_db(path)
