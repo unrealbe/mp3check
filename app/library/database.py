@@ -396,7 +396,6 @@ class Database:
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1) "
-                    " "
                     "AND COALESCE(compatibility_override,0)=0",
                     (prefix,upper),
                 ).fetchall()
@@ -458,7 +457,6 @@ class Database:
             "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
-            " "
             "AND COALESCE(files.compatibility_override,0)=0 "
             "AND reviews.path IS NULL" + direct_clause,
             args,
@@ -490,7 +488,6 @@ class Database:
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
-                    " "
                     "AND COALESCE(files.compatibility_override,0)=0 "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
@@ -556,7 +553,6 @@ class Database:
             "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
-            " "
             "AND COALESCE(files.compatibility_override,0)=0 "
             "AND reviews.path IS NULL ORDER BY files.path COLLATE NOCASE",
             (root_prefix, root_upper),
