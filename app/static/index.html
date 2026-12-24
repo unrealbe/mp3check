@@ -202,7 +202,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $=id=>document.getElementById(id);
 async function settingsLoad(){
  const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
- const settings=await response.json();$('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);$('settings-replacement-search-url').value=settings.replacement_search_url||'https://monochrome.tf/search/{query}';replacementSearchTemplate=settings.replacement_search_url||'https://monochrome.tf/search/{query}';
+ const settings=await response.json();$('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);$('settings-replacement-search-url').value=settings.replacement_search_url??'https://monochrome.tf/search/{query}';replacementSearchTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
  settingsApplyTheme(settings.theme||'system');$('settings-advanced-info').hidden=!settings.advanced_mode;
 }
 function settingsApplyTheme(theme){
@@ -219,7 +219,7 @@ $('settings-save').addEventListener('click',async()=>{
  try{
   const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked,max_workers:Number($('settings-workers').value),replacement_search_url:$('settings-replacement-search-url').value.trim()})});
   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not save settings');
-  settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;toast('Settings saved');$('settings-dialog').close();
+  settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}';libRenderAlbumQueue();await libLoadFiles(libIncludeReviewQueue);toast('Settings saved');$('settings-dialog').close();
  }catch(error){toast(error.message)}
  finally{button.disabled=false}
 });
@@ -231,19 +231,37 @@ function replacementSearchUrl(values){
  const expanded=replacementSearchTemplate.replace(/\{(artist|album|track|query)\}/g,(_,key)=>encoded[key]);
  try{const url=new URL(expanded);return url.protocol==='https:'&&url.hostname?url.href:null}catch(_){return null}
 }
-function replacementQueryFromPath(path){
- const parts=String(path||'').split('/').filter(Boolean);
- if(parts.length)parts[parts.length-1]=parts[parts.length-1].replace(/\.[^.]+$/,'');
- return parts.join(' ');
+function replacementSafePath(path){
+ const raw=String(path||'');
+ if(!raw||raw.startsWith('/')||raw.startsWith('\\\\')||/^[A-Za-z]:/.test(raw))return null;
+ const parts=raw.split(/[\\\\/]+/).filter(Boolean);
+ if(!parts.length||parts.some(part=>part==='.'||part==='..'))return null;
+ return parts;
 }
+function replacementDiscFolder(name){return /^(?:cd|disc|disk)\\s*\\d+$/i.test(String(name||'').trim())}
 function replacementTrackSearchValues(path){
- const parts=String(path||'').split('/').filter(Boolean);
- const track=parts.length?parts[parts.length-1].replace(/\.[^.]+$/,''):'';
- return {artist:parts.length>=3?parts[parts.length-3]:'',album:parts.length>=2?parts[parts.length-2]:'',track,query:replacementQueryFromPath(path)};
+ const parts=replacementSafePath(path);
+ if(!parts)return null;
+ const track=parts[parts.length-1].replace(/\\.[^.]+$/,'');
+ const folders=parts.slice(0,-1);
+ if(folders.length&&replacementDiscFolder(folders[folders.length-1]))folders.pop();
+ const album=folders.length?folders[folders.length-1]:'';
+ const artist=folders.length>=2?folders[folders.length-2]:'';
+ return {artist,album,track,query:[artist,album,track].filter(Boolean).join(' ')};
 }
-function replacementAlbumSearchValues(album){
- const parts=String(album.path||'').split('/').filter(Boolean);
- return {artist:parts.length>=2?parts[parts.length-2]:'',album:album.name||'',query:[album.path==='.'?'':album.path,album.name].filter(Boolean).join(' ')};
+function replacementAlbumSearchValues(item){
+ const parts=replacementSafePath(item.path);
+ if(!parts)return null;
+ const folders=parts.slice();
+ if(folders.length&&replacementDiscFolder(folders[folders.length-1]))folders.pop();
+ const album=folders.length?folders[folders.length-1]:String(item.name||'');
+ const artist=folders.length>=2?folders[folders.length-2]:'';
+ return {artist,album,track:'',query:[artist,album].filter(Boolean).join(' ')};
+}
+function replacementTrackSearchLink(item){
+ const values=replacementTrackSearchValues(item.path);
+ const url=values&&replacementSearchUrl(values);
+ return url?'<a class="lib-replacement-search" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Search track</a>':'';
 }
 const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
 const reported=d=>d.claimed_kbps?String(d.claimed_kbps)+' kbps'+(d.vbr?' (VBR avg)':''):'n/a';
@@ -412,7 +430,7 @@ async function libLoadFiles(includeReviewQueue=libIncludeReviewQueue){
   detail,id:detail.previousElementSibling?.querySelector('[data-lib-detail]')?.dataset.libDetail
  })).filter(x=>x.id);
  if(!d.items.length){rows.innerHTML='<tr><td class="lib-empty" colspan="5">No matching files. Start a scan or change the filters.</td></tr>'}
- else rows.innerHTML=d.items.map(x=>'<tr><td><div class="lib-file-path">'+esc(x.path)+'</div><div class="lib-file-labels"><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill '+(x.review_decision==='indeed_transcode'?'s-likely_transcoded':x.review_decision==='not_a_transcode'?'s-consistent':'s-wait')+'">'+(x.review_decision==='indeed_transcode'?'Confirmed transcode':x.review_decision==='not_a_transcode'?'False positive':'Reviewed')+'</span>':'')+(x.compatibility_override?' <span class="pill s-wait">Legacy 320 profile-compatible · not verified</span>':'')+(['likely_transcoded','inconclusive'].includes(x.status)?' <span class="pill '+(x.outdated?'s-wait':'s-consistent')+'">'+(x.outdated?(x.analyzer_revision?'v'+x.analyzer_revision+' · outdated':'Older · version unknown'):(x.analyzer_revision?'v'+x.analyzer_revision+' · current':'Current'))+'</span>':'')+'</div></td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libSourceEstimate(x))+'</td><td>'+esc(libEncoding(x))+'</td><td>'+(replacementSearchUrl(replacementTrackSearchValues(x.path))?'<a class="lib-replacement-search" href="'+esc(replacementSearchUrl({track:replacementQueryFromPath(x.path),query:replacementQueryFromPath(x.path)}))+'" target="_blank" rel="noopener noreferrer">Search track</a>':'')+'<button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+(x.outdated?'<button type="button" data-lib-reanalyse-file="'+Number(x.id)+'"'+(libReanalysisBusy?' disabled':'')+'>Reanalyse</button>':'')+((x.status==='likely_transcoded'||x.status==='inconclusive')&&!x.compatibility_override&&!['flac','alac','ape','wavpack','wv','tta','wav'].includes(String(x.codec||'').toLowerCase())?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':x.vbr===true?'':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-review-file="'+Number(x.id)+'" data-decision="indeed_transcode">Indeed transcode</button><button type="button" class="lib-reject" data-lib-review-file="'+Number(x.id)+'" data-decision="not_a_transcode">Not a transcode</button></div>'):'')+'</td></tr>').join('');
+ else rows.innerHTML=d.items.map(x=>'<tr><td><div class="lib-file-path">'+esc(x.path)+'</div><div class="lib-file-labels"><span class="pill s-'+esc(x.status||'wait')+'">'+esc(libStatusLabel(x.status))+'</span>'+(x.review_accepted?' <span class="pill '+(x.review_decision==='indeed_transcode'?'s-likely_transcoded':x.review_decision==='not_a_transcode'?'s-consistent':'s-wait')+'">'+(x.review_decision==='indeed_transcode'?'Confirmed transcode':x.review_decision==='not_a_transcode'?'False positive':'Reviewed')+'</span>':'')+(x.compatibility_override?' <span class="pill s-wait">Legacy 320 profile-compatible · not verified</span>':'')+(['likely_transcoded','inconclusive'].includes(x.status)?' <span class="pill '+(x.outdated?'s-wait':'s-consistent')+'">'+(x.outdated?(x.analyzer_revision?'v'+x.analyzer_revision+' · outdated':'Older · version unknown'):(x.analyzer_revision?'v'+x.analyzer_revision+' · current':'Current'))+'</span>':'')+'</div></td><td>'+esc(libKbps(x.reported_bitrate_kbps))+'</td><td>'+esc(libSourceEstimate(x))+'</td><td>'+esc(libEncoding(x))+'</td><td>'+replacementTrackSearchLink(x)+'<button type="button" data-lib-detail="'+Number(x.id)+'">Details</button>'+(x.outdated?'<button type="button" data-lib-reanalyse-file="'+Number(x.id)+'"'+(libReanalysisBusy?' disabled':'')+'>Reanalyse</button>':'')+((x.status==='likely_transcoded'||x.status==='inconclusive')&&!x.compatibility_override&&!['flac','alac','ape','wavpack','wv','tta','wav'].includes(String(x.codec||'').toLowerCase())?(x.review_accepted?'<button type="button" data-lib-reset-review="'+Number(x.id)+'">Undo</button>':x.vbr===true?'':'<div class="lib-review-actions"><button type="button" class="lib-accept" data-lib-review-file="'+Number(x.id)+'" data-decision="indeed_transcode">Indeed transcode</button><button type="button" class="lib-reject" data-lib-review-file="'+Number(x.id)+'" data-decision="not_a_transcode">Not a transcode</button></div>'):'')+'</td></tr>').join('');
  for(const expanded of expandedDetails){
   const refreshedTrigger=Array.from(rows.querySelectorAll('[data-lib-detail]')).find(button=>button.dataset.libDetail===expanded.id);
   if(refreshedTrigger)refreshedTrigger.closest('tr').after(expanded.detail);
