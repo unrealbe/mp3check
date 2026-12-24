@@ -244,6 +244,40 @@ def test_completed_outdated_reanalysis_prunes_missing_files_and_reviews_only_in_
     assert db.get(outside_row["id"])["review_decision"] == "not_a_transcode"
 
 
+def test_all_outdated_reconciles_missing_files_when_reanalysis_queue_is_empty(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ANALYZER_REVISION
+
+    root = tmp_path / "music"
+    root.mkdir()
+    present = root / "present.mp3"
+    present.write_bytes(b"present")
+    missing = root / "removed.mp3"
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(present), present.stat().st_size, present.stat().st_mtime_ns,
+                   "current-version", _result(), ANALYZER_REVISION)
+    db.save_result(str(missing), 100, 1, "current-version", _result(), ANALYZER_REVISION)
+    missing_row = db._all("SELECT id FROM files WHERE path=?", (str(missing),))[0]
+    assert db.accept_file(missing_row["id"], "not_a_transcode")
+    assert db.outdated_files("current-version", str(root), revision=ANALYZER_REVISION) == []
+
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    manager = ReanalysisManager(db, scanner, root, lambda path: _result(), lambda: "current-version")
+    manager.start()
+    manager._thread.join(timeout=5)
+
+    assert not manager._thread.is_alive()
+    assert manager.status()["state"] == "done"
+    assert db.get(missing_row["id"]) is None
+    assert db._all("SELECT path FROM reviews WHERE path=?", (str(missing),)) == []
+    assert db._all("SELECT path FROM files WHERE path=?", (str(present),))
+
+
 def test_reanalysis_cleanup_refuses_to_prune_when_library_is_empty(tmp_path):
     import pytest
     from types import SimpleNamespace
