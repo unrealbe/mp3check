@@ -872,15 +872,28 @@ class Database:
             return cur.rowcount
 
     def remove_missing_for_scan(self, scan_id, under):
+        """Remove files and their reviews when absent from a successfully completed scan."""
         prefix = under.rstrip('/') + '/'
         with self._lock:
-            cur = self._conn.execute(
-                "DELETE FROM files WHERE (path=? OR substr(path,1,?)=?) "
-                "AND NOT EXISTS (SELECT 1 FROM scan_progress p WHERE p.scan_id=? AND p.path=files.path)",
-                (under, len(prefix), prefix, scan_id),
-            )
-            self._conn.commit()
-            return cur.rowcount
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                missing = (
+                    "(path=? OR substr(path,1,?)=?) "
+                    "AND NOT EXISTS (SELECT 1 FROM scan_progress p "
+                    "WHERE p.scan_id=? AND p.path=reviews.path)"
+                )
+                args = (under, len(prefix), prefix, scan_id)
+                self._conn.execute("DELETE FROM reviews WHERE " + missing, args)
+                cur = self._conn.execute(
+                    "DELETE FROM files WHERE (path=? OR substr(path,1,?)=?) "
+                    "AND NOT EXISTS (SELECT 1 FROM scan_progress p WHERE p.scan_id=? AND p.path=files.path)",
+                    args,
+                )
+                self._conn.commit()
+                return cur.rowcount
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def start_scan(self, target, total, mode="standard"):
         return self._run("INSERT INTO scans(target, state, started_at, total, mode) VALUES(?, 'running', ?, ?, ?)",
