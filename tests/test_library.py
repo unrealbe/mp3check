@@ -2904,10 +2904,10 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
 
     queued = db.albums_needing_review(str(root), include_details=False)
     assert len(queued) == 1
-    assert queued[0]["tracks"] == 2
-    assert queued[0]["likely_transcoded"] == 1
+    assert queued[0]["tracks"] == 1
+    assert queued[0]["likely_transcoded"] == 2
     assert queued[0]["inconclusive"] == 1
-    assert queued[0]["automatic_lower_bitrate"] == 1
+    assert queued[0]["automatic_likely_transcoded"] == 2
 
     transcode_rows, total = db.list_files(transcodes_only=True, limit=None)
     transcode_paths = {row["path"] for row in transcode_rows}
@@ -2921,11 +2921,11 @@ def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_revi
 
     folders = db.folder_children(str(root) + "/")
     artist = next(item for item in folders if item["name"] == "Artist")
-    assert artist["automatic_lower_bitrate_transcodes"] == 1
+    assert artist["automatic_likely_transcoded"] == 2
     assert artist["suspect"] == 2
 
     counts = db.counts()
-    assert counts["automatic_low_bitrate_transcode"] == 1
+    assert counts["likely_transcoded"] == 2
     assert counts["reviewed_false_positive"] == 1
     assert counts["confirmed_transcode"] == 1
 
@@ -2945,3 +2945,32 @@ def test_low_bitrate_mp3_candidate_is_exposed_to_file_api(library, client):
     assert response.status_code == 200
     item = next(x for x in response.json()["items"] if x["path"].endswith("low-bitrate.mp3"))
     assert item["automatic_low_bitrate_transcode"] is True
+
+
+def test_album_queue_includes_album_with_only_automatic_replacement_candidates(tmp_path):
+    db = Database(":memory:")
+    root = tmp_path / "music"
+    album = root / "Artist" / "Album"
+    path = album / "track-192.mp3"
+    db._run(
+        "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr,reported_kbps,spectral_profile_kbps) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        (str(path), 100, 1, "v1", "likely_transcoded", "mp3", 0, 192, 128),
+    )
+
+    queued = db.albums_needing_review(str(root))
+    assert len(queued) == 1
+    item = queued[0]
+    assert item["tracks"] == 0
+    assert item["likely_transcoded"] == 1
+    assert item["automatic_likely_transcoded"] == 1
+    assert item["inconclusive"] == 0
+    assert item["flagged_percent"] == 100.0
+    assert item["replacement_tracks"][0]["reported_kbps"] == 192
+    assert item["replacement_tracks"][0]["spectral_profile_kbps"] == 128
+    assert item["suspicious_tracks"] == []
+
+    rows, total = db.list_files(transcodes_only=True, limit=None)
+    assert total == 1
+    assert rows[0]["path"] == str(path)
+    assert db.count_folder_review_candidates(str(album)) == 0
