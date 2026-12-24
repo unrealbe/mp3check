@@ -389,7 +389,7 @@ def make_router(get_library):
         ):
             try:
                 album["path"] = Path(album["path"]).relative_to(lib.root.resolve()).as_posix()
-                for key in ("suspicious_tracks", "validated_tracks", "confirmed_tracks"):
+                for key in ("suspicious_tracks", "replacement_tracks", "validated_tracks", "confirmed_tracks"):
                     for track in album.get(key, []):
                         track["path"] = Path(track["path"]).relative_to(lib.root.resolve()).as_posix()
             except ValueError:
