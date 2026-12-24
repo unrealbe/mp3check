@@ -220,6 +220,14 @@ class Database:
             args.append(limit)
         return self._all(sql, args)
 
+    def file_paths_under(self, target):
+        """Return indexed paths in a folder scope, including the folder itself."""
+        prefix = target.rstrip("/") + "/"
+        return [row["path"] for row in self._all(
+            "SELECT path FROM files WHERE path=? OR substr(path,1,?)=?",
+            (target, len(prefix), prefix),
+        )]
+
     def start_reanalysis(self, version, target, rows):
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -870,6 +878,29 @@ class Database:
             cur = self._conn.execute("DELETE FROM files WHERE path=?", (path,))
             self._conn.commit()
             return cur.rowcount
+
+    def remove_missing_paths(self, paths):
+        """Atomically remove indexed paths confirmed absent by a completed inventory."""
+        unique_paths = list(dict.fromkeys(paths))
+        if not unique_paths:
+            return 0
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.executemany(
+                    "DELETE FROM reviews WHERE path=?",
+                    [(path,) for path in unique_paths],
+                )
+                self._conn.executemany(
+                    "DELETE FROM files WHERE path=?",
+                    [(path,) for path in unique_paths],
+                )
+                removed = self._conn.execute("SELECT changes()").fetchone()[0]
+                self._conn.commit()
+                return removed
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def remove_missing_for_scan(self, scan_id, under):
         """Remove files and their reviews when absent from a successfully completed scan."""
