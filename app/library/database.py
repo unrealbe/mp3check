@@ -682,8 +682,10 @@ class Database:
                         album["confirmed_tracks"].append(track)
                     elif row["status"] in ("likely_transcoded", "inconclusive"):
                         album["suspicious_tracks"].append(track)
-                        if row["status"] == "likely_transcoded":
+                        if row["status"] == "likely_transcoded" and row["review_decision"] is None:
                             # Keep independent dicts: the API normalizes paths in both lists.
+                            # Legacy-reviewed tracks remain visible in suspicious_tracks,
+                            # but must not be presented as unresolved replacement candidates.
                             album["replacement_tracks"].append(dict(track))
 
         return sorted(
