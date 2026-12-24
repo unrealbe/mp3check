@@ -89,7 +89,8 @@ def test_search_terms_are_encoded_and_empty_template_disables_search():
 def test_settings_save_refreshes_search_links_and_preserves_empty_setting():
     source = HTML.read_text(encoding="utf-8")
     assert "replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}'" in source
-    assert "libRenderAlbumQueue();try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}" in source
+    assert "const initialSettingsPromise=settingsLoad()" in source
+    assert "initialSettingsPromise.then(async()=>{await libRefresh();" in source
     assert "$('settings-replacement-search-url').value=settings.replacement_search_url??'https://monochrome.tf/search/{query}'" in source
     assert "replacementSearchUrl(replacementAlbumSearchValues(x))" not in source
     assert "replacementTrackSearchLink(x)" in source
