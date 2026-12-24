@@ -18,12 +18,12 @@ def test_settings_default_and_persist(monkeypatch, tmp_path):
 
     assert read_settings() == {
         "theme": "system", "advanced_mode": False, "max_workers": 1,
-        "replacement_search_url": "https://monochrome.st/search/{query}",
+        "replacement_search_url": "https://monochrome.tf/search/{query}",
     }
     saved = write_settings({"theme": "dark", "advanced_mode": True, "max_workers": 3})
     assert saved == {
         "theme": "dark", "advanced_mode": True, "max_workers": 3,
-        "replacement_search_url": "https://monochrome.st/search/{query}",
+        "replacement_search_url": "https://monochrome.tf/search/{query}",
     }
     assert json.loads(settings_file.read_text()) == saved
     assert settings_file.stat().st_mode & 0o777 == 0o600
@@ -34,7 +34,7 @@ def test_settings_api_validates_and_persists(monkeypatch, tmp_path):
     client = settings_client()
     assert client.get("/api/settings").json() == {
         "theme": "system", "advanced_mode": False, "max_workers": 1,
-        "replacement_search_url": "https://monochrome.st/search/{query}",
+        "replacement_search_url": "https://monochrome.tf/search/{query}",
     }
     response = client.put(
         "/api/settings",
@@ -83,7 +83,7 @@ def test_production_app_registers_settings_api(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.json() == {
         "theme": "system", "advanced_mode": False, "max_workers": 1,
-        "replacement_search_url": "https://monochrome.st/search/{query}",
+        "replacement_search_url": "https://monochrome.tf/search/{query}",
     }
 
 
