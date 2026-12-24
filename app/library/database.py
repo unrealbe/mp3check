@@ -891,11 +891,11 @@ class Database:
                     "DELETE FROM reviews WHERE path=?",
                     [(path,) for path in unique_paths],
                 )
-                self._conn.executemany(
+                cur = self._conn.executemany(
                     "DELETE FROM files WHERE path=?",
                     [(path,) for path in unique_paths],
                 )
-                removed = self._conn.execute("SELECT changes()").fetchone()[0]
+                removed = cur.rowcount
                 self._conn.commit()
                 return removed
             except Exception:
