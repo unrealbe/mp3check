@@ -149,7 +149,7 @@ class ReanalysisManager:
         if next(iter_audio_files(self.root), None) is None:
             raise ScanError("Library is empty or unavailable; refusing to remove indexed records.")
         missing = []
-        for raw_path in self.db.file_paths_under(target):
+        for raw_path in self.db.indexed_paths_under(target):
             candidate = Path(raw_path)
             try:
                 info = candidate.lstat()
