@@ -205,6 +205,11 @@ def test_completed_outdated_reanalysis_prunes_missing_files_and_reviews_only_in_
     db.save_result(str(missing), 100, 1, "old-version", _result("inconclusive"), ANALYZER_REVISION)
     missing_row = db._all("SELECT id FROM files WHERE path=?", (str(missing),))[0]
     assert db.accept_file(missing_row["id"], "not_a_transcode")
+    orphan_review = root / "orphan-review.mp3"
+    db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
+        (str(orphan_review), 100, 1, "2026-12-24T00:00:00Z", "not_a_transcode"),
+    )
 
     db.save_result(str(present), present.stat().st_size, present.stat().st_mtime_ns,
                    "new-version", _result("inconclusive"), ANALYZER_REVISION)
@@ -227,6 +232,8 @@ def test_completed_outdated_reanalysis_prunes_missing_files_and_reviews_only_in_
     assert not manager._thread.is_alive()
     assert manager.status()["state"] == "done"
     assert db.get(missing_row["id"]) is None
+    assert db._all("SELECT path FROM reviews WHERE path=?", (str(missing),)) == []
+    assert db._all("SELECT path FROM reviews WHERE path=?", (str(orphan_review),)) == []
     assert db.get(present_row["id"])["review_decision"] == "not_a_transcode"
     assert db.get(outside_row["id"])["review_decision"] == "not_a_transcode"
 
