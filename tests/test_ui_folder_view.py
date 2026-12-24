@@ -65,10 +65,10 @@ def test_transcodes_only_filter_is_exposed_and_sent_to_the_api():
 
 
 
-def test_album_queue_uses_analyzer_status_and_separates_manual_review():
+def test_album_queue_uses_analyzer_status_for_replacement_candidates():
     source = HTML.read_text(encoding="utf-8")
     assert "Likely-transcoded tracks are replacement candidates regardless of reported bitrate" in source
-    assert "inconclusive tracks remain available for manual validation" in source
+    assert "both likely-transcoded and inconclusive tracks can be manually validated as exceptions" in source
     assert "data-count=\"'+flagged+'\"" in source
     assert "Confirm '+flagged+' as transcodes" in source
     assert "(x.status==='likely_transcoded'||x.status==='inconclusive')" in source
