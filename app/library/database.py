@@ -833,13 +833,12 @@ class Database:
             if status == "inconclusive":
                 # Preserve the folder assessment signal even when a user has reviewed the track.
                 item["assessment_inconclusive"] += row["n"]
-            if status == "likely_transcoded" and row["review_decision"] is None:
+            if status == "likely_transcoded":
                 item["automatic_likely_transcoded"] += row["n"]
-            elif status == "inconclusive" and row["review_decision"] is None:
+            elif status == "inconclusive":
                 item["automatic_inconclusive"] += row["n"]
-            # The review buckets below are mutually exclusive. Keep automatic
-            # likely/inconclusive counts limited to unresolved rows so they do
-            # not overlap with manually confirmed/rejected decisions.
+            # These status totals are informational. The review buckets below
+            # remain mutually exclusive and count only unresolved rows.
             if key not in ("likely_transcoded", "inconclusive"):
                 item[key] += row["n"]
             if row["review_decision"] == "indeed_transcode":
