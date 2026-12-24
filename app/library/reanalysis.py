@@ -84,9 +84,11 @@ class ReanalysisManager:
                 rows = [row]
             else:
                 rows = self.db.outdated_files(version, str(folder), revision=ANALYZER_REVISION)
-            if not rows:
-                raise ScanError("No outdated analyses found in this folder")
-            run_id = self.db.start_reanalysis(version, str(folder), rows)
+            if not rows and file_id is not None:
+                raise ScanError("No outdated analyses found for this file")
+            run_id = self.db.start_reanalysis(
+                version, str(folder), rows, reconcile_missing=file_id is None
+            )
             with self._lock:
                 self._run_id = run_id
                 self._pause.clear()
@@ -141,6 +143,36 @@ class ReanalysisManager:
                     and not (self._thread and self._thread.is_alive())):
                 self.db.finish_reanalysis(self._run_id, "stopped")
         return self.status()
+
+    def _prune_missing(self, target):
+        """Remove stale indexed paths after a complete, successful reanalysis pass."""
+        # Match the full-scan safeguard: an empty or unavailable music mount
+        # must never be interpreted as proof that the entire library vanished.
+        if next(iter_audio_files(self.root), None) is None:
+            raise ScanError("Library is empty or unavailable; refusing to remove indexed records.")
+        missing = []
+        scope = Path(target)
+        for raw_path in self.db.indexed_paths_under(target):
+            candidate = Path(raw_path)
+            # The scanner does not descend into symlink directories. Check every
+            # component from the candidate up to the selected scope, not only the
+            # final component (lstat on a child follows symlinked ancestors).
+            current = candidate
+            while True:
+                try:
+                    info = current.lstat()
+                except FileNotFoundError:
+                    missing.append(raw_path)
+                    break
+                if stat.S_ISLNK(info.st_mode):
+                    missing.append(raw_path)
+                    break
+                if current == scope:
+                    break
+                if scope not in current.parents:
+                    raise ScanError("Indexed path is outside the selected reanalysis scope.")
+                current = current.parent
+        return self.db.remove_missing_paths(missing)
 
     def _run(self, run_id):
         final = "done"
@@ -210,6 +242,12 @@ class ReanalysisManager:
                 final = "stopped"
             elif final == "done" and self._pause.is_set():
                 final = "paused"
+            saved_run = self.db.reanalysis_run(run_id)
+            # A run can finish its queue with per-file failures. It is not a
+            # successful inventory pass, so never use it as evidence to prune.
+            if (final == "done" and not saved_run.get("errors")
+                    and saved_run.get("reconcile_missing")):
+                self._prune_missing(saved_run["target"])
         except Exception:
             final = "interrupted"
             raise

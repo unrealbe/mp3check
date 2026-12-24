@@ -133,6 +133,11 @@ def test_reanalysis_uses_open_descriptor_and_preserves_review(tmp_path):
     row = db._all("SELECT id FROM files WHERE path=?", (str(track),))[0]
     assert db.accept_file(row["id"], "not_a_transcode")
 
+    unrelated_missing = root / "unrelated-removed.mp3"
+    db.save_result(str(unrelated_missing), 100, 1, "old-version", _result("inconclusive"))
+    unrelated_row = db._all("SELECT id FROM files WHERE path=?", (str(unrelated_missing),))[0]
+    assert db.accept_file(unrelated_row["id"], "not_a_transcode")
+
     scanner = SimpleNamespace(
         _operation_lock=threading.Lock(), _lock=threading.RLock(),
         _state={"state": "done"}, _thread=None, db=db,
@@ -155,6 +160,7 @@ def test_reanalysis_uses_open_descriptor_and_preserves_review(tmp_path):
     assert refreshed["analyzer_revision"] == ANALYZER_REVISION
     assert refreshed["analyzer_version"] == "new-version"
     assert refreshed["review_decision"] == "not_a_transcode"
+    assert db.get(unrelated_row["id"])["review_decision"] == "not_a_transcode"
 
 
 def test_reanalysis_skips_path_replaced_during_analysis(tmp_path):
@@ -185,6 +191,233 @@ def test_reanalysis_skips_path_replaced_during_analysis(tmp_path):
     assert not manager._thread.is_alive()
     assert manager.status()["skipped"] == 1
     assert db.get(row["id"])["analyzer_version"] == "old-version"
+
+
+def test_completed_outdated_reanalysis_prunes_missing_files_and_reviews_only_in_scope(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ANALYZER_REVISION
+
+    root = tmp_path / "music"
+    root.mkdir()
+    present = root / "present.mp3"
+    present.write_bytes(b"still here")
+    missing = root / "removed.mp3"
+    outside = tmp_path / "outside.mp3"
+    outside.write_bytes(b"outside target")
+
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(missing), 100, 1, "old-version", _result("inconclusive"), ANALYZER_REVISION)
+    missing_row = db._all("SELECT id FROM files WHERE path=?", (str(missing),))[0]
+    assert db.accept_file(missing_row["id"], "not_a_transcode")
+    orphan_review = root / "orphan-review.mp3"
+    db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
+        (str(orphan_review), 100, 1, "2026-12-24T00:00:00Z", "not_a_transcode"),
+    )
+
+    # Make this a genuinely outdated, existing queue item so the analyzer
+    # runs before scope reconciliation.
+    db.save_result(str(present), present.stat().st_size, present.stat().st_mtime_ns,
+                   "old-version", _result("inconclusive"), ANALYZER_REVISION)
+    present_row = db._all("SELECT id FROM files WHERE path=?", (str(present),))[0]
+    assert db.accept_file(present_row["id"], "not_a_transcode")
+
+    db.save_result(str(outside), outside.stat().st_size, outside.stat().st_mtime_ns,
+                   "old-version", _result("inconclusive"), ANALYZER_REVISION)
+    outside_row = db._all("SELECT id FROM files WHERE path=?", (str(outside),))[0]
+    assert db.accept_file(outside_row["id"], "not_a_transcode")
+
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    analyzed = []
+    def analyze(path):
+        analyzed.append(path)
+        return _result()
+
+    manager = ReanalysisManager(db, scanner, root, analyze, lambda: "new-version")
+    manager.start()
+    manager._thread.join(timeout=5)
+
+    assert not manager._thread.is_alive()
+    assert manager.status()["state"] == "done"
+    assert manager.status()["analyzed"] == 1
+    assert len(analyzed) == 1
+    assert db.get(missing_row["id"]) is None
+    assert db._all("SELECT path FROM reviews WHERE path=?", (str(missing),)) == []
+    assert db._all("SELECT path FROM reviews WHERE path=?", (str(orphan_review),)) == []
+    assert db.get(present_row["id"])["review_decision"] == "not_a_transcode"
+    assert db.get(outside_row["id"])["review_decision"] == "not_a_transcode"
+
+
+
+def test_reanalysis_prunes_symlink_files_and_paths_below_symlink_directories(tmp_path):
+    import pytest
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ANALYZER_REVISION
+
+    root = tmp_path / "music"
+    root.mkdir()
+    present = root / "present.mp3"
+    present.write_bytes(b"real library audio")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    external_track = outside / "external.mp3"
+    external_track.write_bytes(b"outside audio")
+
+    directory_link = root / "linked-directory"
+    file_link = root / "linked-file.mp3"
+    try:
+        directory_link.symlink_to(outside, target_is_directory=True)
+        file_link.symlink_to(external_track)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks are not supported on this platform")
+
+    db = Database(tmp_path / "library.db")
+    indexed_paths = [directory_link / "external.mp3", file_link]
+    indexed_ids = []
+    for path in indexed_paths:
+        db.save_result(str(path), external_track.stat().st_size,
+                       external_track.stat().st_mtime_ns, "old-version",
+                       _result("inconclusive"), ANALYZER_REVISION)
+        row = db._all("SELECT id FROM files WHERE path=?", (str(path),))[0]
+        indexed_ids.append(row["id"])
+        assert db.accept_file(row["id"], "not_a_transcode")
+
+    manager = ReanalysisManager(db, SimpleNamespace(), root, lambda path: _result(), lambda: "new-version")
+    assert manager._prune_missing(str(root)) == 2
+    for file_id in indexed_ids:
+        assert db.get(file_id) is None
+    for path in indexed_paths:
+        assert db._all("SELECT path FROM reviews WHERE path=?", (str(path),)) == []
+
+
+def test_reanalysis_does_not_prune_when_an_analysis_has_errors(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ANALYZER_REVISION
+
+    root = tmp_path / "music"
+    root.mkdir()
+    broken = root / "broken.mp3"
+    broken.write_bytes(b"cannot analyze")
+    missing = root / "removed.mp3"
+
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(broken), broken.stat().st_size, broken.stat().st_mtime_ns,
+                   "old-version", _result("inconclusive"), ANALYZER_REVISION)
+    db.save_result(str(missing), 100, 1, "old-version", _result("inconclusive"), ANALYZER_REVISION)
+    missing_row = db._all("SELECT id FROM files WHERE path=?", (str(missing),))[0]
+    assert db.accept_file(missing_row["id"], "not_a_transcode")
+
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    def fail_analysis(path):
+        raise RuntimeError("simulated analyzer failure")
+
+    manager = ReanalysisManager(db, scanner, root, fail_analysis, lambda: "new-version")
+    manager.start()
+    manager._thread.join(timeout=5)
+
+    assert not manager._thread.is_alive()
+    assert manager.status()["state"] == "done"
+    assert manager.status()["errors"] == 1
+    assert db.get(missing_row["id"]) is not None
+    assert db._all("SELECT path FROM reviews WHERE path=?", (str(missing),))
+
+
+def test_paused_reanalysis_keeps_missing_file_and_review_records(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ANALYZER_REVISION
+
+    root = tmp_path / "music"
+    root.mkdir()
+    (root / "present.mp3").write_bytes(b"mount is available")
+    missing = root / "removed.mp3"
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(missing), 100, 1, "old-version",
+                   _result("inconclusive"), ANALYZER_REVISION)
+    row = db._all("SELECT id FROM files WHERE path=?", (str(missing),))[0]
+    assert db.accept_file(row["id"], "not_a_transcode")
+    run_id = db.start_reanalysis(
+        "new-version", str(root), db.outdated_files("new-version", str(root)),
+        reconcile_missing=True,
+    )
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    manager = ReanalysisManager(db, scanner, root, lambda path: _result(), lambda: "new-version")
+    manager._pause.set()
+    assert scanner._operation_lock.acquire(blocking=False)
+    manager._run(run_id)
+
+    assert manager.status()["state"] == "paused"
+    assert db.get(row["id"]) is not None
+    assert db._all("SELECT path FROM reviews WHERE path=?", (str(missing),))
+
+
+
+def test_all_outdated_reconciles_missing_files_when_reanalysis_queue_is_empty(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ANALYZER_REVISION
+
+    root = tmp_path / "music"
+    root.mkdir()
+    present = root / "present.mp3"
+    present.write_bytes(b"present")
+    missing = root / "removed.mp3"
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(present), present.stat().st_size, present.stat().st_mtime_ns,
+                   "current-version", _result(), ANALYZER_REVISION)
+    db.save_result(str(missing), 100, 1, "current-version", _result("inconclusive"), ANALYZER_REVISION)
+    missing_row = db._all("SELECT id FROM files WHERE path=?", (str(missing),))[0]
+    assert db.accept_file(missing_row["id"], "not_a_transcode")
+    assert db.outdated_files("current-version", str(root), revision=ANALYZER_REVISION) == []
+
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    manager = ReanalysisManager(db, scanner, root, lambda path: _result(), lambda: "current-version")
+    manager.start()
+    manager._thread.join(timeout=5)
+
+    assert not manager._thread.is_alive()
+    assert manager.status()["state"] == "done"
+    assert db.get(missing_row["id"]) is None
+    assert db._all("SELECT path FROM reviews WHERE path=?", (str(missing),)) == []
+    assert db._all("SELECT path FROM files WHERE path=?", (str(present),))
+
+
+def test_reanalysis_cleanup_refuses_to_prune_when_library_is_empty(tmp_path):
+    import pytest
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ScanError
+
+    root = tmp_path / "music"
+    root.mkdir()
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(root / "missing.mp3"), 100, 1, "old-version", _result("inconclusive"))
+    manager = ReanalysisManager(db, SimpleNamespace(), root, lambda path: _result(), lambda: "new-version")
+
+    with pytest.raises(ScanError, match="empty or unavailable"):
+        manager._prune_missing(str(root))
+    rows = db._all("SELECT path FROM files")
+    assert len(rows) == 1
+    assert rows[0]["path"] == str(root / "missing.mp3")
 
 
 def test_reanalysis_rejects_fifo_without_blocking(tmp_path):

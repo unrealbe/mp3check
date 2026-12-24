@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS scan_progress(
 );
 CREATE TABLE IF NOT EXISTS reanalysis_runs(
   id INTEGER PRIMARY KEY, state TEXT NOT NULL, version TEXT NOT NULL, target TEXT,
+  reconcile_missing INTEGER NOT NULL DEFAULT 0,
   total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0,
   analyzed INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0,
   errors INTEGER NOT NULL DEFAULT 0, started_at TEXT, finished_at TEXT
@@ -151,6 +152,13 @@ class Database:
                     "INSERT INTO schema_migrations(name, applied_at) VALUES(?, ?)",
                     (migration_name, now()),
                 )
+            reanalysis_columns = {r[1] for r in self._conn.execute('PRAGMA table_info(reanalysis_runs)')}
+            if 'reconcile_missing' not in reanalysis_columns:
+                # Existing queued runs may have been single-file reanalyses; default
+                # them to no scope-wide cleanup rather than risk deleting unrelated rows.
+                self._conn.execute(
+                    'ALTER TABLE reanalysis_runs ADD COLUMN reconcile_missing INTEGER NOT NULL DEFAULT 0'
+                )
             columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
             if 'done' not in columns:
                 self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
@@ -220,7 +228,16 @@ class Database:
             args.append(limit)
         return self._all(sql, args)
 
-    def start_reanalysis(self, version, target, rows):
+    def indexed_paths_under(self, target):
+        """Return file and review paths in a folder scope, including orphan reviews."""
+        prefix = target.rstrip("/") + "/"
+        return [row["path"] for row in self._all(
+            "SELECT path FROM files WHERE path=? OR substr(path,1,?)=? "
+            "UNION SELECT path FROM reviews WHERE path=? OR substr(path,1,?)=?",
+            (target, len(prefix), prefix, target, len(prefix), prefix),
+        )]
+
+    def start_reanalysis(self, version, target, rows, reconcile_missing=False):
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -236,11 +253,12 @@ class Database:
                     ).fetchone()
                     if current:
                         eligible.append(current)
-                if not eligible:
+                if not eligible and not reconcile_missing:
                     raise ValueError("No eligible outdated files remain for reanalysis")
                 cur = self._conn.execute(
-                    "INSERT INTO reanalysis_runs(state,version,target,total,started_at) VALUES('running',?,?,?,?)",
-                    (version, target, len(eligible), now()),
+                    "INSERT INTO reanalysis_runs(state,version,target,reconcile_missing,total,started_at) "
+                    "VALUES('running',?,?,?,?,?)",
+                    (version, target, int(bool(reconcile_missing)), len(eligible), now()),
                 )
                 run_id = cur.lastrowid
                 self._conn.executemany(
@@ -871,16 +889,52 @@ class Database:
             self._conn.commit()
             return cur.rowcount
 
+    def remove_missing_paths(self, paths):
+        """Atomically remove indexed paths confirmed absent by a completed inventory."""
+        unique_paths = list(dict.fromkeys(paths))
+        if not unique_paths:
+            return 0
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._conn.executemany(
+                    "DELETE FROM reviews WHERE path=?",
+                    [(path,) for path in unique_paths],
+                )
+                cur = self._conn.executemany(
+                    "DELETE FROM files WHERE path=?",
+                    [(path,) for path in unique_paths],
+                )
+                removed = cur.rowcount
+                self._conn.commit()
+                return removed
+            except Exception:
+                self._conn.rollback()
+                raise
+
     def remove_missing_for_scan(self, scan_id, under):
+        """Remove files and their reviews when absent from a successfully completed scan."""
         prefix = under.rstrip('/') + '/'
         with self._lock:
-            cur = self._conn.execute(
-                "DELETE FROM files WHERE (path=? OR substr(path,1,?)=?) "
-                "AND NOT EXISTS (SELECT 1 FROM scan_progress p WHERE p.scan_id=? AND p.path=files.path)",
-                (under, len(prefix), prefix, scan_id),
-            )
-            self._conn.commit()
-            return cur.rowcount
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                missing = (
+                    "(path=? OR substr(path,1,?)=?) "
+                    "AND NOT EXISTS (SELECT 1 FROM scan_progress p "
+                    "WHERE p.scan_id=? AND p.path=reviews.path)"
+                )
+                args = (under, len(prefix), prefix, scan_id)
+                self._conn.execute("DELETE FROM reviews WHERE " + missing, args)
+                cur = self._conn.execute(
+                    "DELETE FROM files WHERE (path=? OR substr(path,1,?)=?) "
+                    "AND NOT EXISTS (SELECT 1 FROM scan_progress p WHERE p.scan_id=? AND p.path=files.path)",
+                    args,
+                )
+                self._conn.commit()
+                return cur.rowcount
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def start_scan(self, target, total, mode="standard"):
         return self._run("INSERT INTO scans(target, state, started_at, total, mode) VALUES(?, 'running', ?, ?, ?)",
