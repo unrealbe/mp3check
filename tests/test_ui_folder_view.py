@@ -71,7 +71,7 @@ def test_album_queue_uses_analyzer_status_for_replacement_candidates():
     assert "eligible inconclusive tracks can be manually validated as exceptions" in source
     assert "unsupported VBR tracks remain visible for inspection but cannot be manually validated here" in source
     queue = re.search(
-        r"function libRenderAlbumQueue\\(\\)\\s*\\{(?P<body>.*?)\\n\\}\\s*\\nasync function libLoadAlbums",
+        r"function libRenderAlbumQueue\(\)\s*\{(?P<body>.*?)\n\}\s*\nasync function libLoadAlbums",
         source,
         re.S,
     )
