@@ -613,7 +613,6 @@ class Database:
                 )
                 if automatic_candidate:
                     item["automatic_likely_transcoded"] += count
-                    item["likely_transcoded"] += count
                 if row["review_decision"] is not None:
                     item["reviewed"] += count
                     if row["review_decision"] == "not_a_transcode":
@@ -833,9 +832,9 @@ class Database:
             if status == "inconclusive":
                 # Preserve the folder assessment signal even when a user has reviewed the track.
                 item["assessment_inconclusive"] += row["n"]
-            if status == "likely_transcoded" and row["review_decision"] is None and not bool(row["compatibility_override"]):
+            if status == "likely_transcoded" and row["review_decision"] is None:
                 item["automatic_likely_transcoded"] += row["n"]
-            elif status == "inconclusive" and row["review_decision"] is None and not bool(row["compatibility_override"]):
+            elif status == "inconclusive" and row["review_decision"] is None:
                 item["automatic_inconclusive"] += row["n"]
             # The review buckets below are mutually exclusive. Keep automatic
             # likely/inconclusive counts limited to unresolved rows so they do
