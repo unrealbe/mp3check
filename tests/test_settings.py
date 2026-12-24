@@ -16,9 +16,15 @@ def test_settings_default_and_persist(monkeypatch, tmp_path):
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
     from app.settings import read_settings, write_settings
 
-    assert read_settings() == {"theme": "system", "advanced_mode": False, "max_workers": 1}
+    assert read_settings() == {
+        "theme": "system", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://monochrome.st/search/{query}",
+    }
     saved = write_settings({"theme": "dark", "advanced_mode": True, "max_workers": 3})
-    assert saved == {"theme": "dark", "advanced_mode": True, "max_workers": 3}
+    assert saved == {
+        "theme": "dark", "advanced_mode": True, "max_workers": 3,
+        "replacement_search_url": "https://monochrome.st/search/{query}",
+    }
     assert json.loads(settings_file.read_text()) == saved
     assert settings_file.stat().st_mode & 0o777 == 0o600
 
@@ -27,14 +33,19 @@ def test_settings_api_validates_and_persists(monkeypatch, tmp_path):
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
     client = settings_client()
     assert client.get("/api/settings").json() == {
-        "theme": "system", "advanced_mode": False, "max_workers": 1
+        "theme": "system", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://monochrome.st/search/{query}",
     }
     response = client.put(
         "/api/settings",
-        json={"theme": "light", "advanced_mode": True, "max_workers": 2},
+        json={"theme": "light", "advanced_mode": True, "max_workers": 2,
+              "replacement_search_url": "https://example.test/search/{query}"},
     )
     assert response.status_code == 200
-    assert response.json() == {"theme": "light", "advanced_mode": True, "max_workers": 2}
+    assert response.json() == {
+        "theme": "light", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": "https://example.test/search/{query}",
+    }
     assert client.get("/api/settings").json() == response.json()
 
 
@@ -45,6 +56,22 @@ def test_settings_api_rejects_unknown_theme(monkeypatch, tmp_path):
         json={"theme": "neon", "advanced_mode": False, "max_workers": 1},
     )
     assert response.status_code == 422
+
+
+def test_settings_api_rejects_unsafe_replacement_search_urls(monkeypatch, tmp_path):
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
+    client = settings_client()
+    for template in (
+        "http://example.test/search/{query}",
+        "javascript:alert(1)",
+        "https://example.test/search/{unknown}",
+        "https://user:pass@example.test/search/{query}",
+    ):
+        response = client.put("/api/settings", json={
+            "theme": "system", "advanced_mode": False, "max_workers": 1,
+            "replacement_search_url": template,
+        })
+        assert response.status_code == 422
 
 
 def test_production_app_registers_settings_api(monkeypatch, tmp_path):
