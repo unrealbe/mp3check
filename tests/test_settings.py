@@ -58,6 +58,17 @@ def test_settings_api_rejects_unknown_theme(monkeypatch, tmp_path):
     assert response.status_code == 422
 
 
+def test_settings_api_allows_disabling_replacement_search(monkeypatch, tmp_path):
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
+    client = settings_client()
+    response = client.put("/api/settings", json={
+        "theme": "system", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "",
+    })
+    assert response.status_code == 200
+    assert response.json()["replacement_search_url"] == ""
+
+
 def test_settings_api_rejects_unsafe_replacement_search_urls(monkeypatch, tmp_path):
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
     client = settings_client()
