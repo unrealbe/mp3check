@@ -223,7 +223,7 @@ $('settings-save').addEventListener('click',async()=>{
  }catch(error){toast(error.message)}
  finally{button.disabled=false}
 });
-settingsLoad().then(async()=>{libRenderAlbumQueue();await libLoadFiles(libIncludeReviewQueue)}).catch(error=>toast(error.message));
+const initialSettingsPromise=settingsLoad();initialSettingsPromise.catch(error=>toast(error.message));
 let replacementSearchTemplate='https://monochrome.tf/search/{query}';
 function replacementSearchUrl(values){
  if(!replacementSearchTemplate)return null;
@@ -680,7 +680,7 @@ $('lib-rows').addEventListener('click',async e=>{
   if(d.status==='likely_transcoded'||d.status==='inconclusive'){if(d.review_accepted){const undo=document.createElement('button');undo.type='button';undo.textContent='Undo review';undo.onclick=async()=>{try{await libRequest('/api/library/files/'+id+'/review',{method:'DELETE'});await libRefresh();detail.remove()}catch(err){libShowError(err)}};td.appendChild(undo)}else if(d.vbr!==true){for(const [decision,label,cls] of [['indeed_transcode','Indeed transcode','lib-accept'],['not_a_transcode','Not a transcode','lib-reject']]){const action=document.createElement('button');action.type='button';action.className=cls;action.textContent=label;action.onclick=async()=>{const controls=td.querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{await libRequest('/api/library/files/'+id+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({decision})});await libRefresh();detail.remove()}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}};td.appendChild(action)}}}detail.appendChild(td);tr.after(detail);
  }catch(err){libShowError(err)}
 });
-libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}});
+initialSettingsPromise.then(async()=>{await libRefresh();try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}}).catch(libShowError);
 function summaryLine(d){return d.filename+' — '+(LABEL[d.status]||'INCONCLUSIVE').toUpperCase()+' — reported '+reported(d)+' ('+d.codec+'), cutoff '+kHz(d.cutoff_hz)+', spectral profile indication '+estimate(d)+', '+d.sample_rate+' Hz'}
 function reportText(d){
  const f=(d.findings||[]).map(x=>'- '+x.label+': '+x.detail).join('\n');
