@@ -133,6 +133,11 @@ def test_reanalysis_uses_open_descriptor_and_preserves_review(tmp_path):
     row = db._all("SELECT id FROM files WHERE path=?", (str(track),))[0]
     assert db.accept_file(row["id"], "not_a_transcode")
 
+    unrelated_missing = root / "unrelated-removed.mp3"
+    db.save_result(str(unrelated_missing), 100, 1, "old-version", _result("inconclusive"))
+    unrelated_row = db._all("SELECT id FROM files WHERE path=?", (str(unrelated_missing),))[0]
+    assert db.accept_file(unrelated_row["id"], "not_a_transcode")
+
     scanner = SimpleNamespace(
         _operation_lock=threading.Lock(), _lock=threading.RLock(),
         _state={"state": "done"}, _thread=None, db=db,
@@ -155,6 +160,7 @@ def test_reanalysis_uses_open_descriptor_and_preserves_review(tmp_path):
     assert refreshed["analyzer_revision"] == ANALYZER_REVISION
     assert refreshed["analyzer_version"] == "new-version"
     assert refreshed["review_decision"] == "not_a_transcode"
+    assert db.get(unrelated_row["id"])["review_decision"] == "not_a_transcode"
 
 
 def test_reanalysis_skips_path_replaced_during_analysis(tmp_path):
