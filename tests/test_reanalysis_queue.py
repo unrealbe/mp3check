@@ -231,6 +231,24 @@ def test_completed_outdated_reanalysis_prunes_missing_files_and_reviews_only_in_
     assert db.get(outside_row["id"])["review_decision"] == "not_a_transcode"
 
 
+def test_reanalysis_cleanup_refuses_to_prune_when_library_is_empty(tmp_path):
+    import pytest
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ScanError
+
+    root = tmp_path / "music"
+    root.mkdir()
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(root / "missing.mp3"), 100, 1, "old-version", _result("inconclusive"))
+    manager = ReanalysisManager(db, SimpleNamespace(), root, lambda path: _result(), lambda: "new-version")
+
+    with pytest.raises(ScanError, match="empty or unavailable"):
+        manager._prune_missing(str(root))
+    assert db._all("SELECT path FROM files") == [db._all("SELECT path FROM files")[0]]
+    assert db._all("SELECT path FROM files")[0]["path"] == str(root / "missing.mp3")
+
+
 def test_reanalysis_rejects_fifo_without_blocking(tmp_path):
     import os
     import threading
