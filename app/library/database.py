@@ -392,7 +392,7 @@ class Database:
             try:
                 rows = self._conn.execute(
                     "SELECT path,size,mtime_ns FROM files WHERE path >= ? AND path < ? "
-                    "AND status='inconclusive' "
+                    "AND status IN ('likely_transcoded','inconclusive') "
                     "AND lower(coalesce(codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(codec,''))='mp3' AND coalesce(vbr,0)=1) "
@@ -453,7 +453,7 @@ class Database:
             "ON reviews.path=files.path AND reviews.size=files.size "
             "AND reviews.mtime_ns=files.mtime_ns "
             "WHERE files.path >= ? AND files.path < ? "
-            "AND files.status='inconclusive' "
+            "AND files.status IN ('likely_transcoded','inconclusive') "
             "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
@@ -476,7 +476,9 @@ class Database:
             return (0, None) if return_batch else 0
         prefix, upper = _folder_path_bounds(folder)
         direct_clause = " AND instr(substr(files.path, ?), '/') = 0" if direct_only else ""
-        query_args = (prefix, upper, *((len(prefix) + 1,) if direct_only else ()))
+        statuses = ("likely_transcoded", "inconclusive")
+        placeholders = ",".join("?" for _ in statuses)
+        query_args = (prefix, upper, *statuses, *((len(prefix) + 1,) if direct_only else ()))
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -484,7 +486,7 @@ class Database:
                     "SELECT files.path,files.size,files.mtime_ns FROM files "
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
-                    "WHERE files.path >= ? AND files.path < ? AND files.status='inconclusive' "
+                    f"WHERE files.path >= ? AND files.path < ? AND files.status IN ({placeholders}) "
                     "AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') "
                     "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
@@ -620,17 +622,16 @@ class Database:
                         item["confirmed_transcodes"] += count
                 elif status == "consistent":
                     item["consistent"] += count
-                elif status == "inconclusive":
+                elif status in ("likely_transcoded", "inconclusive"):
                     item["tracks"] += count
                     item[status] += count
 
         queued = []
         for item in albums.values():
-            if not item.get("tracks") and not item.get("automatic_likely_transcoded"):
+            if not item.get("tracks"):
                 continue
             total = item.get("total_tracks", 0)
-            flagged = item["tracks"] + item.get("automatic_likely_transcoded", 0)
-            item["flagged_percent"] = round(100 * flagged / total, 1) if total else 0.0
+            item["flagged_percent"] = round(100 * item["tracks"] / total, 1) if total else 0.0
             item["analysis_coverage_percent"] = round(100 * item["analyzed_tracks"] / total, 1) if total else 0.0
             item["suspicious_tracks"] = []
             item["replacement_tracks"] = []
@@ -688,7 +689,7 @@ class Database:
         return sorted(
             queued,
             key=lambda item: (
-                -((item["tracks"] + item["automatic_likely_transcoded"]) / item["total_tracks"] if item["total_tracks"] else 0),
+                -(item["tracks"] / item["total_tracks"] if item["total_tracks"] else 0),
                 -item["likely_transcoded"], -item["inconclusive"],
                 item["name"].casefold(),
             ),
