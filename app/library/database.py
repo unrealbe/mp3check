@@ -220,12 +220,13 @@ class Database:
             args.append(limit)
         return self._all(sql, args)
 
-    def file_paths_under(self, target):
-        """Return indexed paths in a folder scope, including the folder itself."""
+    def indexed_paths_under(self, target):
+        """Return file and review paths in a folder scope, including orphan reviews."""
         prefix = target.rstrip("/") + "/"
         return [row["path"] for row in self._all(
-            "SELECT path FROM files WHERE path=? OR substr(path,1,?)=?",
-            (target, len(prefix), prefix),
+            "SELECT path FROM files WHERE path=? OR substr(path,1,?)=? "
+            "UNION SELECT path FROM reviews WHERE path=? OR substr(path,1,?)=?",
+            (target, len(prefix), prefix, target, len(prefix), prefix),
         )]
 
     def start_reanalysis(self, version, target, rows):
