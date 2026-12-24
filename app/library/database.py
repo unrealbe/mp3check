@@ -681,10 +681,10 @@ class Database:
                         album["validated_tracks"].append(track)
                     elif row["review_decision"] == "indeed_transcode":
                         album["confirmed_tracks"].append(track)
-                    elif row["status"] == "likely_transcoded":
-                        album["replacement_tracks"].append(track)
-                    elif row["status"] == "inconclusive":
+                    elif row["status"] in ("likely_transcoded", "inconclusive"):
                         album["suspicious_tracks"].append(track)
+                        if row["status"] == "likely_transcoded":
+                            album["replacement_tracks"].append(track)
 
         return sorted(
             queued,
