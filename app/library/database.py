@@ -578,7 +578,7 @@ class Database:
                 args.extend((album_path, lower, upper))
             rows = self._all(
                 "WITH albums(path, lower_bound, upper_bound) AS (VALUES " + values + ") "
-                "SELECT albums.path AS album_path, files.status, files.reported_kbps, files.codec, "
+                "SELECT albums.path AS album_path, files.status, "
                 "reviews.decision AS review_decision, COUNT(*) AS n "
                 "FROM albums JOIN files ON files.path >= albums.lower_bound "
                 "AND files.path < albums.upper_bound "
@@ -589,7 +589,7 @@ class Database:
                 "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                 "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
                 "AND COALESCE(files.compatibility_override,0)=0 "
-                "GROUP BY albums.path, files.status, files.reported_kbps, files.codec, review_decision",
+                "GROUP BY albums.path, files.status, review_decision",
                 args,
             )
             for row in rows:
@@ -652,7 +652,7 @@ class Database:
                     args.extend((album["path"], lower, upper))
                 details = self._all(
                     "WITH albums(path, lower_bound, upper_bound) AS (VALUES " + values + ") "
-                    "SELECT albums.path AS album_path, files.path, files.status, files.codec, "
+                    "SELECT albums.path AS album_path, files.path, files.status, "
                     "files.reported_kbps, files.spectral_profile_kbps, "
                     "reviews.decision AS review_decision "
                     "FROM albums JOIN files ON files.path >= albums.lower_bound "
@@ -809,14 +809,13 @@ class Database:
         rows = self._all(
             "SELECT substr(f.path, length(?) + 1, instr(substr(f.path, length(?) + 1), '/') - 1) AS name, "
             "f.status, f.analyzer_version, f.analyzer_revision, f.compatibility_override, "
-            "f.codec, f.reported_kbps, "
             "CASE WHEN r.path IS NOT NULL THEN r.decision ELSE NULL END AS review_decision, "
             "COUNT(*) AS n FROM files f LEFT JOIN reviews r "
             "ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns "
             "WHERE f.path >= ? AND f.path < ? "
             "AND instr(substr(f.path, length(?) + 1), '/') > 0 "
             "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, f.compatibility_override, "
-            "f.codec, f.reported_kbps, review_decision",
+            "review_decision",
             (prefix, prefix, prefix, prefix[:-1] + "0", prefix),
         )
         folders = {}
