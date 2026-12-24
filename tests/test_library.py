@@ -808,10 +808,10 @@ def test_album_review_groups_problem_tracks_and_accepts_folder(library, client):
     assert albums["total"] == 1
     album = albums["items"][0]
     assert album["path"] == "A"
-    assert album["tracks"] == 2
-    assert {track["path"] for track in album["suspicious_tracks"]} == {
-        "A/fake.mp3", "A/uncertain.mp3"
-    }
+    assert album["tracks"] == 1
+    assert album["likely_transcoded"] == 1
+    assert [track["path"] for track in album["replacement_tracks"]] == ["A/fake.mp3"]
+    assert [track["path"] for track in album["suspicious_tracks"]] == ["A/uncertain.mp3"]
     uncertain = next(row for row in client.get("/api/library/files", params={"path": "A"}).json()["items"]
                      if row["path"] == "A/uncertain.mp3")
     assert client.post(
@@ -2754,7 +2754,7 @@ def test_album_review_queue_shows_whole_album_context_and_prioritizes_album_wide
     assert [album["name"] for album in albums] == ["Album Wide", "Isolated Outlier"]
 
     wide = albums[0]
-    assert wide["tracks"] == 3
+    assert wide["tracks"] == 1
     assert wide["total_tracks"] == 4
     assert wide["likely_transcoded"] == 2
     assert wide["inconclusive"] == 1
@@ -2762,8 +2762,9 @@ def test_album_review_queue_shows_whole_album_context_and_prioritizes_album_wide
     assert wide["flagged_percent"] == 75.0
 
     isolated_result = albums[1]
-    assert isolated_result["tracks"] == 1
+    assert isolated_result["tracks"] == 0
     assert isolated_result["total_tracks"] == 10
+    assert isolated_result["likely_transcoded"] == 1
     assert isolated_result["consistent"] == 9
     assert isolated_result["flagged_percent"] == 10.0
 
@@ -2819,7 +2820,9 @@ def test_album_review_queue_counts_failed_and_pending_files_in_denominator(tmp_p
             (str(album / f"{index:02}.mp3"), 100, 1, "v1", status, "mp3"),
         )
     item = db.albums_needing_review(str(root))[0]
-    assert item["tracks"] == 1 and item["total_tracks"] == 4
+    assert item["tracks"] == 0 and item["total_tracks"] == 4
+    assert item["likely_transcoded"] == 1
+    assert item["flagged_percent"] == 25.0
     assert item["error"] == 1 and item["not_analyzed"] == 1
     assert item["analysis_coverage_percent"] == 50.0
 
@@ -2870,8 +2873,8 @@ def test_album_review_context_does_not_count_nested_disc_tracks_twice(library, c
 
     album = albums["Album"]
     disc = albums["Album/Disc 1"]
-    assert (album["tracks"], album["total_tracks"], album["consistent"]) == (1, 2, 1)
-    assert (disc["tracks"], disc["total_tracks"], disc["consistent"]) == (1, 2, 1)
+    assert (album["tracks"], album["likely_transcoded"], album["total_tracks"], album["consistent"]) == (0, 1, 2, 1)
+    assert (disc["tracks"], disc["likely_transcoded"], disc["total_tracks"], disc["consistent"]) == (0, 1, 2, 1)
 
 
 
