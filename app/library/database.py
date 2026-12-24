@@ -597,7 +597,7 @@ class Database:
                 for key in ("tracks", "total_tracks", "likely_transcoded",
                             "inconclusive", "consistent", "reviewed",
                             "validated_not_transcode", "confirmed_transcodes",
-                            "error", "not_analyzed", "analyzed_tracks"):
+                            "automatic_likely_transcoded", "error", "not_analyzed", "analyzed_tracks"):
                     item.setdefault(key, 0)
                 count = row["n"]
                 item["total_tracks"] += count
@@ -608,6 +608,11 @@ class Database:
                     item["error"] += count
                 elif status == "not_analyzed":
                     item["not_analyzed"] += count
+                automatic_candidate = (
+                    status == "likely_transcoded" and row["review_decision"] is None
+                )
+                if automatic_candidate:
+                    item["automatic_likely_transcoded"] += count
                 if row["review_decision"] is not None:
                     item["reviewed"] += count
                     if row["review_decision"] == "not_a_transcode":
@@ -628,6 +633,7 @@ class Database:
             item["flagged_percent"] = round(100 * item["tracks"] / total, 1) if total else 0.0
             item["analysis_coverage_percent"] = round(100 * item["analyzed_tracks"] / total, 1) if total else 0.0
             item["suspicious_tracks"] = []
+            item["replacement_tracks"] = []
             item["validated_tracks"] = []
             item["confirmed_tracks"] = []
             queued.append(item)
@@ -676,6 +682,11 @@ class Database:
                         album["confirmed_tracks"].append(track)
                     elif row["status"] in ("likely_transcoded", "inconclusive"):
                         album["suspicious_tracks"].append(track)
+                        if row["status"] == "likely_transcoded" and row["review_decision"] is None:
+                            # Keep independent dicts: the API normalizes paths in both lists.
+                            # Legacy-reviewed tracks remain visible in suspicious_tracks,
+                            # but must not be presented as unresolved replacement candidates.
+                            album["replacement_tracks"].append(dict(track))
 
         return sorted(
             queued,
@@ -805,7 +816,8 @@ class Database:
             "ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns "
             "WHERE f.path >= ? AND f.path < ? "
             "AND instr(substr(f.path, length(?) + 1), '/') > 0 "
-            "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, f.compatibility_override, review_decision",
+            "GROUP BY name, f.status, f.analyzer_version, f.analyzer_revision, f.compatibility_override, "
+            "review_decision",
             (prefix, prefix, prefix, prefix[:-1] + "0", prefix),
         )
         folders = {}
@@ -827,9 +839,8 @@ class Database:
                 item["automatic_likely_transcoded"] += row["n"]
             elif status == "inconclusive":
                 item["automatic_inconclusive"] += row["n"]
-            # The review buckets below are mutually exclusive. Keep automatic
-            # likely/inconclusive counts limited to unresolved rows so they do
-            # not overlap with manually confirmed/rejected decisions.
+            # These status totals are informational. The review buckets below
+            # remain mutually exclusive and count only unresolved rows.
             if key not in ("likely_transcoded", "inconclusive"):
                 item[key] += row["n"]
             if row["review_decision"] == "indeed_transcode":
