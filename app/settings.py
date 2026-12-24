@@ -4,13 +4,33 @@ import os
 import tempfile
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, conint
+from pydantic import BaseModel, Field, conint, validator
 
-_DEFAULTS = {"theme": "system", "advanced_mode": False, "max_workers": 1}
+_DEFAULTS = {"theme": "system", "advanced_mode": False, "max_workers": 1, "replacement_search_url": "https://monochrome.st/search/{query}"}
 _LOCK = threading.RLock()
+_SEARCH_PLACEHOLDERS = {"artist", "album", "track", "query"}
+
+
+def valid_search_url_template(value: str) -> bool:
+    """Accept an HTTPS URL with only the documented substitution tokens."""
+    import re
+    if not isinstance(value, str) or not value or len(value) > 2048 or any(ord(c) < 32 for c in value):
+        return False
+    tokens = re.findall(r"\{([^{}]+)\}", value)
+    stripped = re.sub(r"\{[^{}]+\}", "", value)
+    if "{" in stripped or "}" in stripped or any(token not in _SEARCH_PLACEHOLDERS for token in tokens):
+        return False
+    expanded = re.sub(r"\{(artist|album|track|query)\}", "token", value)
+    try:
+        parsed = urlsplit(expanded)
+        return parsed.scheme == "https" and bool(parsed.hostname) and parsed.username is None and parsed.password is None
+    except ValueError:
+        return False
+
 
 
 def settings_path() -> Path:
@@ -36,6 +56,7 @@ def read_settings() -> dict:
             "theme": data.get("theme") if data.get("theme") in ("system", "light", "dark") else _DEFAULTS["theme"],
             "advanced_mode": data.get("advanced_mode") if isinstance(data.get("advanced_mode"), bool) else False,
             "max_workers": data.get("max_workers") if isinstance(data.get("max_workers"), int) and not isinstance(data.get("max_workers"), bool) and 1 <= data.get("max_workers") <= 4 else 1,
+            "replacement_search_url": data.get("replacement_search_url") if valid_search_url_template(data.get("replacement_search_url", _DEFAULTS["replacement_search_url"])) else _DEFAULTS["replacement_search_url"],
         }
 
 
@@ -45,6 +66,7 @@ def write_settings(settings: dict) -> dict:
         "theme": settings["theme"],
         "advanced_mode": settings["advanced_mode"],
         "max_workers": settings["max_workers"],
+        "replacement_search_url": settings.get("replacement_search_url", _DEFAULTS["replacement_search_url"]),
     }
     with _LOCK:
         try:
@@ -73,6 +95,13 @@ class SettingsUpdate(BaseModel):
     theme: Literal["system", "light", "dark"] = "system"
     advanced_mode: bool = False
     max_workers: conint(ge=1, le=4) = 1
+    replacement_search_url: str = Field(default=_DEFAULTS["replacement_search_url"], max_length=2048)
+
+    @validator("replacement_search_url")
+    def validate_replacement_search_url(cls, value):
+        if not valid_search_url_template(value):
+            raise ValueError("Replacement search URL must be HTTPS and may use only {artist}, {album}, {track}, and {query}.")
+        return value
 
 
 def make_router() -> APIRouter:
