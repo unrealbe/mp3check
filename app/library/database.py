@@ -683,7 +683,8 @@ class Database:
                     elif row["status"] in ("likely_transcoded", "inconclusive"):
                         album["suspicious_tracks"].append(track)
                         if row["status"] == "likely_transcoded":
-                            album["replacement_tracks"].append(track)
+                            # Keep independent dicts: the API normalizes paths in both lists.
+                            album["replacement_tracks"].append(dict(track))
 
         return sorted(
             queued,
