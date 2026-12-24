@@ -223,7 +223,7 @@ $('settings-save').addEventListener('click',async()=>{
  }catch(error){toast(error.message)}
  finally{button.disabled=false}
 });
-settingsLoad().catch(error=>toast(error.message));
+settingsLoad().then(async()=>{libRenderAlbumQueue();await libLoadFiles(libIncludeReviewQueue)}).catch(error=>toast(error.message));
 let replacementSearchTemplate='https://monochrome.tf/search/{query}';
 function replacementSearchUrl(values){
  if(!replacementSearchTemplate)return null;
