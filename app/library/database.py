@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS scan_progress(
 );
 CREATE TABLE IF NOT EXISTS reanalysis_runs(
   id INTEGER PRIMARY KEY, state TEXT NOT NULL, version TEXT NOT NULL, target TEXT,
+  reconcile_missing INTEGER NOT NULL DEFAULT 0,
   total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0,
   analyzed INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0,
   errors INTEGER NOT NULL DEFAULT 0, started_at TEXT, finished_at TEXT
@@ -151,6 +152,13 @@ class Database:
                     "INSERT INTO schema_migrations(name, applied_at) VALUES(?, ?)",
                     (migration_name, now()),
                 )
+            reanalysis_columns = {r[1] for r in self._conn.execute('PRAGMA table_info(reanalysis_runs)')}
+            if 'reconcile_missing' not in reanalysis_columns:
+                # Existing queued runs may have been single-file reanalyses; default
+                # them to no scope-wide cleanup rather than risk deleting unrelated rows.
+                self._conn.execute(
+                    'ALTER TABLE reanalysis_runs ADD COLUMN reconcile_missing INTEGER NOT NULL DEFAULT 0'
+                )
             columns = {r[1] for r in self._conn.execute('PRAGMA table_info(scans)')}
             if 'done' not in columns:
                 self._conn.execute('ALTER TABLE scans ADD COLUMN done INTEGER NOT NULL DEFAULT 0')
@@ -229,7 +237,7 @@ class Database:
             (target, len(prefix), prefix, target, len(prefix), prefix),
         )]
 
-    def start_reanalysis(self, version, target, rows):
+    def start_reanalysis(self, version, target, rows, reconcile_missing=False):
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -248,8 +256,9 @@ class Database:
                 if not eligible:
                     raise ValueError("No eligible outdated files remain for reanalysis")
                 cur = self._conn.execute(
-                    "INSERT INTO reanalysis_runs(state,version,target,total,started_at) VALUES('running',?,?,?,?)",
-                    (version, target, len(eligible), now()),
+                    "INSERT INTO reanalysis_runs(state,version,target,reconcile_missing,total,started_at) "
+                    "VALUES('running',?,?,?,?,?)",
+                    (version, target, int(bool(reconcile_missing)), len(eligible), now()),
                 )
                 run_id = cur.lastrowid
                 self._conn.executemany(
