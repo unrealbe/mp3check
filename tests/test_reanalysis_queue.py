@@ -187,6 +187,50 @@ def test_reanalysis_skips_path_replaced_during_analysis(tmp_path):
     assert db.get(row["id"])["analyzer_version"] == "old-version"
 
 
+def test_completed_outdated_reanalysis_prunes_missing_files_and_reviews_only_in_scope(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    from app.library.reanalysis import ReanalysisManager
+    from app.library.scanner import ANALYZER_REVISION
+
+    root = tmp_path / "music"
+    root.mkdir()
+    present = root / "present.mp3"
+    present.write_bytes(b"still here")
+    missing = root / "removed.mp3"
+    outside = tmp_path / "outside.mp3"
+    outside.write_bytes(b"outside target")
+
+    db = Database(tmp_path / "library.db")
+    db.save_result(str(missing), 100, 1, "old-version", _result("inconclusive"), ANALYZER_REVISION)
+    missing_row = db._all("SELECT id FROM files WHERE path=?", (str(missing),))[0]
+    assert db.accept_file(missing_row["id"], "not_a_transcode")
+
+    db.save_result(str(present), present.stat().st_size, present.stat().st_mtime_ns,
+                   "new-version", _result("inconclusive"), ANALYZER_REVISION)
+    present_row = db._all("SELECT id FROM files WHERE path=?", (str(present),))[0]
+    assert db.accept_file(present_row["id"], "not_a_transcode")
+
+    db.save_result(str(outside), outside.stat().st_size, outside.stat().st_mtime_ns,
+                   "old-version", _result("inconclusive"), ANALYZER_REVISION)
+    outside_row = db._all("SELECT id FROM files WHERE path=?", (str(outside),))[0]
+    assert db.accept_file(outside_row["id"], "not_a_transcode")
+
+    scanner = SimpleNamespace(
+        _operation_lock=threading.Lock(), _lock=threading.RLock(),
+        _state={"state": "done"}, _thread=None, db=db,
+    )
+    manager = ReanalysisManager(db, scanner, root, lambda path: _result(), lambda: "new-version")
+    manager.start()
+    manager._thread.join(timeout=5)
+
+    assert not manager._thread.is_alive()
+    assert manager.status()["state"] == "done"
+    assert db.get(missing_row["id"]) is None
+    assert db.get(present_row["id"])["review_decision"] == "not_a_transcode"
+    assert db.get(outside_row["id"])["review_decision"] == "not_a_transcode"
+
+
 def test_reanalysis_rejects_fifo_without_blocking(tmp_path):
     import os
     import threading
