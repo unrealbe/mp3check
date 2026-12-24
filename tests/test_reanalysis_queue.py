@@ -258,7 +258,7 @@ def test_all_outdated_reconciles_missing_files_when_reanalysis_queue_is_empty(tm
     db = Database(tmp_path / "library.db")
     db.save_result(str(present), present.stat().st_size, present.stat().st_mtime_ns,
                    "current-version", _result(), ANALYZER_REVISION)
-    db.save_result(str(missing), 100, 1, "current-version", _result(), ANALYZER_REVISION)
+    db.save_result(str(missing), 100, 1, "current-version", _result("inconclusive"), ANALYZER_REVISION)
     missing_row = db._all("SELECT id FROM files WHERE path=?", (str(missing),))[0]
     assert db.accept_file(missing_row["id"], "not_a_transcode")
     assert db.outdated_files("current-version", str(root), revision=ANALYZER_REVISION) == []
