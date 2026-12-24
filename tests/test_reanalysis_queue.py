@@ -245,8 +245,9 @@ def test_reanalysis_cleanup_refuses_to_prune_when_library_is_empty(tmp_path):
 
     with pytest.raises(ScanError, match="empty or unavailable"):
         manager._prune_missing(str(root))
-    assert db._all("SELECT path FROM files") == [db._all("SELECT path FROM files")[0]]
-    assert db._all("SELECT path FROM files")[0]["path"] == str(root / "missing.mp3")
+    rows = db._all("SELECT path FROM files")
+    assert len(rows) == 1
+    assert rows[0]["path"] == str(root / "missing.mp3")
 
 
 def test_reanalysis_rejects_fifo_without_blocking(tmp_path):
