@@ -142,6 +142,16 @@ class ReanalysisManager:
                 self.db.finish_reanalysis(self._run_id, "stopped")
         return self.status()
 
+    def _prune_missing(self, target):
+        """Remove stale indexed paths after a complete, successful reanalysis pass."""
+        missing = []
+        for raw_path in self.db.file_paths_under(target):
+            try:
+                Path(raw_path).lstat()
+            except FileNotFoundError:
+                missing.append(raw_path)
+        return self.db.remove_missing_paths(missing)
+
     def _run(self, run_id):
         final = "done"
         try:
@@ -210,6 +220,8 @@ class ReanalysisManager:
                 final = "stopped"
             elif final == "done" and self._pause.is_set():
                 final = "paused"
+            if final == "done":
+                self._prune_missing(self.db.reanalysis_run(run_id)["target"])
         except Exception:
             final = "interrupted"
             raise
