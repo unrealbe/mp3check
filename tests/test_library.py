@@ -1994,6 +1994,36 @@ def test_folder_review_can_be_undone_without_touching_other_reviews(client, libr
     ).status_code == 400
 
 
+def test_completed_scan_prunes_reviews_for_missing_files_only_within_target(tmp_path):
+    db = Database(":memory:")
+    root = tmp_path / "music"
+    gone = str(root / "Artist" / "Removed" / "gone.mp3")
+    kept = str(root / "Artist" / "Kept" / "kept.mp3")
+    outside = str(root / "Other" / "outside.mp3")
+
+    for path in (gone, kept, outside):
+        db._run(
+            "INSERT INTO files(path,size,mtime_ns,analyzer_version,status) VALUES(?,?,?,?,?)",
+            (path, 100, 1, "v1", "consistent"),
+        )
+        db._run(
+            "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
+            (path, 100, 1, "2026-12-24T00:00:00Z", "indeed_transcode"),
+        )
+
+    scan_id = db.start_scan(str(root / "Artist"), 1)
+    db.checkpoint_scan_batch(scan_id, [kept], {"done": 1})
+    removed = db.remove_missing_for_scan(scan_id, str(root / "Artist"))
+
+    assert removed == 1
+    assert db._all("SELECT path FROM files ORDER BY path") == [
+        {"path": kept}, {"path": outside}
+    ]
+    assert db._all("SELECT path FROM reviews ORDER BY path") == [
+        {"path": kept}, {"path": outside}
+    ]
+
+
 def test_scan_batches_progress_checkpoints_and_flushes_final_partial_batch(library, monkeypatch):
     import app.library.scanner as scanner_module
 
