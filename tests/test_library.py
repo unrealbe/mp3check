@@ -2950,6 +2950,35 @@ def test_low_bitrate_mp3_candidate_is_exposed_to_file_api(library, client):
     assert item["automatic_replacement_candidate"] is True
 
 
+
+def test_album_queue_excludes_legacy_reviewed_tracks_from_replacement_details(tmp_path):
+    db = Database(":memory:")
+    root = tmp_path / "music"
+    album = root / "Artist" / "Album"
+    legacy = album / "legacy-reviewed.mp3"
+    unresolved = album / "unresolved.mp3"
+
+    for path in (legacy, unresolved):
+        db._run(
+            "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr,reported_kbps,spectral_profile_kbps) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (str(path), 100, 1, "v1", "likely_transcoded", "mp3", 0, 192, 128),
+        )
+    db._run(
+        "INSERT INTO reviews(path,size,mtime_ns,accepted_at,decision) VALUES(?,?,?,?,?)",
+        (str(legacy), 100, 1, "2026-12-23T00:00:00Z", "reviewed"),
+    )
+
+    queued = db.albums_needing_review(str(root))
+    assert len(queued) == 1
+    item = queued[0]
+    assert item["tracks"] == 1
+    assert item["automatic_likely_transcoded"] == 1
+    assert [track["path"] for track in item["replacement_tracks"]] == [str(unresolved)]
+    assert {track["path"] for track in item["suspicious_tracks"]} == {
+        str(legacy), str(unresolved)
+    }
+
 def test_album_queue_includes_album_with_only_automatic_replacement_candidates(tmp_path):
     db = Database(":memory:")
     root = tmp_path / "music"
