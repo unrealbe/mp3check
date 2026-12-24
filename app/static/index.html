@@ -227,12 +227,12 @@ settingsLoad().catch(error=>toast(error.message));
 let replacementSearchTemplate='https://monochrome.st/search/{query}';
 function replacementSearchUrl(values){
  const encoded=Object.fromEntries(['artist','album','track','query'].map(key=>[key,encodeURIComponent(String(values[key]||''))]));
- const expanded=replacementSearchTemplate.replace(/\\{(artist|album|track|query)\\}/g,(_,key)=>encoded[key]);
+ const expanded=replacementSearchTemplate.replace(/\{(artist|album|track|query)\}/g,(_,key)=>encoded[key]);
  try{const url=new URL(expanded);return url.protocol==='https:'&&url.hostname?url.href:null}catch(_){return null}
 }
 function replacementQueryFromPath(path){
  const parts=String(path||'').split('/').filter(Boolean);
- if(parts.length)parts[parts.length-1]=parts[parts.length-1].replace(/\\.[^.]+$/,'');
+ if(parts.length)parts[parts.length-1]=parts[parts.length-1].replace(/\.[^.]+$/,'');
  return parts.join(' ');
 }
 const kHz=v=>Number.isFinite(Number(v))&&v!==null?(Number(v)/1000).toFixed(1)+' kHz':'not detected';
