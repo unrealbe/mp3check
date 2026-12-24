@@ -82,7 +82,8 @@ def test_production_app_registers_settings_api(monkeypatch, tmp_path):
     response = client.get("/api/settings")
     assert response.status_code == 200
     assert response.json() == {
-        "theme": "system", "advanced_mode": False, "max_workers": 1
+        "theme": "system", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://monochrome.st/search/{query}",
     }
 
 
