@@ -39,7 +39,7 @@ def test_settings_api_validates_and_persists(monkeypatch, tmp_path):
     response = client.put(
         "/api/settings",
         json={"theme": "light", "advanced_mode": True, "max_workers": 2,
-              "replacement_search_url": "https://example.test/search/{query}"},
+              "replacement_search_url": "https://example.test/search/{artist}/{album}/{track}?q={query}"},
     )
     assert response.status_code == 200
     assert response.json() == {
@@ -67,6 +67,7 @@ def test_settings_api_allows_disabling_replacement_search(monkeypatch, tmp_path)
     })
     assert response.status_code == 200
     assert response.json()["replacement_search_url"] == ""
+    assert client.get("/api/settings").json()["replacement_search_url"] == ""
 
 
 def test_settings_api_rejects_unsafe_replacement_search_urls(monkeypatch, tmp_path):
