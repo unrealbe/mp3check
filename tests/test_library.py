@@ -2016,11 +2016,11 @@ def test_completed_scan_prunes_reviews_for_missing_files_only_within_target(tmp_
     removed = db.remove_missing_for_scan(scan_id, str(root / "Artist"))
 
     assert removed == 1
-    assert db._all("SELECT path FROM files ORDER BY path") == [
-        {"path": kept}, {"path": outside}
+    assert [row["path"] for row in db._all("SELECT path FROM files ORDER BY path")] == [
+        kept, outside
     ]
-    assert db._all("SELECT path FROM reviews ORDER BY path") == [
-        {"path": kept}, {"path": outside}
+    assert [row["path"] for row in db._all("SELECT path FROM reviews ORDER BY path")] == [
+        kept, outside
     ]
 
 
