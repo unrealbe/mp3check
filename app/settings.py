@@ -18,8 +18,10 @@ _SEARCH_PLACEHOLDERS = {"artist", "album", "track", "query"}
 def valid_search_url_template(value: str) -> bool:
     """Accept an HTTPS URL with only the documented substitution tokens."""
     import re
-    if not isinstance(value, str) or not value or len(value) > 2048 or any(ord(c) < 32 for c in value):
+    if not isinstance(value, str) or len(value) > 2048 or any(ord(c) < 32 for c in value):
         return False
+    if value == "":
+        return True
     tokens = re.findall(r"\{([^{}]+)\}", value)
     stripped = re.sub(r"\{[^{}]+\}", "", value)
     if "{" in stripped or "}" in stripped or any(token not in _SEARCH_PLACEHOLDERS for token in tokens):
