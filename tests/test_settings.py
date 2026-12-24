@@ -77,6 +77,8 @@ def test_settings_api_rejects_unsafe_replacement_search_urls(monkeypatch, tmp_pa
         "javascript:alert(1)",
         "https://example.test/search/{unknown}",
         "https://user:pass@example.test/search/{query}",
+        "https://example.test:bad/search/{query}",
+        "https://example.test:99999/search/{query}",
     ):
         response = client.put("/api/settings", json={
             "theme": "system", "advanced_mode": False, "max_workers": 1,
@@ -84,6 +86,34 @@ def test_settings_api_rejects_unsafe_replacement_search_urls(monkeypatch, tmp_pa
         })
         assert response.status_code == 422
 
+
+
+def test_legacy_settings_file_gets_monochrome_default(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps({
+        "theme": "dark", "advanced_mode": True, "max_workers": 2,
+    }))
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app.settings import read_settings
+
+    assert read_settings()["replacement_search_url"] == "https://monochrome.tf/search/{query}"
+
+
+def test_older_settings_client_preserves_custom_replacement_provider(monkeypatch, tmp_path):
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
+    client = settings_client()
+    custom_url = "https://clone.example/search/{artist}/{album}/{track}"
+    first = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": custom_url,
+    })
+    assert first.status_code == 200
+    # Simulate a still-open browser tab from before this setting existed.
+    legacy = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+    })
+    assert legacy.status_code == 200
+    assert legacy.json()["replacement_search_url"] == custom_url
 
 def test_production_app_registers_settings_api(monkeypatch, tmp_path):
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
