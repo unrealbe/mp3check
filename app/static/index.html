@@ -219,7 +219,7 @@ $('settings-save').addEventListener('click',async()=>{
  try{
   const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked,max_workers:Number($('settings-workers').value),replacement_search_url:$('settings-replacement-search-url').value.trim()})});
   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not save settings');
-  settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}';libRenderAlbumQueue();await libLoadFiles(libIncludeReviewQueue);toast('Settings saved');$('settings-dialog').close();
+  settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}';libRenderAlbumQueue();try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}toast('Settings saved');$('settings-dialog').close();
  }catch(error){toast(error.message)}
  finally{button.disabled=false}
 });
