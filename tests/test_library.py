@@ -2878,7 +2878,7 @@ def test_album_review_context_does_not_count_nested_disc_tracks_twice(library, c
 
 
 
-def test_lower_bitrate_mp3s_are_automatic_replacement_candidates_not_manual_reviews(tmp_path):
+def test_likely_transcoded_mp3s_are_replacement_candidates_regardless_of_bitrate(tmp_path):
     db = Database(":memory:")
     root = tmp_path / "music"
     album = root / "Artist" / "Album"
@@ -2947,7 +2947,7 @@ def test_low_bitrate_mp3_candidate_is_exposed_to_file_api(library, client):
     response = client.get("/api/library/files", params={"transcodes_only": "true"})
     assert response.status_code == 200
     item = next(x for x in response.json()["items"] if x["path"].endswith("low-bitrate.mp3"))
-    assert item["automatic_low_bitrate_transcode"] is True
+    assert item["automatic_replacement_candidate"] is True
 
 
 def test_album_queue_includes_album_with_only_automatic_replacement_candidates(tmp_path):
@@ -2971,7 +2971,7 @@ def test_album_queue_includes_album_with_only_automatic_replacement_candidates(t
     assert item["flagged_percent"] == 100.0
     assert item["replacement_tracks"][0]["reported_kbps"] == 192
     assert item["replacement_tracks"][0]["spectral_profile_kbps"] == 128
-    assert item["suspicious_tracks"] == []
+    assert [track["path"] for track in item["suspicious_tracks"]] == [str(path)]
 
     rows, total = db.list_files(transcodes_only=True, limit=None)
     assert total == 1
