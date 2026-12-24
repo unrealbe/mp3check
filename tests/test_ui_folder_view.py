@@ -69,9 +69,9 @@ def test_album_queue_uses_analyzer_status_and_separates_manual_review():
     source = HTML.read_text(encoding="utf-8")
     assert "Likely-transcoded tracks are replacement candidates regardless of reported bitrate" in source
     assert "inconclusive tracks remain available for manual validation" in source
-    assert "data-count=\"'+uncertain+'\"" in source
-    assert "Confirm '+uncertain+' inconclusive as transcodes" in source
-    assert "x.status==='inconclusive'" in source
+    assert "data-count=\"'+flagged+'\"" in source
+    assert "Confirm '+flagged+' as transcodes" in source
+    assert "(x.status==='likely_transcoded'||x.status==='inconclusive')" in source
     assert "summary_only=true" in source
 
 
