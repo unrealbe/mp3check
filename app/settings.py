@@ -72,7 +72,7 @@ def read_settings() -> dict:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return dict(_DEFAULTS)
+            data = dict(_DEFAULTS)
         except (OSError, ValueError):
             raise HTTPException(500, "Settings file could not be read; check the persistent data volume.")
         if not isinstance(data, dict):
