@@ -233,16 +233,16 @@ function replacementSearchUrl(values){
 }
 function replacementSafePath(path){
  const raw=String(path||'');
- if(!raw||raw.startsWith('/')||raw.startsWith('\\\\')||/^[A-Za-z]:/.test(raw))return null;
- const parts=raw.split(/[\\\\/]+/).filter(Boolean);
+ if(!raw||raw.startsWith('/')||raw.startsWith('\\')||/^[A-Za-z]:/.test(raw))return null;
+ const parts=raw.split(/[\\/]+/).filter(Boolean);
  if(!parts.length||parts.some(part=>part==='.'||part==='..'))return null;
  return parts;
 }
-function replacementDiscFolder(name){return /^(?:cd|disc|disk)\\s*\\d+$/i.test(String(name||'').trim())}
+function replacementDiscFolder(name){return /^(?:cd|disc|disk)\s*\d+$/i.test(String(name||'').trim())}
 function replacementTrackSearchValues(path){
  const parts=replacementSafePath(path);
  if(!parts)return null;
- const track=parts[parts.length-1].replace(/\\.[^.]+$/,'');
+ const track=parts[parts.length-1].replace(/\.[^.]+$/,'');
  const folders=parts.slice(0,-1);
  if(folders.length&&replacementDiscFolder(folders[folders.length-1]))folders.pop();
  const album=folders.length?folders[folders.length-1]:'';
@@ -451,7 +451,7 @@ function libRenderAlbumQueue(){
   const coverage=Number(x.analysis_coverage_percent)||0,error=Number(x.error)||0,pending=Number(x.not_analyzed)||0;
   const style=suspect&&uncertain?'lib-album-mixed':suspect?'lib-album-suspect':'lib-album-inconclusive';
   const context=flagged+' / '+total+' eligible tracks flagged ('+percent+'%) · '+consistent+' consistent'+(reviewed?' · '+reviewed+' already reviewed':'')+' · '+coverage+'% analysed'+(error?' · '+error+' errors':'')+(pending?' · '+pending+' pending':'');
-  const searchUrl=replacementSearchUrl(replacementAlbumSearchValues(x));
+  const albumValues=replacementAlbumSearchValues(x),searchUrl=albumValues&&replacementSearchUrl(albumValues);
   const searchAction=searchUrl?'<a class="lib-replacement-search" href="'+esc(searchUrl)+'" target="_blank" rel="noopener noreferrer">Search replacement</a>':'';
   const reviewButtons=x.path==='.'?'':'<button type="button" class="lib-accept" data-lib-album-review="'+esc(x.path)+'" data-count="'+flagged+'" data-decision="indeed_transcode">Confirm '+flagged+' as transcodes</button><button type="button" class="lib-reject" data-lib-album-review="'+esc(x.path)+'" data-count="'+flagged+'" data-decision="not_a_transcode">Validate '+flagged+' as not transcodes</button>';
   const actions='<div class="lib-review-actions">'+reviewButtons+searchAction+'</div>';
