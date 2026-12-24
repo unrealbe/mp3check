@@ -116,6 +116,14 @@ def test_older_settings_client_preserves_custom_replacement_provider(monkeypatch
     assert legacy.status_code == 200
     assert legacy.json()["replacement_search_url"] == custom_url
 
+    # Simulate a rollback to an older version that rewrites only the legacy
+    # settings.json keys. The sidecar must retain the user's chosen provider.
+    settings_file = tmp_path / "settings.json"
+    settings_file.write_text(json.dumps({
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+    }))
+    assert client.get("/api/settings").json()["replacement_search_url"] == custom_url
+
 def test_production_app_registers_settings_api(monkeypatch, tmp_path):
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
     from app.main import app
