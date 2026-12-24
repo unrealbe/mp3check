@@ -256,6 +256,7 @@ def test_completed_outdated_reanalysis_prunes_missing_files_and_reviews_only_in_
 
 def test_reanalysis_prunes_symlink_files_and_paths_below_symlink_directories(tmp_path):
     import pytest
+    from types import SimpleNamespace
     from app.library.reanalysis import ReanalysisManager
     from app.library.scanner import ANALYZER_REVISION
 
