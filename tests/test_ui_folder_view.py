@@ -68,10 +68,21 @@ def test_transcodes_only_filter_is_exposed_and_sent_to_the_api():
 def test_album_queue_uses_analyzer_status_for_replacement_candidates():
     source = HTML.read_text(encoding="utf-8")
     assert "Likely-transcoded tracks are replacement candidates regardless of reported bitrate" in source
-    assert "both likely-transcoded and inconclusive tracks can be manually validated as exceptions" in source
-    assert "data-count=\"'+flagged+'\"" in source
-    assert "Confirm '+flagged+' as transcodes" in source
-    assert "(x.status==='likely_transcoded'||x.status==='inconclusive')" in source
+    assert "eligible inconclusive tracks can be manually validated as exceptions" in source
+    assert "unsupported VBR tracks remain visible for inspection but cannot be manually validated here" in source
+    queue = re.search(
+        r"function libRenderAlbumQueue\\(\\)\\s*\\{(?P<body>.*?)\\n\\}\\s*\\nasync function libLoadAlbums",
+        source,
+        re.S,
+    )
+    assert queue, "Album-queue renderer must remain identifiable for focused regression checks"
+    renderer = queue.group("body")
+    assert "const suspect=Number(x.likely_transcoded)||0,uncertain=Number(x.inconclusive)||0;" in renderer
+    assert "const flagged=Number(x.tracks)||0,total=Number(x.total_tracks)||flagged;" in renderer
+    assert "suspect+' likely transcodes'" in renderer
+    assert "uncertain+' inconclusive'" in renderer
+    assert "data-count=\"'+flagged+'\"" in renderer
+    assert "Confirm '+flagged+' as transcodes" in renderer
     assert "summary_only=true" in source
 
 
