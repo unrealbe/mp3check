@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, conint, validator
 
-_DEFAULTS = {"theme": "system", "advanced_mode": False, "max_workers": 1, "replacement_search_url": "https://monochrome.st/search/{query}"}
+_DEFAULTS = {"theme": "system", "advanced_mode": False, "max_workers": 1, "replacement_search_url": "https://monochrome.tf/search/{query}"}
 _LOCK = threading.RLock()
 _SEARCH_PLACEHOLDERS = {"artist", "album", "track", "query"}
 
