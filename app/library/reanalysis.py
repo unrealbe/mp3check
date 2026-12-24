@@ -84,8 +84,8 @@ class ReanalysisManager:
                 rows = [row]
             else:
                 rows = self.db.outdated_files(version, str(folder), revision=ANALYZER_REVISION)
-            if not rows:
-                raise ScanError("No outdated analyses found in this folder")
+            if not rows and file_id is not None:
+                raise ScanError("No outdated analyses found for this file")
             run_id = self.db.start_reanalysis(
                 version, str(folder), rows, reconcile_missing=file_id is None
             )
