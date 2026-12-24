@@ -144,11 +144,21 @@ class ReanalysisManager:
 
     def _prune_missing(self, target):
         """Remove stale indexed paths after a complete, successful reanalysis pass."""
+        # Match the full-scan safeguard: an empty or unavailable music mount
+        # must never be interpreted as proof that the entire library vanished.
+        if next(iter_audio_files(self.root), None) is None:
+            raise ScanError("Library is empty or unavailable; refusing to remove indexed records.")
         missing = []
         for raw_path in self.db.file_paths_under(target):
+            candidate = Path(raw_path)
             try:
-                Path(raw_path).lstat()
+                info = candidate.lstat()
             except FileNotFoundError:
+                missing.append(raw_path)
+                continue
+            # A symlink is not a valid indexed audio file: the scanner deliberately
+            # skips it rather than following it into or outside the library.
+            if stat.S_ISLNK(info.st_mode):
                 missing.append(raw_path)
         return self.db.remove_missing_paths(missing)
 
