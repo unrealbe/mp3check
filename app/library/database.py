@@ -424,7 +424,7 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     "WHERE files.path >= ? AND files.path < ? "
-                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1)  AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
+                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
                     (prefix, upper),
                 ).fetchall()
                 accepted_at = now()
@@ -475,9 +475,9 @@ class Database:
         if decision not in ("indeed_transcode", "not_a_transcode"):
             return (0, None) if return_batch else 0
         prefix, upper = _folder_path_bounds(folder)
-        direct_clause = " AND instr(substr(files.path, ?), '/') = 0" if direct_only else ""
         statuses = ("likely_transcoded", "inconclusive")
         placeholders = ",".join("?" for _ in statuses)
+        direct_clause = " AND instr(substr(files.path, ?), '/') = 0" if direct_only else ""
         query_args = (prefix, upper, *statuses, *((len(prefix) + 1,) if direct_only else ()))
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
