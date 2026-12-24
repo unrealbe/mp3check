@@ -79,8 +79,8 @@ def test_album_queue_uses_analyzer_status_for_replacement_candidates():
     renderer = queue.group("body")
     assert "const suspect=Number(x.likely_transcoded)||0,uncertain=Number(x.inconclusive)||0;" in renderer
     assert "const flagged=Number(x.tracks)||0,total=Number(x.total_tracks)||flagged;" in renderer
-    assert "suspect+' likely transcodes'" in renderer
-    assert "uncertain+' inconclusive'" in renderer
+    assert "suspect+' likely transcodes</span>" in renderer
+    assert "uncertain+' inconclusive</span>" in renderer
     assert "data-count=\"'+flagged+'\"" in renderer
     assert "Confirm '+flagged+' as transcodes" in renderer
     assert "summary_only=true" in source
