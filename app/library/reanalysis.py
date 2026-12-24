@@ -86,7 +86,9 @@ class ReanalysisManager:
                 rows = self.db.outdated_files(version, str(folder), revision=ANALYZER_REVISION)
             if not rows:
                 raise ScanError("No outdated analyses found in this folder")
-            run_id = self.db.start_reanalysis(version, str(folder), rows)
+            run_id = self.db.start_reanalysis(
+                version, str(folder), rows, reconcile_missing=file_id is None
+            )
             with self._lock:
                 self._run_id = run_id
                 self._pause.clear()
@@ -230,8 +232,9 @@ class ReanalysisManager:
                 final = "stopped"
             elif final == "done" and self._pause.is_set():
                 final = "paused"
-            if final == "done":
-                self._prune_missing(self.db.reanalysis_run(run_id)["target"])
+            saved_run = self.db.reanalysis_run(run_id)
+            if final == "done" and saved_run.get("reconcile_missing"):
+                self._prune_missing(saved_run["target"])
         except Exception:
             final = "interrupted"
             raise
