@@ -44,7 +44,7 @@ def test_settings_api_validates_and_persists(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.json() == {
         "theme": "light", "advanced_mode": True, "max_workers": 2,
-        "replacement_search_url": "https://example.test/search/{query}",
+        "replacement_search_url": "https://example.test/search/{artist}/{album}/{track}?q={query}",
     }
     assert client.get("/api/settings").json() == response.json()
 
