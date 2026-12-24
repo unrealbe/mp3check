@@ -44,6 +44,28 @@ def settings_path() -> Path:
     return database.parent / "settings.json"
 
 
+def replacement_search_settings_path() -> Path:
+    # Keep this policy separate so older app versions cannot erase it when
+    # rewriting the legacy settings.json file during rollback.
+    return settings_path().with_name("replacement-search.json")
+
+
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".mp3check-settings-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
 def read_settings() -> dict:
     path = settings_path()
     with _LOCK:
@@ -55,6 +77,16 @@ def read_settings() -> dict:
             raise HTTPException(500, "Settings file could not be read; check the persistent data volume.")
         if not isinstance(data, dict):
             raise HTTPException(500, "Settings file has an invalid format.")
+        # Prefer the sidecar value so legacy app versions can rewrite the
+        # general settings file without resetting the external-search policy.
+        try:
+            search_data = json.loads(replacement_search_settings_path().read_text(encoding="utf-8"))
+            if isinstance(search_data, dict) and valid_search_url_template(search_data.get("replacement_search_url")):
+                data["replacement_search_url"] = search_data["replacement_search_url"]
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            raise HTTPException(500, "Replacement search settings could not be read.")
         return {
             "theme": data.get("theme") if data.get("theme") in ("system", "light", "dark") else _DEFAULTS["theme"],
             "advanced_mode": data.get("advanced_mode") if isinstance(data.get("advanced_mode"), bool) else False,
@@ -73,19 +105,11 @@ def write_settings(settings: dict) -> dict:
     }
     with _LOCK:
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, temporary = tempfile.mkstemp(prefix=".mp3check-settings-", dir=str(path.parent))
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                    json.dump(payload, stream, indent=2)
-                    stream.write("\n")
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.chmod(temporary, 0o600)
-                os.replace(temporary, path)
-            finally:
-                if os.path.exists(temporary):
-                    os.unlink(temporary)
+            _write_json_atomic(path, payload)
+            _write_json_atomic(
+                replacement_search_settings_path(),
+                {"replacement_search_url": payload["replacement_search_url"]},
+            )
         except OSError:
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
     return payload
