@@ -253,7 +253,7 @@ class Database:
                     ).fetchone()
                     if current:
                         eligible.append(current)
-                if not eligible:
+                if not eligible and not reconcile_missing:
                     raise ValueError("No eligible outdated files remain for reanalysis")
                 cur = self._conn.execute(
                     "INSERT INTO reanalysis_runs(state,version,target,reconcile_missing,total,started_at) "
