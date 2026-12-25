@@ -15,7 +15,7 @@ def _run_search_helpers():
         pytest.skip("Node.js is required to exercise replacement-search helpers")
     source = HTML.read_text(encoding="utf-8")
     match = re.search(
-        r"(let replacementSearchTemplate=.*?function replacementAlbumSearchLink\\(item\\)\\{.*?\\n\\})\\nconst kHz=",
+        r"(let replacementSearchTemplate=.*?function replacementAlbumSearchLink\(item\)\{.*?\n\})\nconst kHz=",
         source,
         re.S,
     )
