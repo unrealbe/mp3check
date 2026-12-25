@@ -82,7 +82,8 @@ def test_absolute_or_traversal_paths_never_generate_search_terms_or_links():
     result = _run_search_helpers()
     assert result["unsafeAbsolute"] is None
     assert result["unsafeTraversal"] is None
-    assert result["unsafeTraversalTrackLink"] == ""
+    assert " hidden" in result["unsafeLink"]
+    assert " hidden" in result["unsafeTraversalTrackLink"]
     assert result["unsafeAlbumLink"] == ""
 
 
