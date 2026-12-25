@@ -373,3 +373,22 @@ const $=()=>({open:false});
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+
+def test_settings_validation_errors_display_pydantic_messages():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise browser validation messages")
+    match = re.search(r"function settingsErrorMessage\(data\)\{.*?\n", source)
+    assert match
+    program = match.group(0) + r"""
+const arrayMessage=settingsErrorMessage({detail:[{type:'value_error',loc:['body','replacement_search_url'],msg:'Replacement search URL must be HTTPS.'}]});
+const stringMessage=settingsErrorMessage({detail:'Provider rejected the URL'});
+const fallback=settingsErrorMessage({});
+if(arrayMessage!=='Replacement search URL must be HTTPS.'||stringMessage!=='Provider rejected the URL'||fallback!=='Could not save settings')throw new Error(JSON.stringify({arrayMessage,stringMessage,fallback}));
+console.log('ok');
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
