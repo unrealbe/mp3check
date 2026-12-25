@@ -129,7 +129,10 @@ def read_settings() -> dict:
         except FileNotFoundError:
             pass
         except (OSError, ValueError):
-            raise HTTPException(500, "Replacement search settings could not be read.")
+            # Keep unrelated settings usable if the optional policy sidecar
+            # is damaged. The primary file remains the recovery fallback;
+            # an explicit replacement_search_url update can repair the sidecar.
+            pass
         return {
             "theme": data.get("theme") if data.get("theme") in ("system", "light", "dark") else _DEFAULTS["theme"],
             "advanced_mode": data.get("advanced_mode") if isinstance(data.get("advanced_mode"), bool) else False,
@@ -138,7 +141,7 @@ def read_settings() -> dict:
         }
 
 
-def write_settings(settings: dict) -> dict:
+def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dict:
     path = settings_path()
     payload = {
         "theme": settings["theme"],
@@ -147,22 +150,26 @@ def write_settings(settings: dict) -> dict:
         "replacement_search_url": settings.get("replacement_search_url", _DEFAULTS["replacement_search_url"]),
     }
     sidecar = replacement_search_settings_path()
-    if path == sidecar:
+    if persist_search_policy and path == sidecar:
         raise HTTPException(500, "Settings and replacement-search sidecar must use different files.")
     with _LOCK:
         previous_primary = _read_optional_bytes(path)
-        previous_sidecar = _read_optional_bytes(sidecar)
+        previous_sidecar = _read_optional_bytes(sidecar) if persist_search_policy else None
         try:
             _write_json_atomic(path, payload)
-            _write_json_atomic(
-                sidecar,
-                {"replacement_search_url": payload["replacement_search_url"]},
-            )
+            if persist_search_policy:
+                _write_json_atomic(
+                    sidecar,
+                    {"replacement_search_url": payload["replacement_search_url"]},
+                )
         except OSError:
             # The two files form one logical settings update. Restore both if
             # either atomic replacement fails, including the previously
             # authoritative sidecar value.
-            for target, previous in ((path, previous_primary), (sidecar, previous_sidecar)):
+            targets = [(path, previous_primary)]
+            if persist_search_policy:
+                targets.append((sidecar, previous_sidecar))
+            for target, previous in targets:
                 try:
                     _restore_file(target, previous)
                 except OSError:
@@ -200,7 +207,11 @@ def make_router() -> APIRouter:
         # stored provider instead of silently resetting a user choice.
         with _LOCK:
             settings = read_settings()
-            settings.update(body.dict(exclude_unset=True))
-            return write_settings(settings)
+            update = body.dict(exclude_unset=True)
+            settings.update(update)
+            return write_settings(
+                settings,
+                persist_search_policy="replacement_search_url" in update,
+            )
 
     return router
