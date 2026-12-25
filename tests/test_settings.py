@@ -313,5 +313,5 @@ def test_explicit_update_repairs_unreadable_sidecar_and_keeps_rollback_backup(mo
         "replacement_search_url": updated,
     })
     assert response.status_code == 200
-    assert json.loads(sidecar.read_text())["replacement_search_url"] == updated
+    assert json.loads(sidecar.read_bytes())["replacement_search_url"] == updated
     assert original_sidecar != sidecar.read_bytes()
