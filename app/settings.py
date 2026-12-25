@@ -27,8 +27,12 @@ def valid_search_url_template(value: str) -> bool:
     stripped = re.sub(r"\{[^{}]+\}", "", value)
     if "{" in stripped or "}" in stripped or any(token not in _SEARCH_PLACEHOLDERS for token in tokens):
         return False
-    expanded = re.sub(r"\{(artist|album|track|query)\}", "token", value)
     try:
+        template_parts = urlsplit(value)
+        # Substitutions may affect search terms, never the provider origin.
+        if any("{" + token + "}" in template_parts.netloc for token in tokens):
+            return False
+        expanded = re.sub(r"\{(artist|album|track|query)\}", "token", value)
         parsed = urlsplit(expanded)
         parsed.port  # Accessing port validates malformed and out-of-range values.
         hostname = parsed.hostname or ""
@@ -112,33 +116,52 @@ def _restore_file(path: Path, content: bytes | None) -> None:
 def read_settings() -> dict:
     path = settings_path()
     with _LOCK:
+        primary_policy_persisted = True
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             data = dict(_DEFAULTS)
+            primary_policy_persisted = False
         except (OSError, ValueError):
             raise HTTPException(500, "Settings file could not be read; check the persistent data volume.")
         if not isinstance(data, dict):
             raise HTTPException(500, "Settings file has an invalid format.")
         # Prefer the sidecar value so legacy app versions can rewrite the
         # general settings file without resetting the external-search policy.
+        primary_policy = data.get("replacement_search_url")
+        primary_policy_valid = primary_policy_persisted and valid_search_url_template(primary_policy)
+        sidecar_unusable = False
         try:
             search_data = json.loads(replacement_search_settings_path().read_text(encoding="utf-8"))
             if isinstance(search_data, dict) and valid_search_url_template(search_data.get("replacement_search_url")):
                 data["replacement_search_url"] = search_data["replacement_search_url"]
+            else:
+                sidecar_unusable = True
         except FileNotFoundError:
             pass
         except (OSError, ValueError):
-            # Keep unrelated settings usable if the optional policy sidecar
-            # is damaged. The primary file remains the recovery fallback;
-            # an explicit replacement_search_url update can repair the sidecar.
-            pass
+            sidecar_unusable = True
+        if sidecar_unusable:
+            # Never silently re-enable outbound search when an existing policy
+            # sidecar is damaged and no valid persisted policy can be recovered.
+            data["replacement_search_url"] = primary_policy if primary_policy_valid else ""
         return {
             "theme": data.get("theme") if data.get("theme") in ("system", "light", "dark") else _DEFAULTS["theme"],
             "advanced_mode": data.get("advanced_mode") if isinstance(data.get("advanced_mode"), bool) else False,
             "max_workers": data.get("max_workers") if isinstance(data.get("max_workers"), int) and not isinstance(data.get("max_workers"), bool) and 1 <= data.get("max_workers") <= 4 else 1,
             "replacement_search_url": data.get("replacement_search_url", _DEFAULTS["replacement_search_url"]) if valid_search_url_template(data.get("replacement_search_url", _DEFAULTS["replacement_search_url"])) else _DEFAULTS["replacement_search_url"],
         }
+
+
+def _ensure_search_sidecar_is_not_database(sidecar: Path) -> None:
+    database = Path(os.environ.get("MP3CHECK_DB", "/data/mp3check.db"))
+    try:
+        if sidecar.resolve() == database.resolve():
+            raise HTTPException(500, "Replacement-search settings path conflicts with the library database.")
+        if sidecar.exists() and database.exists() and os.path.samefile(sidecar, database):
+            raise HTTPException(500, "Replacement-search settings path conflicts with the library database.")
+    except OSError:
+        raise HTTPException(500, "Could not safely verify the replacement-search settings path.")
 
 
 def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dict:
@@ -150,36 +173,55 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
         "replacement_search_url": settings.get("replacement_search_url", _DEFAULTS["replacement_search_url"]),
     }
     sidecar = replacement_search_settings_path()
-    if persist_search_policy and path == sidecar:
-        raise HTTPException(500, "Settings and replacement-search sidecar must use different files.")
+    if persist_search_policy:
+        if path.resolve() == sidecar.resolve():
+            raise HTTPException(500, "Settings and replacement-search sidecar must use different files.")
+        _ensure_search_sidecar_is_not_database(sidecar)
     with _LOCK:
         previous_primary = _read_optional_bytes(path)
-        previous_sidecar = _read_optional_bytes(sidecar) if persist_search_policy else None
+        backup_path = None
+        sidecar_moved = False
         try:
-            # Commit the authoritative policy sidecar first. If the process is
-            # interrupted between replacements, the requested provider is
-            # already effective; ordinary settings remain independently valid.
             if persist_search_policy:
+                # Rename the old sidecar instead of reading it. This permits an
+                # explicit repair even when its contents are unreadable, while
+                # retaining the exact bytes for rollback if the next write fails.
+                if sidecar.exists():
+                    fd, backup_name = tempfile.mkstemp(
+                        prefix=".mp3check-search-policy-backup-", dir=str(sidecar.parent)
+                    )
+                    os.close(fd)
+                    os.unlink(backup_name)
+                    backup_path = Path(backup_name)
+                    os.replace(sidecar, backup_path)
+                    sidecar_moved = True
                 _write_json_atomic(
                     sidecar,
                     {"replacement_search_url": payload["replacement_search_url"]},
                 )
             _write_json_atomic(path, payload)
         except OSError:
-            # The two files form one logical settings update. Restore both if
-            # either atomic replacement fails, including the previously
-            # authoritative sidecar value.
-            targets = [(path, previous_primary)]
+            try:
+                _restore_file(path, previous_primary)
+            except OSError:
+                pass
             if persist_search_policy:
-                targets.append((sidecar, previous_sidecar))
-            for target, previous in targets:
                 try:
-                    _restore_file(target, previous)
+                    if sidecar_moved and backup_path is not None and backup_path.exists():
+                        sidecar.unlink(missing_ok=True)
+                        os.replace(backup_path, sidecar)
+                    elif not sidecar_moved:
+                        sidecar.unlink(missing_ok=True)
                 except OSError:
                     pass
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
+        else:
+            if backup_path is not None:
+                try:
+                    backup_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
     return payload
-
 
 class SettingsUpdate(BaseModel):
     class Config:
