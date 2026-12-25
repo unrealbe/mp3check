@@ -200,10 +200,20 @@ const LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',incon
 const RANK={likely_transcoded:0,inconclusive:1,consistent:2};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
+let replacementSearchTemplate=null;
+let settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
+let settingsRequestVersion=0;
+let policyRefreshVersion=0;
 async function settingsLoad(){
+ const requestVersion=++settingsRequestVersion;
  const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
- const settings=await response.json();$('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);$('settings-replacement-search-url').value=settings.replacement_search_url??'https://monochrome.tf/search/{query}';replacementSearchTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
+ const settings=await response.json();if(requestVersion!==settingsRequestVersion)return;
+ $('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);
+ replacementSearchTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
+ settingsLoadedSearchTemplate=replacementSearchTemplate;
+ $('settings-replacement-search-url').value=replacementSearchTemplate;
  settingsApplyTheme(settings.theme||'system');$('settings-advanced-info').hidden=!settings.advanced_mode;
+ settingsUpdateRenderedLinks();
 }
 function settingsApplyTheme(theme){
  if(theme==='system')document.documentElement.removeAttribute('data-theme');
@@ -216,14 +226,26 @@ $('settings-advanced').addEventListener('change',()=>{$('settings-advanced-info'
 
 $('settings-save').addEventListener('click',async()=>{
  const button=$('settings-save');button.disabled=true;
+ const requestVersion=++settingsRequestVersion;
  try{
-  const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked,max_workers:Number($('settings-workers').value),replacement_search_url:$('settings-replacement-search-url').value.trim()})});
+  const body={theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked,max_workers:Number($('settings-workers').value)};
+  const requestedTemplate=$('settings-replacement-search-url').value.trim();
+  // Do not submit an untouched cached policy: another dashboard may have
+  // changed the shared provider or disabled it since this dialog was opened.
+  if(requestedTemplate!==settingsLoadedSearchTemplate)body.replacement_search_url=requestedTemplate;
+  const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not save settings');
-  settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}';libRenderAlbumQueue();try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}toast('Settings saved');$('settings-dialog').close();
+  if(requestVersion!==settingsRequestVersion)return;
+  settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;
+  replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}';
+  settingsLoadedSearchTemplate=replacementSearchTemplate;
+  $('settings-replacement-search-url').value=replacementSearchTemplate;
+  settingsUpdateRenderedLinks();libRenderAlbumQueue();
+  try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}
+  toast('Settings saved');$('settings-dialog').close();
  }catch(error){toast(error.message)}
  finally{button.disabled=false}
 });
-let replacementSearchTemplate=null;
 const initialSettingsPromise=settingsLoad();initialSettingsPromise.catch(error=>toast(error.message));
 function replacementSearchUrl(values){
  if(!replacementSearchTemplate)return null;
@@ -261,7 +283,30 @@ function replacementAlbumSearchValues(item){
 function replacementTrackSearchLink(item){
  const values=replacementTrackSearchValues(item.path);
  const url=values&&replacementSearchUrl(values);
- return url?'<a class="lib-replacement-search" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Search track</a>':'';
+ return '<a class="lib-replacement-search" href="'+esc(url||'#')+'" data-replacement-track-path="'+esc(item.path)+'"'+(url?'':' hidden')+' target="_blank" rel="noopener noreferrer">Search track</a>';
+}
+function settingsUpdateRenderedLinks(){
+ document.querySelectorAll('[data-replacement-track-path]').forEach(link=>{
+  const values=replacementTrackSearchValues(link.dataset.replacementTrackPath);
+  const url=values&&replacementSearchUrl(values);
+  link.href=url||'#';link.hidden=!url;
+ });
+ libRenderAlbumQueue();
+}
+async function settingsRefreshReplacementSearchPolicy(){
+ const refreshVersion=++policyRefreshVersion;
+ try{
+  const response=await fetch('/api/settings');if(!response.ok)return;
+  const settings=await response.json();if(refreshVersion!==policyRefreshVersion)return;
+  const nextTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
+  if(nextTemplate===replacementSearchTemplate)return;
+  replacementSearchTemplate=nextTemplate;
+  if(!$('settings-dialog').open){
+   settingsLoadedSearchTemplate=nextTemplate;
+   $('settings-replacement-search-url').value=nextTemplate;
+  }
+  settingsUpdateRenderedLinks();
+ }catch(_){/* Keep the last known policy if a refresh is temporarily unavailable. */}
 }
 function replacementAlbumSearchLink(item){
  const values=replacementAlbumSearchValues(item);
@@ -570,7 +615,7 @@ async function libLoadFolders(){
  list.innerHTML=d.items.map(x=>'<button type="button" class="lib-folder" data-lib-path="'+esc(x.path)+'"><span class="lib-dot '+esc(x.assessment)+'"></span><span class="lib-folder-name">'+esc(x.name)+'</span><span class="lib-folder-meta">'+Number(x.total)+' indexed · '+Number(x.confirmed_transcodes)+' confirmed · '+Number(x.likely_transcoded)+' likely'+(Number(x.automatic_likely_transcoded)>Number(x.likely_transcoded)?' ('+Number(x.automatic_likely_transcoded)+' auto)':'')+' · '+Number(x.inconclusive)+' inconclusive'+(Number(x.automatic_inconclusive)>Number(x.inconclusive)?' ('+Number(x.automatic_inconclusive)+' auto)':'')+(Number(x.reviewed_false_positives)?' · '+Number(x.reviewed_false_positives)+' reviewed false positives':'')+(Number(x.reviewed_other)?' · '+Number(x.reviewed_other)+' reviewed legacy decisions':'')+(Number(x.outdated_suspect)?'<span class="lib-folder-stale">'+Number(x.outdated_suspect)+' outdated suspect results</span>':'')+'</span></button>').join('');
 }
 async function libRefresh(){
- try{await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles();if($('lib-verified').open)await libLoadVerifiedTranscodes()}catch(e){libShowError(e)}
+ try{await settingsRefreshReplacementSearchPolicy();await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles();if($('lib-verified').open)await libLoadVerifiedTranscodes()}catch(e){libShowError(e)}
 }
 async function libStartScan(){
  try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
@@ -592,7 +637,7 @@ function libWatchScan(){
  libStopWatch();let liveRefreshTick=0;libScanTimer=setInterval(async()=>{
   try{const scan=await libRequest('/api/library/scan');libRenderScan(scan);
    if(scan.state!=='running'){libStopWatch();await libRefresh()}
-   else if(++liveRefreshTick%3===0){await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles()}
+   else if(++liveRefreshTick%3===0){await settingsRefreshReplacementSearchPolicy();await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles()}
   }catch(e){libStopWatch();libShowError(e)}
  },1800);
 }
