@@ -196,6 +196,10 @@ const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbu
  await Promise.resolve();
  await settingsRefreshReplacementSearchPolicy();
  if(pending.length!==1)throw new Error('startup policy refresh duplicated an in-flight settings load');
+ $('settings-replacement-search-url').value='http://example.test/search/{query}';
+ await runSave();
+ if(pending.length!==1)throw new Error('browser accepted a non-HTTPS provider URL');
+ $('settings-replacement-search-url').value='';
  const saving=runSave();
  await Promise.resolve();
  if(pending.length!==2)throw new Error('expected initial GET and save PUT');
