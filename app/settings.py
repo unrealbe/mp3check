@@ -38,18 +38,32 @@ def valid_search_url_template(value: str) -> bool:
         hostname = parsed.hostname or ""
         if parsed.scheme != "https" or not hostname or parsed.username is not None or parsed.password is not None:
             return False
+        if "%" in hostname:
+            return False
         try:
             ipaddress.ip_address(hostname)
         except ValueError:
+            # Reject malformed IPv4 literals rather than treating them as DNS
+            # names, and require a non-numeric DNS suffix.
+            if re.fullmatch(r"[0-9.]+", hostname):
+                return False
             hostname = hostname.rstrip(".")
             if not hostname or len(hostname) > 253:
                 return False
             labels = hostname.split(".")
-            if any(
-                not label or len(label) > 63
-                or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
-                for label in labels
-            ):
+            if len(labels) < 2 or labels[-1].isdigit():
+                return False
+            try:
+                for label in labels:
+                    ascii_label = label.encode("idna").decode("ascii")
+                    if (
+                        not ascii_label or len(ascii_label) > 63
+                        or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", ascii_label)
+                    ):
+                        return False
+                    if ascii_label.lower().startswith("xn--"):
+                        ascii_label.encode("ascii").decode("idna")
+            except UnicodeError:
                 return False
         return True
     except ValueError:
@@ -145,11 +159,17 @@ def read_settings() -> dict:
             # Never silently re-enable outbound search when an existing policy
             # sidecar is damaged and no valid persisted policy can be recovered.
             data["replacement_search_url"] = primary_policy if primary_policy_valid else ""
+        if "replacement_search_url" not in data:
+            replacement_search_url = _DEFAULTS["replacement_search_url"]
+        else:
+            replacement_search_url = data["replacement_search_url"]
+            if not valid_search_url_template(replacement_search_url):
+                replacement_search_url = ""
         return {
             "theme": data.get("theme") if data.get("theme") in ("system", "light", "dark") else _DEFAULTS["theme"],
             "advanced_mode": data.get("advanced_mode") if isinstance(data.get("advanced_mode"), bool) else False,
             "max_workers": data.get("max_workers") if isinstance(data.get("max_workers"), int) and not isinstance(data.get("max_workers"), bool) and 1 <= data.get("max_workers") <= 4 else 1,
-            "replacement_search_url": data.get("replacement_search_url", _DEFAULTS["replacement_search_url"]) if valid_search_url_template(data.get("replacement_search_url", _DEFAULTS["replacement_search_url"])) else _DEFAULTS["replacement_search_url"],
+            "replacement_search_url": replacement_search_url,
         }
 
 
@@ -179,23 +199,12 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
         _ensure_search_sidecar_is_not_database(sidecar)
     with _LOCK:
         previous_primary = _read_optional_bytes(path)
-        backup_path = None
-        sidecar_existed = persist_search_policy and sidecar.exists()
-        sidecar_moved = False
+        sidecar_before = _read_optional_bytes(sidecar) if persist_search_policy else None
         try:
             if persist_search_policy:
-                # Rename the old sidecar instead of reading it. This permits an
-                # explicit repair even when its contents are unreadable, while
-                # retaining the exact bytes for rollback if the next write fails.
-                if sidecar_existed:
-                    fd, backup_name = tempfile.mkstemp(
-                        prefix=".mp3check-search-policy-backup-", dir=str(sidecar.parent)
-                    )
-                    os.close(fd)
-                    os.unlink(backup_name)
-                    backup_path = Path(backup_name)
-                    os.replace(sidecar, backup_path)
-                    sidecar_moved = True
+                # _write_json_atomic uses os.replace, so the previous policy
+                # remains in place until the complete replacement is ready.
+                # This also permits explicit repair of an unreadable sidecar.
                 _write_json_atomic(
                     sidecar,
                     {"replacement_search_url": payload["replacement_search_url"]},
@@ -207,21 +216,17 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
             except OSError:
                 pass
             if persist_search_policy:
+                # If the sidecar replacement completed but the primary write
+                # failed, restore the previous policy bytes. A failed sidecar
+                # write itself leaves the original untouched via os.replace.
                 try:
-                    if sidecar_moved and backup_path is not None and backup_path.exists():
+                    if sidecar_before is None:
                         sidecar.unlink(missing_ok=True)
-                        os.replace(backup_path, sidecar)
-                    elif not sidecar_existed:
-                        sidecar.unlink(missing_ok=True)
+                    else:
+                        _restore_file(sidecar, sidecar_before)
                 except OSError:
                     pass
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
-        else:
-            if backup_path is not None:
-                try:
-                    backup_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
     return payload
 
 class SettingsUpdate(BaseModel):
@@ -252,8 +257,20 @@ def make_router() -> APIRouter:
         # Older open browser tabs omit replacement_search_url. Preserve the
         # stored provider instead of silently resetting a user choice.
         with _LOCK:
-            settings = read_settings()
             update = body.dict(exclude_unset=True)
+            try:
+                settings = read_settings()
+            except HTTPException:
+                # A complete PUT is also the recovery path for malformed or
+                # unreadable legacy settings.json files. Never infer an enabled
+                # provider from a corrupt primary file.
+                settings = dict(_DEFAULTS)
+                try:
+                    stored_policy = json.loads(replacement_search_settings_path().read_text(encoding="utf-8"))
+                    policy = stored_policy.get("replacement_search_url") if isinstance(stored_policy, dict) else None
+                    settings["replacement_search_url"] = policy if valid_search_url_template(policy) else ""
+                except (OSError, ValueError):
+                    settings["replacement_search_url"] = ""
             settings.update(update)
             return write_settings(
                 settings,
