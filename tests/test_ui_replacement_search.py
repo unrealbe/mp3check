@@ -29,6 +29,7 @@ const cases = {
   discTrack: replacementTrackSearchValues('Music/Artist/Album/CD1/01 Track.mp3'),
   discAlbum: replacementAlbumSearchValues({name:'CD1',path:'Music/Artist/Album/CD1'}),
   legitimateDiscNamedAlbum: replacementTrackSearchValues('Artist/CD1/01 Track.mp3'),
+  legitimateDiscNamedAlbumCard: replacementAlbumSearchValues({name:'CD1',path:'Artist/CD1'}),
   unsafeAbsolute: replacementTrackSearchValues('/music/Artist/Album/Track.mp3'),
   unsafeTraversal: replacementTrackSearchValues('Artist/../Album/Track.mp3')
 };
@@ -38,6 +39,7 @@ cases.specialUrl=replacementSearchUrl(replacementTrackSearchValues('Artist &?/Al
 cases.safeTrackLink=replacementTrackSearchLink({path:'Artist/Album/01 - Track.mp3'});
 cases.safeAlbumLink=replacementAlbumSearchLink({name:'Album',path:'Artist/Album'});
 cases.unsafeLink=replacementTrackSearchLink({path:'/music/Artist/Album/Track.mp3'});
+cases.unsafeTraversalTrackLink=replacementTrackSearchLink({path:'Artist/../Album/Track.mp3'});
 cases.unsafeAlbumLink=replacementAlbumSearchLink({name:'Track',path:'Artist/../Album'});
 replacementSearchTemplate='';
 cases.disabledUrl=replacementSearchUrl(cases.discTrack);
@@ -81,6 +83,7 @@ def test_absolute_or_traversal_paths_never_generate_search_terms_or_links():
     assert result["unsafeAbsolute"] is None
     assert result["unsafeTraversal"] is None
     assert result["unsafeLink"] == ""
+    assert result["unsafeTraversalTrackLink"] == ""
     assert result["unsafeAlbumLink"] == ""
 
 
@@ -91,6 +94,12 @@ def test_disc_folder_heuristic_preserves_album_named_cd1():
         "album": "CD1",
         "track": "01 Track",
         "query": "Artist CD1 01 Track",
+    }
+    assert result["legitimateDiscNamedAlbumCard"] == {
+        "artist": "Artist",
+        "album": "CD1",
+        "track": "",
+        "query": "Artist CD1",
     }
 
 
