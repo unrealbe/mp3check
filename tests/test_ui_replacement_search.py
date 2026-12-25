@@ -289,3 +289,31 @@ global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+def test_scan_polling_refreshes_shared_replacement_policy():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise scan polling behavior")
+    match = re.search(r"function libWatchScan\(\)\{.*?\n\}", source, re.S)
+    assert match
+    program = r"""
+let libScanTimer=null,refreshes=0,intervalCallback=null;
+const libStopWatch=()=>{};
+const setInterval=callback=>{intervalCallback=callback;return 1};
+const libRequest=async()=>({state:'running'});
+const libRenderScan=()=>{};
+const settingsRefreshReplacementSearchPolicy=async()=>{refreshes++};
+const libLoadOverview=async()=>{},libLoadAlbums=async()=>{},libLoadFolders=async()=>{},libLoadFiles=async()=>{},libShowError=()=>{};
+"""
+    program += match.group(0) + r"""
+(async()=>{
+ libWatchScan();
+ await intervalCallback();await intervalCallback();await intervalCallback();
+ if(refreshes!==1)throw new Error('scan polling did not refresh shared policy');
+ console.log('ok');
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
