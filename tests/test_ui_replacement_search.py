@@ -177,7 +177,7 @@ def test_settings_load_response_started_before_save_cannot_reenable_disabled_sea
     save_match = re.search(r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);", source, re.S)
     assert load_match and save_match
     program = r"""
-let settingsPolicyGeneration=0,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
 const els={};
 for(const id of ['settings-theme','settings-advanced','settings-workers','settings-replacement-search-url','settings-advanced-info','settings-save','settings-dialog']) els[id]={value:'',checked:false,hidden:false,disabled:false,open:true,close(){}};
 els['settings-replacement-search-url'].value='';
