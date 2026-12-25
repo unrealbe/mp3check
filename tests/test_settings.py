@@ -437,3 +437,26 @@ def test_concurrent_partial_settings_puts_preserve_both_updates(monkeypatch, tmp
     assert persisted["theme"] == "dark"
     assert persisted["advanced_mode"] is True
     assert persisted["max_workers"] == 1
+
+
+def test_damaged_sidecar_with_legacy_primary_stays_disabled_on_older_client_put(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app.settings import replacement_search_settings_path
+
+    settings_file.write_text(json.dumps({
+        "theme": "dark", "advanced_mode": True, "max_workers": 2,
+    }))
+    sidecar = replacement_search_settings_path()
+    sidecar.write_text("{ damaged policy")
+
+    client = settings_client()
+    assert client.get("/api/settings").json()["replacement_search_url"] == ""
+
+    legacy_update = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+    })
+    assert legacy_update.status_code == 200
+    assert legacy_update.json()["replacement_search_url"] == ""
+    assert sidecar.read_text() == "{ damaged policy"
+    assert client.get("/api/settings").json()["replacement_search_url"] == ""
