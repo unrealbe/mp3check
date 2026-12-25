@@ -460,3 +460,34 @@ def test_damaged_sidecar_with_legacy_primary_stays_disabled_on_older_client_put(
     assert legacy_update.json()["replacement_search_url"] == ""
     assert sidecar.read_text() == "{ damaged policy"
     assert client.get("/api/settings").json()["replacement_search_url"] == ""
+
+
+
+def test_unreadable_primary_settings_can_be_replaced_safely(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    original = json.dumps({
+        "theme": "dark", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": "https://old.example/search/{query}",
+    })
+    settings_file.write_text(original)
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app.settings import settings_path
+
+    real_read_text = settings_path().read_text
+
+    def deny_primary_read(path, *args, **kwargs):
+        if path == settings_file:
+            raise PermissionError("simulated unreadable primary settings")
+        return real_read_text(*args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny_primary_read)
+    response = settings_client().put("/api/settings", json={
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://repaired.example/search/{query}",
+    })
+    assert response.status_code == 200
+    assert response.json()["replacement_search_url"] == "https://repaired.example/search/{query}"
+
+    monkeypatch.setattr(Path, "read_text", real_read_text)
+    assert json.loads(settings_file.read_text())["theme"] == "light"
+    assert json.loads(settings_file.read_text())["replacement_search_url"] == "https://repaired.example/search/{query}"
