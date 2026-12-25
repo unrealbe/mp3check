@@ -200,6 +200,7 @@ const LABEL={consistent:'Consistent',likely_transcoded:'Likely transcoded',incon
 const RANK={likely_transcoded:0,inconclusive:1,consistent:2};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=id=>document.getElementById(id);
+function settingsErrorMessage(data){const detail=Array.isArray(data?.detail)?data.detail.map(item=>typeof item==='string'?item:item?.msg).filter(Boolean).join('; '):data?.detail;return typeof detail==='string'&&detail?detail:'Could not save settings'}
 let replacementSearchTemplate=null;
 let settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsSaveInFlight=null;
@@ -242,7 +243,7 @@ $('settings-save').addEventListener('click',async()=>{
   // changed the shared provider or disabled it since this dialog was opened.
   if(requestedTemplate!==settingsLoadedSearchTemplate)body.replacement_search_url=requestedTemplate;
   const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-  const data=await response.json().catch(()=>({}));if(!response.ok){const detail=Array.isArray(data.detail)?data.detail.map(item=>typeof item==='string'?item:item?.msg).filter(Boolean).join('; '):data.detail;throw new Error(typeof detail==='string'&&detail?detail:'Could not save settings')}
+  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(settingsErrorMessage(data))
   if(requestVersion!==settingsPolicyGeneration)return;
   settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;
   ++settingsPolicyGeneration;
