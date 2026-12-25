@@ -33,6 +33,8 @@ const cases = {
   dottedDiscTrack: replacementTrackSearchValues('Artist/Album/Disc.2/t.mp3'),
   albumOnlyDiscTrack: replacementTrackSearchValues('Album/CD1/t.mp3'),
   genreAlbumNamedCD1: replacementTrackSearchValues('Genre/Artist/CD1/t.mp3'),
+  genreDiscTrack: replacementTrackSearchValues('Genre/Artist/Album/CD1/t.mp3'),
+  genreDiscAlbum: replacementAlbumSearchValues({name:'CD1',path:'Genre/Artist/Album/CD1'}),
   colonArtistTrack: replacementTrackSearchValues('A: Side/Album/t.mp3'),
   backslashInPosixName: replacementTrackSearchValues('Artist/AC\\\\DC Live/t.mp3'),
   discAlbum: replacementAlbumSearchValues({name:'CD1',path:'Music/Artist/Album/CD1'}),
@@ -158,6 +160,12 @@ def test_disc_folder_names_and_ambiguous_path_examples():
     }
     assert result["genreAlbumNamedCD1"] == {
         "artist": "Artist", "album": "CD1", "track": "t", "query": "Artist CD1 t",
+    }
+    assert result["genreDiscTrack"] == {
+        "artist": "Artist", "album": "Album", "track": "t", "query": "Artist Album t",
+    }
+    assert result["genreDiscAlbum"] == {
+        "artist": "Artist", "album": "Album", "track": "", "query": "Artist Album",
     }
     assert result["colonArtistTrack"] == {
         "artist": "A: Side", "album": "Album", "track": "t", "query": "A: Side Album t",
@@ -323,6 +331,45 @@ const libLoadOverview=async()=>{},libLoadAlbums=async()=>{},libLoadFolders=async
  if(refreshes!==1)throw new Error('scan polling did not refresh shared policy');
  console.log('ok');
 })().catch(e=>{console.error(e);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+
+def test_library_refresh_and_scan_start_do_not_wait_for_policy_refresh():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise library refresh behavior")
+    refresh_match = re.search(r"async function libRefresh\(\)\{.*?\n\}", source, re.S)
+    start_match = re.search(r"async function libStartScan\(\)\{.*?\n\}", source, re.S)
+    assert refresh_match and start_match
+    program = r"""
+let libOffset=0,watchStarted=false;
+const pendingPolicy=new Promise(()=>{});
+const settingsRefreshReplacementSearchPolicy=()=>pendingPolicy;
+const libLoadOverview=async()=>{};
+const libLoadAlbums=async()=>{};
+const libLoadFolders=async()=>{};
+const libLoadFiles=async()=>{};
+const libLoadVerifiedTranscodes=async()=>{};
+const libShowError=error=>{throw error};
+const libRequest=async()=>({});
+const libWatchScan=()=>{watchStarted=true};
+const $=()=>({open:false});
+"""
+    program += refresh_match.group(0) + "\n" + start_match.group(0) + r"""
+(async()=>{
+ const refreshed=await Promise.race([
+  libRefresh().then(()=>true),
+  new Promise(resolve=>setTimeout(()=>resolve(false),50))
+ ]);
+ if(!refreshed)throw new Error('library refresh waited for an unresolved policy request');
+ await libStartScan();
+ if(!watchStarted)throw new Error('scan watcher did not start while policy request remained pending');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
