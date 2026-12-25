@@ -230,6 +230,7 @@ $('settings-advanced').addEventListener('change',()=>{$('settings-advanced-info'
 $('settings-save').addEventListener('click',async()=>{
  const button=$('settings-save');button.disabled=true;
  const requestVersion=++settingsPolicyGeneration;
+ let saved=false;
  settingsSavePending=true;
  let resolveSettingsSave;
  settingsSaveInFlight=new Promise(resolve=>{resolveSettingsSave=resolve});
@@ -241,7 +242,7 @@ $('settings-save').addEventListener('click',async()=>{
   // changed the shared provider or disabled it since this dialog was opened.
   if(requestedTemplate!==settingsLoadedSearchTemplate)body.replacement_search_url=requestedTemplate;
   const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not save settings');
+  const data=await response.json().catch(()=>({}));if(!response.ok){const detail=Array.isArray(data.detail)?data.detail.map(item=>typeof item==='string'?item:item?.msg).filter(Boolean).join('; '):data.detail;throw new Error(typeof detail==='string'&&detail?detail:'Could not save settings')}
   if(requestVersion!==settingsPolicyGeneration)return;
   settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;
   ++settingsPolicyGeneration;
@@ -249,10 +250,10 @@ $('settings-save').addEventListener('click',async()=>{
   settingsLoadedSearchTemplate=replacementSearchTemplate;
   $('settings-replacement-search-url').value=replacementSearchTemplate;
   settingsUpdateRenderedLinks();libRenderAlbumQueue();
-  try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}
-  toast('Settings saved');$('settings-dialog').close();
+  saved=true;toast('Settings saved');$('settings-dialog').close();
  }catch(error){toast(error.message)}
  finally{button.disabled=false;settingsSavePending=false;resolveSettingsSave();settingsSaveInFlight=null}
+ if(saved){try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}}
 });
 const initialSettingsPromise=settingsLoad();initialSettingsPromise.catch(error=>toast(error.message));
 function replacementSearchUrl(values){
@@ -278,7 +279,7 @@ function replacementTrackSearchValues(path){
  const folders=parts.slice(0,-1);
  // Folder-only heuristics cannot identify arbitrary category roots; Genre is
  // preserved explicitly, while other nonstandard roots remain inherently ambiguous.
- if(replacementDiscFolder(folders[folders.length-1])&&((folders.length>=3&&!/^genre$/i.test(folders[0]))||(folders.length===2&&/^album$/i.test(folders[0]))))folders.pop();
+ if(replacementDiscFolder(folders[folders.length-1])&&((folders.length>=(/^genre$/i.test(folders[0])?4:3))||(folders.length===2&&/^album$/i.test(folders[0]))))folders.pop();
  const album=folders.length?folders[folders.length-1]:'';
  const artist=folders.length>=2?folders[folders.length-2]:'';
  return {artist,album,track,query:[artist,album,track].filter(Boolean).join(' ')};
@@ -630,7 +631,8 @@ async function libLoadFolders(){
  list.innerHTML=d.items.map(x=>'<button type="button" class="lib-folder" data-lib-path="'+esc(x.path)+'"><span class="lib-dot '+esc(x.assessment)+'"></span><span class="lib-folder-name">'+esc(x.name)+'</span><span class="lib-folder-meta">'+Number(x.total)+' indexed · '+Number(x.confirmed_transcodes)+' confirmed · '+Number(x.likely_transcoded)+' likely'+(Number(x.automatic_likely_transcoded)>Number(x.likely_transcoded)?' ('+Number(x.automatic_likely_transcoded)+' auto)':'')+' · '+Number(x.inconclusive)+' inconclusive'+(Number(x.automatic_inconclusive)>Number(x.inconclusive)?' ('+Number(x.automatic_inconclusive)+' auto)':'')+(Number(x.reviewed_false_positives)?' · '+Number(x.reviewed_false_positives)+' reviewed false positives':'')+(Number(x.reviewed_other)?' · '+Number(x.reviewed_other)+' reviewed legacy decisions':'')+(Number(x.outdated_suspect)?'<span class="lib-folder-stale">'+Number(x.outdated_suspect)+' outdated suspect results</span>':'')+'</span></button>').join('');
 }
 async function libRefresh(){
- try{await settingsRefreshReplacementSearchPolicy();await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles();if($('lib-verified').open)await libLoadVerifiedTranscodes()}catch(e){libShowError(e)}
+ settingsRefreshReplacementSearchPolicy();
+ try{await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles();if($('lib-verified').open)await libLoadVerifiedTranscodes()}catch(e){libShowError(e)}
 }
 async function libStartScan(){
  try{await libRequest('/api/library/scan',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});libOffset=0;await libRefresh();libWatchScan()}catch(e){libShowError(e)}
@@ -652,7 +654,7 @@ function libWatchScan(){
  libStopWatch();let liveRefreshTick=0;libScanTimer=setInterval(async()=>{
   try{const scan=await libRequest('/api/library/scan');libRenderScan(scan);
    if(scan.state!=='running'){libStopWatch();await libRefresh()}
-   else if(++liveRefreshTick%3===0){await settingsRefreshReplacementSearchPolicy();await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles()}
+   else if(++liveRefreshTick%3===0){settingsRefreshReplacementSearchPolicy();await libLoadOverview();await libLoadAlbums();await libLoadFolders();await libLoadFiles()}
   }catch(e){libStopWatch();libShowError(e)}
  },1800);
 }
