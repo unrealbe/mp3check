@@ -205,3 +205,75 @@ const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbu
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+def test_album_queue_shows_loading_until_album_request_completes():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise album queue rendering")
+    match = re.search(r"function libRenderAlbumQueue\(\)\{.*?\n\}", source, re.S)
+    assert match
+    program = r"""
+const els={'lib-album-list':{innerHTML:''},'lib-album-filter':{value:'all'},'lib-album-search':{value:''},'lib-album-sort':{value:'name'},'lib-album-visible-count':{textContent:''}};
+const $=id=>els[id];const libAlbumItems=[];let libAlbumsLoaded=false;
+const libFilterAlbumQueue=()=>[];const esc=s=>String(s??'');const replacementAlbumSearchLink=()=> '';
+"""
+    program += match.group(0) + r"""
+libRenderAlbumQueue();const before=els['lib-album-list'].innerHTML;
+libAlbumsLoaded=true;libRenderAlbumQueue();const after=els['lib-album-list'].innerHTML;
+if(!before.includes('Loading album candidates')||!after.includes('No albums currently'))throw new Error(JSON.stringify({before,after}));
+console.log('ok');
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_settings_open_does_not_reload_library_files():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise settings dialog behavior")
+    match = re.search(r"\$\('settings-open'\)\.addEventListener\('click',async\(\)=>\{.*?\n", source)
+    assert match
+    handler = match.group(0).split("addEventListener('click',", 1)[1].rsplit(");", 1)[0]
+    program = r"""
+let filesLoads=0,renderCalls=0,opened=false;
+const els={'settings-dialog':{showModal(){opened=true}}};
+const $=id=>els[id];const settingsLoad=async()=>{};const libRenderAlbumQueue=()=>renderCalls++;
+const libLoadFiles=async()=>{filesLoads++};const libIncludeReviewQueue=false;const libShowError=()=>{},toast=()=>{};
+"""
+    program += "const handler=" + handler + ";\nhandler().then(()=>{if(filesLoads!==0||renderCalls!==1||!opened)throw new Error('settings open caused a files reload');console.log('ok')}).catch(e=>{console.error(e);process.exit(1)});"
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_policy_refresh_runs_when_tab_returns_to_focus_or_visibility():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise focus refresh behavior")
+    refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
+    events = re.search(r"window\.addEventListener\('focus'.*?\nfunction replacementAlbumSearchLink", source, re.S)
+    assert refresh and events
+    event_code = events.group(0).split("function replacementAlbumSearchLink", 1)[0]
+    program = r"""
+let settingsPolicyGeneration=0,replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,linkUpdates=0;
+const windowHandlers={},documentHandlers={};const window={addEventListener:(n,f)=>windowHandlers[n]=f};
+const document={hidden:false,addEventListener:(n,f)=>documentHandlers[n]=f};
+const els={'settings-dialog':{open:false},'settings-replacement-search-url':{value:''}};const $=id=>els[id];
+const settingsUpdateRenderedLinks=()=>linkUpdates++;
+global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://new.example/search/{query}'})});
+"""
+    program += refresh.group(0) + "\n" + event_code + r"""
+(async()=>{
+ await windowHandlers.focus();
+ if(replacementSearchTemplate!=='https://new.example/search/{query}'||linkUpdates!==1)throw new Error('focus did not refresh policy');
+ global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://newer.example/search/{query}'})});
+ await documentHandlers.visibilitychange();
+ if(replacementSearchTemplate!=='https://newer.example/search/{query}'||linkUpdates!==2)throw new Error('visibility change did not refresh policy');
+ console.log('ok');
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
