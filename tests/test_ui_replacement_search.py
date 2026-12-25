@@ -175,7 +175,8 @@ def test_settings_load_response_started_before_save_cannot_reenable_disabled_sea
         pytest.fail("Node.js is required to exercise settings races; CI must install it")
     load_match = re.search(r"async function settingsLoad\(\)\{.*?\n\}", source, re.S)
     save_match = re.search(r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);", source, re.S)
-    assert load_match and save_match
+    refresh_match = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
+    assert load_match and save_match and refresh_match
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
 const els={};
@@ -187,11 +188,14 @@ global.fetch=(url,opts={})=>new Promise(resolve=>pending.push({url,opts,resolve}
 const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReviewQueue=false;
 """
     program += load_match.group(0) + "\n";
+    program += refresh_match.group(0) + "\n";
     program += "const runSave=async()=>{" + save_match.group(1) + "};\n";
     program += r"""
 (async()=>{
  const oldLoad=settingsLoad();
  await Promise.resolve();
+ await settingsRefreshReplacementSearchPolicy();
+ if(pending.length!==1)throw new Error('startup policy refresh duplicated an in-flight settings load');
  const saving=runSave();
  await Promise.resolve();
  if(pending.length!==2)throw new Error('expected initial GET and save PUT');
