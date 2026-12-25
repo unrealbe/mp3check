@@ -404,17 +404,43 @@ def test_invalid_persisted_search_url_fails_closed(monkeypatch, tmp_path):
     assert settings_client().get("/api/settings").json()["replacement_search_url"] == ""
 
 
-def test_concurrent_settings_puts_leave_one_complete_consistent_policy(monkeypatch, tmp_path):
+def test_concurrent_settings_puts_are_serialized_and_leave_one_consistent_policy(monkeypatch, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Lock
+    import time
 
-    monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app import settings as settings_module
+
     client = settings_client()
+    sidecar = settings_module.replacement_search_settings_path()
     templates = [
         "https://first.example/search/{query}",
         "https://second.example/search/{query}",
     ]
+    state = {"active": 0, "overlap": False}
+    state_lock = Lock()
+    real_write = settings_module._write_json_atomic
+
+    def observe_sidecar_write(path, payload):
+        if path == sidecar:
+            with state_lock:
+                state["active"] += 1
+                state["overlap"] = state["overlap"] or state["active"] > 1
+            try:
+                time.sleep(0.05)
+                return real_write(path, payload)
+            finally:
+                with state_lock:
+                    state["active"] -= 1
+        return real_write(path, payload)
+
+    monkeypatch.setattr(settings_module, "_write_json_atomic", observe_sidecar_write)
+    start = Barrier(2)
 
     def save(template):
+        start.wait()
         return client.put("/api/settings", json={
             "theme": "dark", "advanced_mode": True, "max_workers": 2,
             "replacement_search_url": template,
@@ -423,8 +449,7 @@ def test_concurrent_settings_puts_leave_one_complete_consistent_policy(monkeypat
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(save, templates))
     assert all(response.status_code == 200 for response in responses)
+    assert not state["overlap"], "PUT handlers entered the sidecar write concurrently"
     persisted = client.get("/api/settings").json()["replacement_search_url"]
     assert persisted in templates
-    assert json.loads((tmp_path / "settings.replacement-search.json").read_text()) == {
-        "replacement_search_url": persisted,
-    }
+    assert json.loads(sidecar.read_text()) == {"replacement_search_url": persisted}
