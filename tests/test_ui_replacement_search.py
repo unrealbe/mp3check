@@ -165,3 +165,42 @@ def test_disc_folder_names_and_ambiguous_path_examples():
     assert result["backslashInPosixName"]["album"] == "AC\\\\DC Live"
     assert result["unsafeWindowsAbsolute"] is None
     assert result["unsafeUnc"] is None
+
+
+def test_settings_load_response_started_before_save_cannot_reenable_disabled_search():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise settings races; CI must install it")
+    load_match = re.search(r"async function settingsLoad\(\)\{.*?\n\}", source, re.S)
+    save_match = re.search(r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);", source, re.S)
+    assert load_match and save_match
+    program = r"""
+let settingsPolicyGeneration=0,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
+const els={};
+for(const id of ['settings-theme','settings-advanced','settings-workers','settings-replacement-search-url','settings-advanced-info','settings-save','settings-dialog']) els[id]={value:'',checked:false,hidden:false,disabled:false,open:true,close(){}};
+els['settings-replacement-search-url'].value='';
+const $=id=>els[id]||(els[id]={value:'',checked:false,hidden:false,disabled:false,open:false,close(){}});
+const pending=[];
+global.fetch=(url,opts={})=>new Promise(resolve=>pending.push({url,opts,resolve}));
+const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{};
+"""
+    program += load_match.group(0) + "\n";
+    program += "const runSave=async()=>{" + save_match.group(1) + "};\n";
+    program += r"""
+(async()=>{
+ const oldLoad=settingsLoad();
+ await Promise.resolve();
+ const saving=runSave();
+ await Promise.resolve();
+ if(pending.length!==2)throw new Error('expected initial GET and save PUT');
+ pending[1].resolve({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1,replacement_search_url:''})});
+ await saving;
+ pending[0].resolve({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1,replacement_search_url:'https://monochrome.tf/search/{query}'})});
+ await oldLoad;
+ if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!=='')throw new Error('stale GET re-enabled search');
+ console.log('ok');
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
