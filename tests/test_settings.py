@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -315,3 +317,109 @@ def test_explicit_update_repairs_unreadable_sidecar_and_keeps_rollback_backup(mo
     assert response.status_code == 200
     assert json.loads(sidecar.read_bytes())["replacement_search_url"] == updated
     assert original_sidecar != sidecar.read_bytes()
+
+
+def test_corrupt_primary_settings_can_be_rebuilt_with_and_without_sidecar(monkeypatch, tmp_path):
+    from app.settings import replacement_search_settings_path
+
+    for index, corrupt in enumerate(("{bad", "[]")):
+        settings_file = tmp_path / f"settings-{index}.json"
+        monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+        settings_file.write_text(corrupt)
+        client = settings_client()
+        response = client.put("/api/settings", json={
+            "theme": "dark", "advanced_mode": True, "max_workers": 2,
+            "replacement_search_url": "",
+        })
+        assert response.status_code == 200
+        assert response.json()["replacement_search_url"] == ""
+        assert client.get("/api/settings").json()["replacement_search_url"] == ""
+
+    settings_file = tmp_path / "settings-with-sidecar.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    sidecar = replacement_search_settings_path()
+    sidecar.write_text(json.dumps({"replacement_search_url": "https://clone.example/search/{query}"}))
+    settings_file.write_text("{bad")
+    response = settings_client().put("/api/settings", json={
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+    })
+    assert response.status_code == 200
+    assert response.json()["replacement_search_url"] == "https://clone.example/search/{query}"
+    assert settings_client().get("/api/settings").json()["replacement_search_url"] == ""
+
+
+def test_corrupt_primary_without_request_or_sidecar_fails_closed(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    settings_file.write_text("[]")
+    response = settings_client().put("/api/settings", json={
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+    })
+    assert response.status_code == 200
+    assert response.json()["replacement_search_url"] == ""
+    assert settings_client().get("/api/settings").json()["replacement_search_url"] == ""
+
+
+def test_failed_atomic_sidecar_replacement_preserves_disabled_policy(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app import settings as settings_module
+
+    client = settings_client()
+    disabled = client.put("/api/settings", json={
+        "theme": "system", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "",
+    })
+    assert disabled.status_code == 200
+    sidecar = settings_module.replacement_search_settings_path()
+    before = sidecar.read_bytes()
+
+    def fail_before_replace(path, payload):
+        if path == sidecar:
+            raise KeyboardInterrupt("simulated process interruption before atomic replace")
+        raise AssertionError("primary write must not run")
+
+    monkeypatch.setattr(settings_module, "_write_json_atomic", fail_before_replace)
+    with pytest.raises(KeyboardInterrupt):
+        client.put("/api/settings", json={
+            "theme": "dark", "advanced_mode": True, "max_workers": 2,
+            "replacement_search_url": "https://clone.example/search/{query}",
+        })
+    assert sidecar.read_bytes() == before
+    assert settings_module.read_settings()["replacement_search_url"] == ""
+
+
+def test_invalid_persisted_search_url_fails_closed(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    settings_file.write_text(json.dumps({
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://foo.123/search/{query}",
+    }))
+    assert settings_client().get("/api/settings").json()["replacement_search_url"] == ""
+
+
+def test_concurrent_settings_puts_leave_one_complete_consistent_policy(monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
+    client = settings_client()
+    templates = [
+        "https://first.example/search/{query}",
+        "https://second.example/search/{query}",
+    ]
+
+    def save(template):
+        return client.put("/api/settings", json={
+            "theme": "dark", "advanced_mode": True, "max_workers": 2,
+            "replacement_search_url": template,
+        })
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(save, templates))
+    assert all(response.status_code == 200 for response in responses)
+    persisted = client.get("/api/settings").json()["replacement_search_url"]
+    assert persisted in templates
+    assert json.loads((tmp_path / "settings.replacement-search.json").read_text()) == {
+        "replacement_search_url": persisted,
+    }
