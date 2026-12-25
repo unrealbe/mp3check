@@ -258,7 +258,7 @@ function replacementSafePath(path){
  const raw=String(path||'');
  // Paths are library-relative POSIX paths. A leading backslash is rejected
  // for UNC/rooted Windows paths, but backslashes inside POSIX names are literal.
- if(!raw||raw.startsWith('/')||raw.startsWith('\\\\')||/^[A-Za-z]:[\\/]/.test(raw))return null;
+ if(!raw||raw.startsWith('/')||raw.startsWith('\\')||/^[A-Za-z]:[\\/]/.test(raw))return null;
  const parts=raw.split('/').filter(Boolean);
  if(!parts.length||parts.some(part=>part==='.'||part==='..'))return null;
  return parts;
@@ -269,6 +269,8 @@ function replacementTrackSearchValues(path){
  if(!parts)return null;
  const track=parts[parts.length-1].replace(/\.[^.]+$/,'');
  const folders=parts.slice(0,-1);
+ // Folder-only heuristics cannot identify arbitrary category roots; Genre is
+ // preserved explicitly, while other nonstandard roots remain inherently ambiguous.
  if(replacementDiscFolder(folders[folders.length-1])&&((folders.length>=3&&!/^genre$/i.test(folders[0]))||(folders.length===2&&/^album$/i.test(folders[0]))))folders.pop();
  const album=folders.length?folders[folders.length-1]:'';
  const artist=folders.length>=2?folders[folders.length-2]:'';
