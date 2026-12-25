@@ -167,6 +167,11 @@ def test_settings_rejects_malformed_hostnames(monkeypatch, tmp_path):
         "https://example..test/search/{query}",
         "https://-example.test/search/{query}",
         "https://example_.test/search/{query}",
+        "https://999.999.999.999/search/{query}",
+        "https://1.2.3.999/search/{query}",
+        "https://foo.123/search/{query}",
+        "https://xn--a/search/{query}",
+        "https://[fe80::1%25eth0]/search/{query}",
     ):
         response = client.put("/api/settings", json={
             "theme": "system", "advanced_mode": False, "max_workers": 1,
@@ -345,7 +350,7 @@ def test_corrupt_primary_settings_can_be_rebuilt_with_and_without_sidecar(monkey
     })
     assert response.status_code == 200
     assert response.json()["replacement_search_url"] == "https://clone.example/search/{query}"
-    assert settings_client().get("/api/settings").json()["replacement_search_url"] == ""
+    assert settings_client().get("/api/settings").json()["replacement_search_url"] == "https://clone.example/search/{query}"
 
 
 def test_corrupt_primary_without_request_or_sidecar_fails_closed(monkeypatch, tmp_path):
