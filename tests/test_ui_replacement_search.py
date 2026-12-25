@@ -15,7 +15,7 @@ def _run_search_helpers():
         pytest.skip("Node.js is required to exercise replacement-search helpers")
     source = HTML.read_text(encoding="utf-8")
     match = re.search(
-        r"(let replacementSearchTemplate=.*?function replacementTrackSearchLink\(item\)\{.*?\n\})\nconst kHz=",
+        r"(let replacementSearchTemplate=.*?function replacementAlbumSearchLink\\(item\\)\\{.*?\\n\\})\\nconst kHz=",
         source,
         re.S,
     )
@@ -27,14 +27,19 @@ const cases = {
   standardTrack: replacementTrackSearchValues('Artist/Album/01 - Track.mp3'),
   discTrack: replacementTrackSearchValues('Music/Artist/Album/CD1/01 Track.mp3'),
   discAlbum: replacementAlbumSearchValues({name:'CD1',path:'Music/Artist/Album/CD1'}),
+  legitimateDiscNamedAlbum: replacementTrackSearchValues('Artist/CD1/01 Track.mp3'),
   unsafeAbsolute: replacementTrackSearchValues('/music/Artist/Album/Track.mp3'),
   unsafeTraversal: replacementTrackSearchValues('Artist/../Album/Track.mp3')
 };
 replacementSearchTemplate='https://monochrome.tf/search?artist={artist}&album={album}&track={track}&query={query}';
 cases.encodedUrl=replacementSearchUrl(cases.discTrack);
+cases.specialUrl=replacementSearchUrl(replacementTrackSearchValues('Artist &?/Album #?/CD1/01 &?#.mp3'));
+cases.safeTrackLink=replacementTrackSearchLink({path:'Artist/Album/01 - Track.mp3'});
+cases.safeAlbumLink=replacementAlbumSearchLink({name:'Album',path:'Artist/Album'});
+cases.unsafeLink=replacementTrackSearchLink({path:'/music/Artist/Album/Track.mp3'});
+cases.unsafeAlbumLink=replacementAlbumSearchLink({name:'Track',path:'Artist/../Album'});
 replacementSearchTemplate='';
 cases.disabledUrl=replacementSearchUrl(cases.discTrack);
-cases.unsafeLink=replacementTrackSearchLink({path:'/music/Artist/Album/Track.mp3'});
 console.log(JSON.stringify(cases));
 """
     result = subprocess.run(
@@ -75,22 +80,49 @@ def test_absolute_or_traversal_paths_never_generate_search_terms_or_links():
     assert result["unsafeAbsolute"] is None
     assert result["unsafeTraversal"] is None
     assert result["unsafeLink"] == ""
+    assert result["unsafeAlbumLink"] == ""
 
 
-def test_search_terms_are_encoded_and_empty_template_disables_search():
+def test_disc_folder_heuristic_preserves_album_named_cd1():
+    result = _run_search_helpers()
+    assert result["legitimateDiscNamedAlbum"] == {
+        "artist": "Artist",
+        "album": "CD1",
+        "track": "01 Track",
+        "query": "Artist CD1 01 Track",
+    }
+
+
+def test_search_terms_encode_reserved_characters_and_empty_template_disables_search():
     result = _run_search_helpers()
     assert result["encodedUrl"] == (
         "https://monochrome.tf/search?artist=Artist&album=Album"
         "&track=01%20Track&query=Artist%20Album%2001%20Track"
     )
+    for encoded in ("%26", "%3F", "%23"):
+        assert encoded in result["specialUrl"]
     assert result["disabledUrl"] is None
 
 
-def test_settings_save_refreshes_search_links_and_preserves_empty_setting():
+def test_safe_album_and_track_links_are_rendered_with_secure_attributes():
+    result = _run_search_helpers()
+    for key in ("safeTrackLink", "safeAlbumLink"):
+        link = result[key]
+        assert link.startswith('<a class="lib-replacement-search" href="https://monochrome.tf/')
+        assert 'target="_blank"' in link
+        assert 'rel="noopener noreferrer"' in link
+    assert "Artist%20Album%2001%20-%20Track" in result["safeTrackLink"]
+    assert "Artist%20Album" in result["safeAlbumLink"]
+
+
+def test_settings_save_refreshes_search_links_and_library_bootstrap_is_independent():
     source = HTML.read_text(encoding="utf-8")
     assert "replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}'" in source
+    assert "let replacementSearchTemplate=null;" in source
     assert "const initialSettingsPromise=settingsLoad()" in source
-    assert "initialSettingsPromise.then(async()=>{await libRefresh();" in source
+    assert "initialSettingsPromise.then(()=>{libRenderAlbumQueue();return libLoadFiles(libIncludeReviewQueue)})" in source
+    assert "libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');" in source
+    assert "initialSettingsPromise.then(async()=>{await libRefresh();" not in source
     assert "$('settings-replacement-search-url').value=settings.replacement_search_url??'https://monochrome.tf/search/{query}'" in source
-    assert "replacementSearchUrl(replacementAlbumSearchValues(x))" not in source
+    assert "replacementAlbumSearchLink(x)" in source
     assert "replacementTrackSearchLink(x)" in source
