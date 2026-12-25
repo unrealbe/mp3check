@@ -180,13 +180,14 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
     with _LOCK:
         previous_primary = _read_optional_bytes(path)
         backup_path = None
+        sidecar_existed = persist_search_policy and sidecar.exists()
         sidecar_moved = False
         try:
             if persist_search_policy:
                 # Rename the old sidecar instead of reading it. This permits an
                 # explicit repair even when its contents are unreadable, while
                 # retaining the exact bytes for rollback if the next write fails.
-                if sidecar.exists():
+                if sidecar_existed:
                     fd, backup_name = tempfile.mkstemp(
                         prefix=".mp3check-search-policy-backup-", dir=str(sidecar.parent)
                     )
@@ -210,7 +211,7 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                     if sidecar_moved and backup_path is not None and backup_path.exists():
                         sidecar.unlink(missing_ok=True)
                         os.replace(backup_path, sidecar)
-                    elif not sidecar_moved:
+                    elif not sidecar_existed:
                         sidecar.unlink(missing_ok=True)
                 except OSError:
                     pass
