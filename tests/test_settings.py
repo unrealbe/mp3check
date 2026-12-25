@@ -404,52 +404,36 @@ def test_invalid_persisted_search_url_fails_closed(monkeypatch, tmp_path):
     assert settings_client().get("/api/settings").json()["replacement_search_url"] == ""
 
 
-def test_concurrent_settings_puts_are_serialized_and_leave_one_consistent_policy(monkeypatch, tmp_path):
+def test_concurrent_partial_settings_puts_preserve_both_updates(monkeypatch, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
-    from threading import Barrier, Lock
+    from threading import Barrier
     import time
 
-    settings_file = tmp_path / "settings.json"
-    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
     from app import settings as settings_module
 
     client = settings_client()
-    sidecar = settings_module.replacement_search_settings_path()
-    templates = [
-        "https://first.example/search/{query}",
-        "https://second.example/search/{query}",
-    ]
-    state = {"active": 0, "overlap": False}
-    state_lock = Lock()
-    real_write = settings_module._write_json_atomic
+    real_read = settings_module.read_settings
 
-    def observe_sidecar_write(path, payload):
-        if path == sidecar:
-            with state_lock:
-                state["active"] += 1
-                state["overlap"] = state["overlap"] or state["active"] > 1
-            try:
-                time.sleep(0.05)
-                return real_write(path, payload)
-            finally:
-                with state_lock:
-                    state["active"] -= 1
-        return real_write(path, payload)
+    def delayed_read():
+        result = real_read()
+        # Force two unprotected read-modify-write requests to read the same
+        # starting state before either can persist its update.
+        time.sleep(0.05)
+        return result
 
-    monkeypatch.setattr(settings_module, "_write_json_atomic", observe_sidecar_write)
+    monkeypatch.setattr(settings_module, "read_settings", delayed_read)
     start = Barrier(2)
 
-    def save(template):
+    def save(payload):
         start.wait()
-        return client.put("/api/settings", json={
-            "theme": "dark", "advanced_mode": True, "max_workers": 2,
-            "replacement_search_url": template,
-        })
+        return client.put("/api/settings", json=payload)
 
+    updates = [{"theme": "dark"}, {"advanced_mode": True}]
     with ThreadPoolExecutor(max_workers=2) as pool:
-        responses = list(pool.map(save, templates))
+        responses = list(pool.map(save, updates))
     assert all(response.status_code == 200 for response in responses)
-    assert not state["overlap"], "PUT handlers entered the sidecar write concurrently"
-    persisted = client.get("/api/settings").json()["replacement_search_url"]
-    assert persisted in templates
-    assert json.loads(sidecar.read_text()) == {"replacement_search_url": persisted}
+    persisted = client.get("/api/settings").json()
+    assert persisted["theme"] == "dark"
+    assert persisted["advanced_mode"] is True
+    assert persisted["max_workers"] == 1
