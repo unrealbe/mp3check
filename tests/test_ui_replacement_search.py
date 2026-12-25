@@ -21,6 +21,7 @@ def _run_search_helpers():
     )
     assert match, "Replacement search helpers must remain grouped and testable"
     program = "const esc=s=>String(s??'').replace(/[&<>\"']/g,c=>c);\n"
+    program += "const window={addEventListener(){}};const document={addEventListener(){}};\n"
     program += "let replacementSearchTemplate=null;\n"
     program += match.group(1)
     program += """
