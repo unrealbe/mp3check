@@ -220,3 +220,36 @@ def test_settings_write_failure_restores_both_files(monkeypatch, tmp_path):
     assert settings_file.read_bytes() == primary_before
     assert sidecar.read_bytes() == sidecar_before
     assert client.get("/api/settings").json()["replacement_search_url"] == "https://old.example/search/{query}"
+
+
+
+def test_damaged_search_sidecar_does_not_block_unrelated_settings(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app.settings import read_settings, replacement_search_settings_path
+
+    fallback_url = "https://fallback.example/search/{query}"
+    settings_file.write_text(json.dumps({
+        "theme": "dark", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": fallback_url,
+    }))
+    sidecar = replacement_search_settings_path()
+    sidecar.write_text("{ invalid json")
+    client = settings_client()
+
+    assert client.get("/api/settings").json()["replacement_search_url"] == fallback_url
+    damaged_bytes = sidecar.read_bytes()
+    response = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+    })
+    assert response.status_code == 200
+    assert response.json()["theme"] == "light"
+    assert sidecar.read_bytes() == damaged_bytes
+    assert read_settings()["replacement_search_url"] == fallback_url
+
+    repaired = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://repaired.example/search/{query}",
+    })
+    assert repaired.status_code == 200
+    assert client.get("/api/settings").json()["replacement_search_url"] == "https://repaired.example/search/{query}"
