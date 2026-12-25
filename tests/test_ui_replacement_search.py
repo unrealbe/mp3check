@@ -15,12 +15,13 @@ def _run_search_helpers():
         pytest.skip("Node.js is required to exercise replacement-search helpers")
     source = HTML.read_text(encoding="utf-8")
     match = re.search(
-        r"(let replacementSearchTemplate=.*?function replacementAlbumSearchLink\(item\)\{.*?\n\})\nconst kHz=",
+        r"(function replacementSearchUrl\(values\)\{.*?function replacementAlbumSearchLink\(item\)\{.*?\n\})\nconst kHz=",
         source,
         re.S,
     )
     assert match, "Replacement search helpers must remain grouped and testable"
     program = "const esc=s=>String(s??'').replace(/[&<>\"']/g,c=>c);\n"
+    program += "let replacementSearchTemplate=null;\\n"
     program += match.group(1)
     program += """
 const cases = {
