@@ -202,17 +202,20 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $=id=>document.getElementById(id);
 let replacementSearchTemplate=null;
 let settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
-let settingsPolicyGeneration=0;
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
 async function settingsLoad(){
  const requestVersion=++settingsPolicyGeneration;
- const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
- const settings=await response.json();if(requestVersion!==settingsPolicyGeneration)return;
- $('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);
- replacementSearchTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
- settingsLoadedSearchTemplate=replacementSearchTemplate;
- $('settings-replacement-search-url').value=replacementSearchTemplate;
- settingsApplyTheme(settings.theme||'system');$('settings-advanced-info').hidden=!settings.advanced_mode;
- settingsUpdateRenderedLinks();
+ settingsLoadPending++;
+ try{
+  const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
+  const settings=await response.json();if(requestVersion!==settingsPolicyGeneration)return;
+  $('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);
+  replacementSearchTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
+  settingsLoadedSearchTemplate=replacementSearchTemplate;
+  $('settings-replacement-search-url').value=replacementSearchTemplate;
+  settingsApplyTheme(settings.theme||'system');$('settings-advanced-info').hidden=!settings.advanced_mode;
+  settingsUpdateRenderedLinks();
+ }finally{settingsLoadPending--}
 }
 function settingsApplyTheme(theme){
  if(theme==='system')document.documentElement.removeAttribute('data-theme');
@@ -226,6 +229,7 @@ $('settings-advanced').addEventListener('change',()=>{$('settings-advanced-info'
 $('settings-save').addEventListener('click',async()=>{
  const button=$('settings-save');button.disabled=true;
  const requestVersion=++settingsPolicyGeneration;
+ settingsSavePending=true;
  try{
   const body={theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked,max_workers:Number($('settings-workers').value)};
   const requestedTemplate=$('settings-replacement-search-url').value.trim();
@@ -245,7 +249,7 @@ $('settings-save').addEventListener('click',async()=>{
   try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}
   toast('Settings saved');$('settings-dialog').close();
  }catch(error){toast(error.message)}
- finally{button.disabled=false}
+ finally{button.disabled=false;settingsSavePending=false}
 });
 const initialSettingsPromise=settingsLoad();initialSettingsPromise.catch(error=>toast(error.message));
 function replacementSearchUrl(values){
@@ -299,6 +303,7 @@ function settingsUpdateRenderedLinks(){
  libRenderAlbumQueue();
 }
 async function settingsRefreshReplacementSearchPolicy(){
+ if(settingsLoadPending||settingsSavePending)return;
  const refreshVersion=++settingsPolicyGeneration;
  try{
   const response=await fetch('/api/settings');if(!response.ok)return;
