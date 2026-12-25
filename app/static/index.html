@@ -202,8 +202,9 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $=id=>document.getElementById(id);
 let replacementSearchTemplate=null;
 let settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
-let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsSaveInFlight=null;
 async function settingsLoad(){
+ if(settingsSavePending&&settingsSaveInFlight)await settingsSaveInFlight;
  const requestVersion=++settingsPolicyGeneration;
  settingsLoadPending++;
  try{
@@ -230,6 +231,8 @@ $('settings-save').addEventListener('click',async()=>{
  const button=$('settings-save');button.disabled=true;
  const requestVersion=++settingsPolicyGeneration;
  settingsSavePending=true;
+ let resolveSettingsSave;
+ settingsSaveInFlight=new Promise(resolve=>{resolveSettingsSave=resolve});
  try{
   const body={theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked,max_workers:Number($('settings-workers').value)};
   const requestedTemplate=$('settings-replacement-search-url').value.trim();
@@ -249,7 +252,7 @@ $('settings-save').addEventListener('click',async()=>{
   try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}
   toast('Settings saved');$('settings-dialog').close();
  }catch(error){toast(error.message)}
- finally{button.disabled=false;settingsSavePending=false}
+ finally{button.disabled=false;settingsSavePending=false;resolveSettingsSave();settingsSaveInFlight=null}
 });
 const initialSettingsPromise=settingsLoad();initialSettingsPromise.catch(error=>toast(error.message));
 function replacementSearchUrl(values){
