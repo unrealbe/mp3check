@@ -202,12 +202,11 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $=id=>document.getElementById(id);
 let replacementSearchTemplate=null;
 let settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
-let settingsRequestVersion=0;
-let policyRefreshVersion=0;
+let settingsPolicyGeneration=0;
 async function settingsLoad(){
- const requestVersion=++settingsRequestVersion;
+ const requestVersion=++settingsPolicyGeneration;
  const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
- const settings=await response.json();if(requestVersion!==settingsRequestVersion)return;
+ const settings=await response.json();if(requestVersion!==settingsPolicyGeneration)return;
  $('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);
  replacementSearchTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
  settingsLoadedSearchTemplate=replacementSearchTemplate;
@@ -219,24 +218,26 @@ function settingsApplyTheme(theme){
  if(theme==='system')document.documentElement.removeAttribute('data-theme');
  else document.documentElement.dataset.theme=theme;
 }
-$('settings-open').addEventListener('click',async()=>{try{await settingsLoad();libRenderAlbumQueue();libLoadFiles(libIncludeReviewQueue).catch(libShowError);$('settings-dialog').showModal()}catch(error){toast(error.message)}});
+$('settings-open').addEventListener('click',async()=>{try{await settingsLoad();libRenderAlbumQueue();$('settings-dialog').showModal()}catch(error){toast(error.message)}});
 $('settings-close').addEventListener('click',()=>$('settings-dialog').close());
 $('settings-dialog').addEventListener('click',event=>{if(event.target===$('settings-dialog'))$('settings-dialog').close()});
 $('settings-advanced').addEventListener('change',()=>{$('settings-advanced-info').hidden=!$('settings-advanced').checked});
 
 $('settings-save').addEventListener('click',async()=>{
  const button=$('settings-save');button.disabled=true;
- const requestVersion=++settingsRequestVersion;
+ const requestVersion=++settingsPolicyGeneration;
  try{
   const body={theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked,max_workers:Number($('settings-workers').value)};
   const requestedTemplate=$('settings-replacement-search-url').value.trim();
+  if(requestedTemplate){const expanded=requestedTemplate.replace(/\{(artist|album|track|query)\}/g,'token');let parsed;try{parsed=new URL(expanded)}catch(_){throw new Error('Enter a valid HTTPS search URL template or leave it empty to disable search')}if(parsed.protocol!=='https:'||!parsed.hostname||parsed.username||parsed.password)throw new Error('Enter a valid HTTPS search URL template or leave it empty to disable search')}
   // Do not submit an untouched cached policy: another dashboard may have
   // changed the shared provider or disabled it since this dialog was opened.
   if(requestedTemplate!==settingsLoadedSearchTemplate)body.replacement_search_url=requestedTemplate;
   const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
   const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail||'Could not save settings');
-  if(requestVersion!==settingsRequestVersion)return;
+  if(requestVersion!==settingsPolicyGeneration)return;
   settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;
+  ++settingsPolicyGeneration;
   replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}';
   settingsLoadedSearchTemplate=replacementSearchTemplate;
   $('settings-replacement-search-url').value=replacementSearchTemplate;
@@ -255,18 +256,20 @@ function replacementSearchUrl(values){
 }
 function replacementSafePath(path){
  const raw=String(path||'');
- if(!raw||raw.startsWith('/')||raw.startsWith('\\')||/^[A-Za-z]:/.test(raw))return null;
- const parts=raw.split(/[\\/]+/).filter(Boolean);
+ // Paths are library-relative POSIX paths. A leading backslash is rejected
+ // for UNC/rooted Windows paths, but backslashes inside POSIX names are literal.
+ if(!raw||raw.startsWith('/')||raw.startsWith('\\\\')||/^[A-Za-z]:[\\/]/.test(raw))return null;
+ const parts=raw.split('/').filter(Boolean);
  if(!parts.length||parts.some(part=>part==='.'||part==='..'))return null;
  return parts;
 }
-function replacementDiscFolder(name){return /^(?:cd|disc|disk)\s*\d+$/i.test(String(name||'').trim())}
+function replacementDiscFolder(name){return /^(?:cd|disc|disk)[\s._-]*\d+$/i.test(String(name||'').trim())}
 function replacementTrackSearchValues(path){
  const parts=replacementSafePath(path);
  if(!parts)return null;
  const track=parts[parts.length-1].replace(/\.[^.]+$/,'');
  const folders=parts.slice(0,-1);
- if(folders.length>=3&&replacementDiscFolder(folders[folders.length-1]))folders.pop();
+ if(folders.length>=2&&replacementDiscFolder(folders[folders.length-1])&&!/^genre$/i.test(folders[0]))folders.pop();
  const album=folders.length?folders[folders.length-1]:'';
  const artist=folders.length>=2?folders[folders.length-2]:'';
  return {artist,album,track,query:[artist,album,track].filter(Boolean).join(' ')};
@@ -294,10 +297,10 @@ function settingsUpdateRenderedLinks(){
  libRenderAlbumQueue();
 }
 async function settingsRefreshReplacementSearchPolicy(){
- const refreshVersion=++policyRefreshVersion;
+ const refreshVersion=++settingsPolicyGeneration;
  try{
   const response=await fetch('/api/settings');if(!response.ok)return;
-  const settings=await response.json();if(refreshVersion!==policyRefreshVersion)return;
+  const settings=await response.json();if(refreshVersion!==settingsPolicyGeneration)return;
   const nextTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
   if(nextTemplate===replacementSearchTemplate)return;
   replacementSearchTemplate=nextTemplate;
@@ -308,6 +311,8 @@ async function settingsRefreshReplacementSearchPolicy(){
   settingsUpdateRenderedLinks();
  }catch(_){/* Keep the last known policy if a refresh is temporarily unavailable. */}
 }
+window.addEventListener('focus',()=>settingsRefreshReplacementSearchPolicy());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)settingsRefreshReplacementSearchPolicy()});
 function replacementAlbumSearchLink(item){
  const values=replacementAlbumSearchValues(item);
  const url=values&&replacementSearchUrl(values);
@@ -321,7 +326,7 @@ const dur=s=>Number(s)>0?Math.floor(Number(s)/60)+':'+String(Math.round(Number(s
 
 const LIB_PAGE_SIZE=50;
 let libOffset=0,libTotal=0,libScanTimer=null,libBusy=false,libFolderPath="",libReviewQueue=[],libEacPath=null,libIncludeReviewQueue=false,libReanalysisTimer=null,libReanalysisState="idle",libReanalysisBusy=false,libReanalysisRequest=0,libRetryTask=null;
-let libSkipped=new Set(),libReviewHistory=[],libDecisions=[],libReviewActionBusy=false,libAlbumItems=[];
+let libSkipped=new Set(),libReviewHistory=[],libDecisions=[],libReviewActionBusy=false,libAlbumItems=[],libAlbumsLoaded=false;
 const libPickReviewFolder=(oldQueue,newQueue,anchor,skipped)=>{const order=(oldQueue||[]).map(x=>x.path),inAnchor=p=>!!anchor&&(p===anchor||p.startsWith(anchor+'/')),last=order.reduce((a,p,i)=>inAnchor(p)?i:a,-1),rank=p=>{const i=order.indexOf(p);return i<0?last+0.5:i},pool=(newQueue||[]).filter(x=>!skipped.has(x.path)).sort((a,b)=>rank(a.path)-rank(b.path)),after=pool.find(x=>rank(x.path)>last);return {folder:after||pool[0]||null,wrapped:!after&&pool.length>0,allSkipped:!pool.length&&(newQueue||[]).length>0}};
 const libStatusLabel=s=>({likely_transcoded:'Likely transcoded',inconclusive:'Inconclusive',consistent:'Consistent',error:'Error',not_analyzed:'Lossless · pending analysis'})[s]||'Not analysed';
 const libKbps=v=>v==null?'—':Number(v)+' kbps';
@@ -492,7 +497,7 @@ const libFilterAlbumQueue=(items,filter,query,sort)=>{const q=String(query||'').
 function libRenderAlbumQueue(){
  const list=$('lib-album-list'),filter=$('lib-album-filter').value,query=$('lib-album-search').value,sort=$('lib-album-sort').value,items=libFilterAlbumQueue(libAlbumItems,filter,query,sort);
  $('lib-album-visible-count').textContent=items.length+' shown · '+libAlbumItems.length+' total';
- if(!items.length){list.innerHTML='<div class="lib-empty">'+(libAlbumItems.length?'No albums match these filters. Clear the search or choose another filter.':'No albums currently have replacement candidates or tracks needing manual review.')+'</div>';return}
+ if(!items.length){list.innerHTML='<div class="lib-empty">'+(!libAlbumsLoaded?'Loading album candidates…':libAlbumItems.length?'No albums match these filters. Clear the search or choose another filter.':'No albums currently have replacement candidates or tracks needing manual review.')+'</div>';return}
  list.innerHTML=items.map(x=>{
   const suspect=Number(x.likely_transcoded)||0,uncertain=Number(x.inconclusive)||0;
   const flagged=Number(x.tracks)||0,total=Number(x.total_tracks)||flagged;
@@ -508,7 +513,7 @@ function libRenderAlbumQueue(){
  }).join('');
 }
 async function libLoadAlbums(){
- const d=await libRequest('/api/library/albums?summary_only=true');libAlbumItems=d.items||[];libReviewQueue=libAlbumItems.slice();$('lib-album-count').textContent=(d.total||0)+' albums to review';
+ const d=await libRequest('/api/library/albums?summary_only=true');libAlbumItems=d.items||[];libAlbumsLoaded=true;libReviewQueue=libAlbumItems.slice();$('lib-album-count').textContent=(d.total||0)+' albums to review';
  libUpdateReviewNav();libRenderAlbumQueue();
 }
 async function libOpenReviewFolder(path){
@@ -729,7 +734,6 @@ $('lib-rows').addEventListener('click',async e=>{
   if(d.status==='likely_transcoded'||d.status==='inconclusive'){if(d.review_accepted){const undo=document.createElement('button');undo.type='button';undo.textContent='Undo review';undo.onclick=async()=>{try{await libRequest('/api/library/files/'+id+'/review',{method:'DELETE'});await libRefresh();detail.remove()}catch(err){libShowError(err)}};td.appendChild(undo)}else if(d.vbr!==true){for(const [decision,label,cls] of [['indeed_transcode','Indeed transcode','lib-accept'],['not_a_transcode','Not a transcode','lib-reject']]){const action=document.createElement('button');action.type='button';action.className=cls;action.textContent=label;action.onclick=async()=>{const controls=td.querySelectorAll('button');controls.forEach(b=>b.disabled=true);try{await libRequest('/api/library/files/'+id+'/accept',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({decision})});await libRefresh();detail.remove()}catch(err){controls.forEach(b=>b.disabled=false);libShowError(err)}};td.appendChild(action)}}}detail.appendChild(td);tr.after(detail);
  }catch(err){libShowError(err)}
 });
-initialSettingsPromise.then(()=>{libRenderAlbumQueue();return libLoadFiles(libIncludeReviewQueue)}).catch(error=>toast(error.message));
 libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');if(scan.state==='running')libWatchScan()}catch(e){libShowError(e)}}).catch(libShowError);
 function summaryLine(d){return d.filename+' — '+(LABEL[d.status]||'INCONCLUSIVE').toUpperCase()+' — reported '+reported(d)+' ('+d.codec+'), cutoff '+kHz(d.cutoff_hz)+', spectral profile indication '+estimate(d)+', '+d.sample_rate+' Hz'}
 function reportText(d){
