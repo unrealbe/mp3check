@@ -314,7 +314,7 @@ async function settingsRefreshReplacementSearchPolicy(){
  }catch(_){/* Keep the last known policy if a refresh is temporarily unavailable. */}
 }
 window.addEventListener('focus',()=>settingsRefreshReplacementSearchPolicy());
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)settingsRefreshReplacementSearchPolicy()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)return settingsRefreshReplacementSearchPolicy()});
 function replacementAlbumSearchLink(item){
  const values=replacementAlbumSearchValues(item);
  const url=values&&replacementSearchUrl(values);
