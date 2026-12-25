@@ -179,7 +179,7 @@ def test_settings_load_response_started_before_save_cannot_reenable_disabled_sea
     updater_match = re.search(r"function settingsUpdateRenderedLinks\(\)\{.*?\n\}", source, re.S)
     assert load_match and save_match and refresh_match and updater_match
     program = r"""
-let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsSaveInFlight=null,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
 const trackLinks=[{dataset:{replacementTrackPath:'Artist/Album/Track.mp3'},href:'https://old.example/',hidden:false}];
 const document={querySelectorAll:selector=>selector==='[data-replacement-track-path]'?trackLinks:[]};
 const replacementTrackSearchValues=()=>({artist:'Artist',album:'Album',track:'Track',query:'Artist Album Track'});
@@ -209,8 +209,15 @@ const settingsApplyTheme=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=
  const saving=runSave();
  await Promise.resolve();
  if(pending.length!==2)throw new Error('expected initial GET and save PUT');
+ const reopenedSettings=settingsLoad();
+ await Promise.resolve();
+ if(pending.length!==2)throw new Error('Settings-open GET was not held behind the pending save');
  pending[1].resolve({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1,replacement_search_url:''})});
  await saving;
+ await Promise.resolve();
+ if(pending.length!==3)throw new Error('Settings-open GET did not resume after the save');
+ pending[2].resolve({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1,replacement_search_url:''})});
+ await reopenedSettings;
  pending[0].resolve({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1,replacement_search_url:'https://monochrome.tf/search/{query}'})});
  await oldLoad;
  if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!==''||!trackLinks[0].hidden||trackLinks[0].href!=='#')throw new Error('stale GET or stale track link re-enabled search');
