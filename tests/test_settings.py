@@ -365,18 +365,18 @@ def test_corrupt_primary_without_request_or_sidecar_fails_closed(monkeypatch, tm
     assert settings_client().get("/api/settings").json()["replacement_search_url"] == ""
 
 
-def test_failed_atomic_sidecar_replacement_preserves_disabled_policy(monkeypatch, tmp_path):
+def test_failed_atomic_sidecar_replacement_preserves_disabled_legacy_policy(monkeypatch, tmp_path):
     settings_file = tmp_path / "settings.json"
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
     from app import settings as settings_module
 
-    client = settings_client()
-    disabled = client.put("/api/settings", json={
+    # Legacy primary file has no search key; the sidecar is the only record
+    # that search was explicitly disabled.
+    settings_file.write_text(json.dumps({
         "theme": "system", "advanced_mode": False, "max_workers": 1,
-        "replacement_search_url": "",
-    })
-    assert disabled.status_code == 200
+    }))
     sidecar = settings_module.replacement_search_settings_path()
+    sidecar.write_text(json.dumps({"replacement_search_url": ""}))
     before = sidecar.read_bytes()
 
     def fail_before_replace(path, payload):
