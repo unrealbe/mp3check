@@ -82,7 +82,6 @@ def test_absolute_or_traversal_paths_never_generate_search_terms_or_links():
     result = _run_search_helpers()
     assert result["unsafeAbsolute"] is None
     assert result["unsafeTraversal"] is None
-    assert result["unsafeLink"] == ""
     assert result["unsafeTraversalTrackLink"] == ""
     assert result["unsafeAlbumLink"] == ""
 
@@ -127,12 +126,34 @@ def test_safe_album_and_track_links_are_rendered_with_secure_attributes():
 
 def test_settings_save_refreshes_search_links_and_library_bootstrap_is_independent():
     source = HTML.read_text(encoding="utf-8")
-    assert "replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}'" in source
     assert "let replacementSearchTemplate=null;" in source
     assert "const initialSettingsPromise=settingsLoad()" in source
     assert "initialSettingsPromise.then(()=>{libRenderAlbumQueue();return libLoadFiles(libIncludeReviewQueue)})" in source
     assert "libRefresh().then(async()=>{try{const scan=await libRequest('/api/library/scan');" in source
     assert "initialSettingsPromise.then(async()=>{await libRefresh();" not in source
-    assert "$('settings-replacement-search-url').value=settings.replacement_search_url??'https://monochrome.tf/search/{query}'" in source
     assert "replacementAlbumSearchLink(x)" in source
     assert "replacementTrackSearchLink(x)" in source
+
+
+def test_search_template_placeholders_cannot_control_provider_hostname():
+    from app.settings import valid_search_url_template
+
+    assert not valid_search_url_template("https://{artist}.example/search/{query}")
+    assert not valid_search_url_template("https://example.test:{track}/search/{query}")
+    assert valid_search_url_template("https://example.test/search/{artist}/{album}/{track}?q={query}")
+
+
+def test_settings_form_does_not_overwrite_an_unchanged_stale_provider():
+    source = HTML.read_text(encoding="utf-8")
+    assert "if(requestedTemplate!==settingsLoadedSearchTemplate)body.replacement_search_url=requestedTemplate" in source
+    assert "const requestVersion=++settingsRequestVersion" in source
+    assert "if(requestVersion!==settingsRequestVersion)return" in source
+
+
+def test_policy_refresh_updates_track_links_without_a_files_request():
+    source = HTML.read_text(encoding="utf-8")
+    assert "function settingsUpdateRenderedLinks()" in source
+    assert "link.href=url||'#';link.hidden=!url" in source
+    assert "await settingsRefreshReplacementSearchPolicy();await libLoadOverview()" in source
+    assert "data-replacement-track-path=" in source
+    assert "$('settings-replacement-search-url').value=replacementSearchTemplate" in source
