@@ -154,3 +154,69 @@ def test_settings_api_rejects_worker_count_outside_safe_bounds(monkeypatch, tmp_
             json={"theme": "system", "advanced_mode": False, "max_workers": workers},
         )
         assert response.status_code == 422
+
+
+
+def test_settings_rejects_malformed_hostnames(monkeypatch, tmp_path):
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
+    client = settings_client()
+    for template in (
+        "https://exa mple.test/search/{query}",
+        "https://example..test/search/{query}",
+        "https://-example.test/search/{query}",
+        "https://example_.test/search/{query}",
+    ):
+        response = client.put("/api/settings", json={
+            "theme": "system", "advanced_mode": False, "max_workers": 1,
+            "replacement_search_url": template,
+        })
+        assert response.status_code == 422
+
+
+def test_settings_sidecar_cannot_collide_with_primary_file(monkeypatch, tmp_path):
+    settings_file = tmp_path / "replacement-search.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app.settings import read_settings, replacement_search_settings_path, write_settings
+
+    write_settings({
+        "theme": "dark", "advanced_mode": True, "max_workers": 3,
+        "replacement_search_url": "https://clone.example/search/{query}",
+    })
+    sidecar = replacement_search_settings_path()
+    assert sidecar != settings_file
+    assert sidecar.name == "replacement-search.replacement-search.json"
+    assert json.loads(settings_file.read_text())["theme"] == "dark"
+    assert read_settings()["replacement_search_url"] == "https://clone.example/search/{query}"
+
+
+def test_settings_write_failure_restores_both_files(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app import settings as settings_module
+
+    client = settings_client()
+    original = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": "https://old.example/search/{query}",
+    })
+    assert original.status_code == 200
+    sidecar = settings_module.replacement_search_settings_path()
+    primary_before = settings_file.read_bytes()
+    sidecar_before = sidecar.read_bytes()
+
+    real_write = settings_module._write_json_atomic
+
+    def fail_sidecar(path, payload):
+        if path == sidecar:
+            raise OSError("simulated sidecar write failure")
+        return real_write(path, payload)
+
+    monkeypatch.setattr(settings_module, "_write_json_atomic", fail_sidecar)
+    failed = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://new.example/search/{query}",
+    })
+    assert failed.status_code == 500
+    assert settings_file.read_bytes() == primary_before
+    assert sidecar.read_bytes() == sidecar_before
+    assert client.get("/api/settings").json()["replacement_search_url"] == "https://old.example/search/{query}"
