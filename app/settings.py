@@ -1,6 +1,8 @@
 """Persistent, deliberately small application settings for MP3Check."""
+import ipaddress
 import json
 import os
+import re
 import tempfile
 import threading
 from pathlib import Path
@@ -17,7 +19,6 @@ _SEARCH_PLACEHOLDERS = {"artist", "album", "track", "query"}
 
 def valid_search_url_template(value: str) -> bool:
     """Accept an HTTPS URL with only the documented substitution tokens."""
-    import re
     if not isinstance(value, str) or len(value) > 2048 or any(ord(c) < 32 for c in value):
         return False
     if value == "":
@@ -30,7 +31,23 @@ def valid_search_url_template(value: str) -> bool:
     try:
         parsed = urlsplit(expanded)
         parsed.port  # Accessing port validates malformed and out-of-range values.
-        return parsed.scheme == "https" and bool(parsed.hostname) and parsed.username is None and parsed.password is None
+        hostname = parsed.hostname or ""
+        if parsed.scheme != "https" or not hostname or parsed.username is not None or parsed.password is not None:
+            return False
+        try:
+            ipaddress.ip_address(hostname)
+        except ValueError:
+            hostname = hostname.rstrip(".")
+            if not hostname or len(hostname) > 253:
+                return False
+            labels = hostname.split(".")
+            if any(
+                not label or len(label) > 63
+                or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?", label)
+                for label in labels
+            ):
+                return False
+        return True
     except ValueError:
         return False
 
@@ -47,7 +64,8 @@ def settings_path() -> Path:
 def replacement_search_settings_path() -> Path:
     # Keep this policy separate so older app versions cannot erase it when
     # rewriting the legacy settings.json file during rollback.
-    return settings_path().with_name("replacement-search.json")
+    path = settings_path()
+    return path.with_name(f"{path.stem}.replacement-search.json")
 
 
 def _write_json_atomic(path: Path, payload: dict) -> None:
@@ -57,6 +75,31 @@ def _write_json_atomic(path: Path, payload: dict) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(payload, stream, indent=2)
             stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _read_optional_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _restore_file(path: Path, content: bytes | None) -> None:
+    if content is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".mp3check-settings-rollback-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(temporary, 0o600)
@@ -103,14 +146,27 @@ def write_settings(settings: dict) -> dict:
         "max_workers": settings["max_workers"],
         "replacement_search_url": settings.get("replacement_search_url", _DEFAULTS["replacement_search_url"]),
     }
+    sidecar = replacement_search_settings_path()
+    if path == sidecar:
+        raise HTTPException(500, "Settings and replacement-search sidecar must use different files.")
     with _LOCK:
+        previous_primary = _read_optional_bytes(path)
+        previous_sidecar = _read_optional_bytes(sidecar)
         try:
             _write_json_atomic(path, payload)
             _write_json_atomic(
-                replacement_search_settings_path(),
+                sidecar,
                 {"replacement_search_url": payload["replacement_search_url"]},
             )
         except OSError:
+            # The two files form one logical settings update. Restore both if
+            # either atomic replacement fails, including the previously
+            # authoritative sidecar value.
+            for target, previous in ((path, previous_primary), (sidecar, previous_sidecar)):
+                try:
+                    _restore_file(target, previous)
+                except OSError:
+                    pass
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
     return payload
 
@@ -142,8 +198,9 @@ def make_router() -> APIRouter:
     def update_settings(body: SettingsUpdate):
         # Older open browser tabs omit replacement_search_url. Preserve the
         # stored provider instead of silently resetting a user choice.
-        settings = read_settings()
-        settings.update(body.dict(exclude_unset=True))
-        return write_settings(settings)
+        with _LOCK:
+            settings = read_settings()
+            settings.update(body.dict(exclude_unset=True))
+            return write_settings(settings)
 
     return router
