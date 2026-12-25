@@ -163,7 +163,7 @@ def test_disc_folder_names_and_ambiguous_path_examples():
         "artist": "A: Side", "album": "Album", "track": "t", "query": "A: Side Album t",
     }
     assert result["backslashInPosixName"]["artist"] == "Artist"
-    assert result["backslashInPosixName"]["album"] == "AC\\\\DC Live"
+    assert result["backslashInPosixName"]["album"] == "AC\\DC Live"
     assert result["unsafeWindowsAbsolute"] is None
     assert result["unsafeUnc"] is None
 
@@ -184,7 +184,7 @@ els['settings-replacement-search-url'].value='';
 const $=id=>els[id]||(els[id]={value:'',checked:false,hidden:false,disabled:false,open:false,close(){}});
 const pending=[];
 global.fetch=(url,opts={})=>new Promise(resolve=>pending.push({url,opts,resolve}));
-const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{};
+const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReviewQueue=false;
 """
     program += load_match.group(0) + "\n";
     program += "const runSave=async()=>{" + save_match.group(1) + "};\n";
