@@ -206,12 +206,12 @@ def test_settings_write_failure_restores_both_files(monkeypatch, tmp_path):
 
     real_write = settings_module._write_json_atomic
 
-    def fail_sidecar(path, payload):
-        if path == sidecar:
-            raise OSError("simulated sidecar write failure")
+    def fail_primary(path, payload):
+        if path == settings_file:
+            raise OSError("simulated primary settings write failure")
         return real_write(path, payload)
 
-    monkeypatch.setattr(settings_module, "_write_json_atomic", fail_sidecar)
+    monkeypatch.setattr(settings_module, "_write_json_atomic", fail_primary)
     failed = client.put("/api/settings", json={
         "theme": "light", "advanced_mode": False, "max_workers": 1,
         "replacement_search_url": "https://new.example/search/{query}",
