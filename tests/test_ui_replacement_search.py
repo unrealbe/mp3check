@@ -262,7 +262,7 @@ def test_policy_refresh_runs_when_tab_returns_to_focus_or_visibility():
     assert refresh and events
     event_code = events.group(0).split("function replacementAlbumSearchLink", 1)[0]
     program = r"""
-let settingsPolicyGeneration=0,replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,linkUpdates=0;
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,linkUpdates=0;
 const windowHandlers={},documentHandlers={};const window={addEventListener:(n,f)=>windowHandlers[n]=f};
 const document={hidden:false,addEventListener:(n,f)=>documentHandlers[n]=f};
 const els={'settings-dialog':{open:false},'settings-replacement-search-url':{value:''}};const $=id=>els[id];
