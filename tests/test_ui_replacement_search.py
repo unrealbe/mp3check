@@ -182,13 +182,15 @@ def test_settings_load_response_started_before_save_cannot_reenable_disabled_sea
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
 const trackLinks=[{dataset:{replacementTrackPath:'Artist/Album/Track.mp3'},href:'https://old.example/',hidden:false}];
 const document={querySelectorAll:selector=>selector==='[data-replacement-track-path]'?trackLinks:[]};
+const replacementTrackSearchValues=()=>({artist:'Artist',album:'Album',track:'Track',query:'Artist Album Track'});
+const replacementSearchUrl=()=>replacementSearchTemplate?'https://monochrome.tf/search/Artist%20Album%20Track':null;
 const els={};
 for(const id of ['settings-theme','settings-advanced','settings-workers','settings-replacement-search-url','settings-advanced-info','settings-save','settings-dialog']) els[id]={value:'',checked:false,hidden:false,disabled:false,open:true,close(){}};
 els['settings-replacement-search-url'].value='';
 const $=id=>els[id]||(els[id]={value:'',checked:false,hidden:false,disabled:false,open:false,close(){}});
 const pending=[];
 global.fetch=(url,opts={})=>new Promise(resolve=>pending.push({url,opts,resolve}));
-const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReviewQueue=false;
+const settingsApplyTheme=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReviewQueue=false;
 """
     program += updater_match.group(0) + "\n";
     program += load_match.group(0) + "\n";
