@@ -265,6 +265,7 @@ def make_router() -> APIRouter:
                 # unreadable legacy settings.json files. Never infer an enabled
                 # provider from a corrupt primary file.
                 settings = dict(_DEFAULTS)
+                settings["replacement_search_url"] = ""
                 try:
                     stored_policy = json.loads(replacement_search_settings_path().read_text(encoding="utf-8"))
                     policy = stored_policy.get("replacement_search_url") if isinstance(stored_policy, dict) else None
