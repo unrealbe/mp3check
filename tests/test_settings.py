@@ -253,3 +253,65 @@ def test_damaged_search_sidecar_does_not_block_unrelated_settings(monkeypatch, t
     })
     assert repaired.status_code == 200
     assert client.get("/api/settings").json()["replacement_search_url"] == "https://repaired.example/search/{query}"
+
+
+def test_replacement_search_sidecar_never_overwrites_library_database(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    database_file = tmp_path / "settings.replacement-search.json"
+    original_database = b"SQLite database bytes must remain untouched"
+    database_file.write_bytes(original_database)
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    monkeypatch.setenv("MP3CHECK_DB", str(database_file))
+
+    response = settings_client().put("/api/settings", json={
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://clone.example/search/{query}",
+    })
+    assert response.status_code == 500
+    assert database_file.read_bytes() == original_database
+    assert not settings_file.exists()
+
+
+def test_damaged_sidecar_fails_closed_without_a_recoverable_policy(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app.settings import replacement_search_settings_path
+
+    sidecar = replacement_search_settings_path()
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text("{ damaged")
+    response = settings_client().get("/api/settings")
+    assert response.status_code == 200
+    assert response.json()["replacement_search_url"] == ""
+
+
+def test_explicit_update_repairs_unreadable_sidecar_and_keeps_rollback_backup(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app import settings as settings_module
+
+    client = settings_client()
+    original = "https://old.example/search/{query}"
+    saved = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": original,
+    })
+    assert saved.status_code == 200
+    sidecar = settings_module.replacement_search_settings_path()
+    original_sidecar = sidecar.read_bytes()
+
+    real_read_text = settings_module.Path.read_text
+    def unreadable_policy(path, *args, **kwargs):
+        if path == sidecar:
+            raise PermissionError("simulated unreadable policy sidecar")
+        return real_read_text(path, *args, **kwargs)
+    monkeypatch.setattr(settings_module.Path, "read_text", unreadable_policy)
+
+    updated = "https://repaired.example/search/{query}"
+    response = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": updated,
+    })
+    assert response.status_code == 200
+    assert json.loads(sidecar.read_text())["replacement_search_url"] == updated
+    assert original_sidecar != sidecar.read_bytes()
