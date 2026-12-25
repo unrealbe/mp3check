@@ -156,12 +156,15 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
         previous_primary = _read_optional_bytes(path)
         previous_sidecar = _read_optional_bytes(sidecar) if persist_search_policy else None
         try:
-            _write_json_atomic(path, payload)
+            # Commit the authoritative policy sidecar first. If the process is
+            # interrupted between replacements, the requested provider is
+            # already effective; ordinary settings remain independently valid.
             if persist_search_policy:
                 _write_json_atomic(
                     sidecar,
                     {"replacement_search_url": payload["replacement_search_url"]},
                 )
+            _write_json_atomic(path, payload)
         except OSError:
             # The two files form one logical settings update. Restore both if
             # either atomic replacement fails, including the previously
