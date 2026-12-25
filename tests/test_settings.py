@@ -472,14 +472,12 @@ def test_unreadable_primary_settings_can_be_replaced_safely(monkeypatch, tmp_pat
     })
     settings_file.write_text(original)
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
-    from app.settings import settings_path
-
-    real_read_text = settings_path().read_text
+    real_read_text = Path.read_text
 
     def deny_primary_read(path, *args, **kwargs):
         if path == settings_file:
             raise PermissionError("simulated unreadable primary settings")
-        return real_read_text(*args, **kwargs)
+        return real_read_text(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", deny_primary_read)
     response = settings_client().put("/api/settings", json={
