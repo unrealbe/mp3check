@@ -176,9 +176,12 @@ def test_settings_load_response_started_before_save_cannot_reenable_disabled_sea
     load_match = re.search(r"async function settingsLoad\(\)\{.*?\n\}", source, re.S)
     save_match = re.search(r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);", source, re.S)
     refresh_match = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
-    assert load_match and save_match and refresh_match
+    updater_match = re.search(r"function settingsUpdateRenderedLinks\(\)\{.*?\n\}", source, re.S)
+    assert load_match and save_match and refresh_match and updater_match
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
+const trackLinks=[{dataset:{replacementTrackPath:'Artist/Album/Track.mp3'},href:'https://old.example/',hidden:false}];
+const document={querySelectorAll:selector=>selector==='[data-replacement-track-path]'?trackLinks:[]};
 const els={};
 for(const id of ['settings-theme','settings-advanced','settings-workers','settings-replacement-search-url','settings-advanced-info','settings-save','settings-dialog']) els[id]={value:'',checked:false,hidden:false,disabled:false,open:true,close(){}};
 els['settings-replacement-search-url'].value='';
@@ -187,6 +190,7 @@ const pending=[];
 global.fetch=(url,opts={})=>new Promise(resolve=>pending.push({url,opts,resolve}));
 const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReviewQueue=false;
 """
+    program += updater_match.group(0) + "\n";
     program += load_match.group(0) + "\n";
     program += refresh_match.group(0) + "\n";
     program += "const runSave=async()=>{" + save_match.group(1) + "};\n";
@@ -207,7 +211,7 @@ const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbu
  await saving;
  pending[0].resolve({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1,replacement_search_url:'https://monochrome.tf/search/{query}'})});
  await oldLoad;
- if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!=='')throw new Error('stale GET re-enabled search');
+ if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!==''||!trackLinks[0].hidden||trackLinks[0].href!=='#')throw new Error('stale GET or stale track link re-enabled search');
  console.log('ok');
 })().catch(e=>{console.error(e);process.exit(1)});
 """
