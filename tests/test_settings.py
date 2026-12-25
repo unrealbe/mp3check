@@ -386,7 +386,7 @@ def test_failed_atomic_sidecar_replacement_preserves_disabled_policy(monkeypatch
 
     monkeypatch.setattr(settings_module, "_write_json_atomic", fail_before_replace)
     with pytest.raises(KeyboardInterrupt):
-        client.put("/api/settings", json={
+        settings_module.write_settings({
             "theme": "dark", "advanced_mode": True, "max_workers": 2,
             "replacement_search_url": "https://clone.example/search/{query}",
         })
