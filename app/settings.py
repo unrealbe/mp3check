@@ -199,12 +199,20 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
         _ensure_search_sidecar_is_not_database(sidecar)
     with _LOCK:
         previous_primary = _read_optional_bytes(path)
-        sidecar_before = _read_optional_bytes(sidecar) if persist_search_policy else None
+        sidecar_existed = persist_search_policy and sidecar.exists()
+        backup_path = None
+        if sidecar_existed:
+            # A hard link preserves even an unreadable sidecar without moving
+            # it out of place; the original remains visible until os.replace.
+            fd, backup_name = tempfile.mkstemp(
+                prefix=".mp3check-search-policy-backup-", dir=str(sidecar.parent)
+            )
+            os.close(fd)
+            os.unlink(backup_name)
+            backup_path = Path(backup_name)
+            os.link(sidecar, backup_path)
         try:
             if persist_search_policy:
-                # _write_json_atomic uses os.replace, so the previous policy
-                # remains in place until the complete replacement is ready.
-                # This also permits explicit repair of an unreadable sidecar.
                 _write_json_atomic(
                     sidecar,
                     {"replacement_search_url": payload["replacement_search_url"]},
@@ -216,17 +224,36 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
             except OSError:
                 pass
             if persist_search_policy:
-                # If the sidecar replacement completed but the primary write
-                # failed, restore the previous policy bytes. A failed sidecar
-                # write itself leaves the original untouched via os.replace.
                 try:
-                    if sidecar_before is None:
+                    if backup_path is not None and backup_path.exists():
+                        os.replace(backup_path, sidecar)
+                    elif not sidecar_existed:
                         sidecar.unlink(missing_ok=True)
-                    else:
-                        _restore_file(sidecar, sidecar_before)
                 except OSError:
                     pass
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
+        except BaseException:
+            # Also restore on cancellation/interruption exceptions. A process
+            # kill cannot be caught, but atomic replace leaves no rename gap.
+            try:
+                _restore_file(path, previous_primary)
+            except OSError:
+                pass
+            if persist_search_policy:
+                try:
+                    if backup_path is not None and backup_path.exists():
+                        os.replace(backup_path, sidecar)
+                    elif not sidecar_existed:
+                        sidecar.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+        finally:
+            if backup_path is not None:
+                try:
+                    backup_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
     return payload
 
 class SettingsUpdate(BaseModel):
