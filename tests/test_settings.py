@@ -488,6 +488,6 @@ def test_unreadable_primary_settings_can_be_replaced_safely(monkeypatch, tmp_pat
     assert response.status_code == 200
     assert response.json()["replacement_search_url"] == "https://repaired.example/search/{query}"
 
-    monkeypatch.setattr(Path, "read_text", real_read_text)
-    assert json.loads(settings_file.read_text())["theme"] == "light"
-    assert json.loads(settings_file.read_text())["replacement_search_url"] == "https://repaired.example/search/{query}"
+    saved_settings = json.loads(settings_file.read_bytes())
+    assert saved_settings["theme"] == "light"
+    assert saved_settings["replacement_search_url"] == "https://repaired.example/search/{query}"
