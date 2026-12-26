@@ -154,12 +154,18 @@ def read_settings() -> dict:
         primary_policy_valid = primary_policy_persisted and valid_search_url_template(primary_policy)
         sidecar_unusable = False
         sidecar_missing = False
-        sidecar_valid = False
+        sidecar_path = replacement_search_settings_path()
         try:
-            search_data = json.loads(replacement_search_settings_path().read_text(encoding="utf-8"))
+            sidecar_path.lstat()
+            sidecar_present = True
+        except FileNotFoundError:
+            sidecar_present = False
+        except OSError:
+            sidecar_present = True
+        try:
+            search_data = json.loads(sidecar_path.read_text(encoding="utf-8"))
             if isinstance(search_data, dict) and valid_search_url_template(search_data.get("replacement_search_url")):
                 data["replacement_search_url"] = search_data["replacement_search_url"]
-                sidecar_valid = True
             else:
                 sidecar_unusable = True
         except FileNotFoundError:
@@ -174,7 +180,7 @@ def read_settings() -> dict:
             policy_was_configured = False
         except OSError:
             policy_was_configured = True
-        if not policy_was_configured and (sidecar_valid or primary_policy_valid):
+        if not policy_was_configured and (sidecar_present or "replacement_search_url" in data):
             # Upgrade existing installations: the primary key or a valid
             # sidecar proves that this is not a first-time legacy migration.
             # Persist the marker before a later rollback can strip the key.
