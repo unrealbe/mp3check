@@ -182,8 +182,8 @@ def read_settings() -> dict:
         except OSError:
             policy_was_configured = True
         if not policy_was_configured and (sidecar_present or primary_policy_key_present):
-            # Upgrade existing installations: the primary key or a valid
-            # sidecar proves that this is not a first-time legacy migration.
+            # Upgrade existing installations: a persisted primary policy key
+            # or any existing sidecar proves this is not first-time migration.
             # Persist the marker before a later rollback can strip the key.
             try:
                 _ensure_search_sidecar_is_not_database(marker)
