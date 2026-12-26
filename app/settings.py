@@ -150,8 +150,9 @@ def read_settings() -> dict:
             raise HTTPException(500, "Settings file has an invalid format.")
         # Prefer the sidecar value so legacy app versions can rewrite the
         # general settings file without resetting the external-search policy.
+        primary_policy_key_present = primary_policy_persisted and "replacement_search_url" in data
         primary_policy = data.get("replacement_search_url")
-        primary_policy_valid = primary_policy_persisted and valid_search_url_template(primary_policy)
+        primary_policy_valid = primary_policy_key_present and valid_search_url_template(primary_policy)
         sidecar_unusable = False
         sidecar_missing = False
         sidecar_path = replacement_search_settings_path()
@@ -180,7 +181,7 @@ def read_settings() -> dict:
             policy_was_configured = False
         except OSError:
             policy_was_configured = True
-        if not policy_was_configured and (sidecar_present or "replacement_search_url" in data):
+        if not policy_was_configured and (sidecar_present or primary_policy_key_present):
             # Upgrade existing installations: the primary key or a valid
             # sidecar proves that this is not a first-time legacy migration.
             # Persist the marker before a later rollback can strip the key.
