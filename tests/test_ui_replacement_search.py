@@ -399,8 +399,8 @@ def test_active_dashboard_periodically_refreshes_shared_policy():
     node = shutil.which("node")
     if not node:
         pytest.fail("Node.js is required to exercise periodic policy refresh")
-    refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\\(\\)\\{.*?\\n\\}", source, re.S)
-    timer = re.search(r"const settingsPolicyRefreshTimer=setInterval\\(\\(\\)=>settingsRefreshReplacementSearchPolicy\\(\\),30000\\);", source)
+    refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
+    timer = re.search(r"const settingsPolicyRefreshTimer=setInterval\(\(\)=>settingsRefreshReplacementSearchPolicy\(\),30000\);", source)
     assert refresh and timer
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
