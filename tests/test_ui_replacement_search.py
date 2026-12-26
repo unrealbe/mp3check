@@ -392,3 +392,34 @@ console.log('ok');
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+def test_active_dashboard_periodically_refreshes_shared_policy():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise periodic policy refresh")
+    refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\\(\\)\\{.*?\\n\\}", source, re.S)
+    timer = re.search(r"const settingsPolicyRefreshTimer=setInterval\\(\\(\\)=>settingsRefreshReplacementSearchPolicy\\(\\),30000\\);", source)
+    assert refresh and timer
+    program = r"""
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
+let replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate;
+let callback=null,intervalMs=null,linkUpdates=0;
+const els={'settings-dialog':{open:false},'settings-replacement-search-url':{value:replacementSearchTemplate}};
+const $=id=>els[id];
+const settingsUpdateRenderedLinks=()=>linkUpdates++;
+const libRenderAlbumQueue=()=>{};
+const setInterval=(fn,ms)=>{callback=fn;intervalMs=ms;return 1};
+global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://new.example/search/{query}'})});
+"""
+    program += refresh.group(0) + "\\n" + timer.group(0) + r"""
+(async()=>{
+ if(intervalMs!==30000||typeof callback!=='function')throw new Error('periodic refresh timer was not registered');
+ await callback();
+ if(replacementSearchTemplate!=='https://new.example/search/{query}'||linkUpdates!==1)throw new Error('active dashboard did not adopt the shared policy');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
