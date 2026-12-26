@@ -325,6 +325,10 @@ async function settingsRefreshReplacementSearchPolicy(){
 }
 window.addEventListener('focus',()=>settingsRefreshReplacementSearchPolicy());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)return settingsRefreshReplacementSearchPolicy()});
+// Keep active dashboards in sync even when no scan is running and the tab
+// remains focused; the refresh is non-blocking and keeps the last good policy
+// if the settings endpoint is temporarily unavailable.
+const settingsPolicyRefreshTimer=setInterval(()=>settingsRefreshReplacementSearchPolicy(),30000);
 function replacementAlbumSearchLink(item){
  const values=replacementAlbumSearchValues(item);
  const url=values&&replacementSearchUrl(values);
