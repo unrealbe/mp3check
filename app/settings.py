@@ -86,6 +86,14 @@ def replacement_search_settings_path() -> Path:
     return path.with_name(f"{path.stem}.replacement-search.json")
 
 
+def replacement_search_policy_marker_path() -> Path:
+    # This marker records that a policy was explicitly persisted. If a
+    # rollback strips the primary key and the sidecar is later lost, fail
+    # closed instead of silently restoring the Monochrome default.
+    path = settings_path()
+    return path.with_name(f"{path.stem}.replacement-search-configured")
+
+
 def _write_json_atomic(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".mp3check-settings-", dir=str(path.parent))
@@ -145,6 +153,7 @@ def read_settings() -> dict:
         primary_policy = data.get("replacement_search_url")
         primary_policy_valid = primary_policy_persisted and valid_search_url_template(primary_policy)
         sidecar_unusable = False
+        sidecar_missing = False
         try:
             search_data = json.loads(replacement_search_settings_path().read_text(encoding="utf-8"))
             if isinstance(search_data, dict) and valid_search_url_template(search_data.get("replacement_search_url")):
@@ -152,10 +161,15 @@ def read_settings() -> dict:
             else:
                 sidecar_unusable = True
         except FileNotFoundError:
-            pass
+            sidecar_missing = True
         except (OSError, ValueError):
             sidecar_unusable = True
-        if sidecar_unusable:
+        marker = replacement_search_policy_marker_path()
+        try:
+            policy_was_configured = marker.exists()
+        except OSError:
+            policy_was_configured = True
+        if sidecar_unusable or (sidecar_missing and policy_was_configured):
             # Never silently re-enable outbound search when an existing policy
             # sidecar is damaged and no valid persisted policy can be recovered.
             data["replacement_search_url"] = primary_policy if primary_policy_valid else ""
@@ -193,17 +207,21 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
         "replacement_search_url": settings.get("replacement_search_url", _DEFAULTS["replacement_search_url"]),
     }
     sidecar = replacement_search_settings_path()
+    marker = replacement_search_policy_marker_path()
     if persist_search_policy:
-        if path.resolve() == sidecar.resolve():
-            raise HTTPException(500, "Settings and replacement-search sidecar must use different files.")
+        if path.resolve() == sidecar.resolve() or path.resolve() == marker.resolve() or sidecar.resolve() == marker.resolve():
+            raise HTTPException(500, "Settings, replacement-search sidecar, and policy marker must use different files.")
         _ensure_search_sidecar_is_not_database(sidecar)
+        _ensure_search_sidecar_is_not_database(marker)
     with _LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
         sidecar.parent.mkdir(parents=True, exist_ok=True)
         primary_existed = path.exists()
         sidecar_existed = persist_search_policy and sidecar.exists()
+        marker_existed = persist_search_policy and marker.exists()
         primary_backup = None
         sidecar_backup = None
+        marker_backup = None
 
         def make_backup(source: Path, prefix: str) -> Path:
             fd, backup_name = tempfile.mkstemp(prefix=prefix, dir=str(source.parent))
@@ -224,14 +242,17 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                 primary_backup = make_backup(path, ".mp3check-settings-backup-")
             if sidecar_existed:
                 sidecar_backup = make_backup(sidecar, ".mp3check-search-policy-backup-")
+            if marker_existed:
+                marker_backup = make_backup(marker, ".mp3check-search-policy-marker-backup-")
         except OSError:
-            for backup in (primary_backup, sidecar_backup):
+            for backup in (primary_backup, sidecar_backup, marker_backup):
                 if backup is not None:
                     backup.unlink(missing_ok=True)
             raise HTTPException(500, "Settings could not be safely backed up; check the persistent data volume.")
 
         try:
             if persist_search_policy:
+                _write_json_atomic(marker, {"configured": True})
                 _write_json_atomic(
                     sidecar,
                     {"replacement_search_url": payload["replacement_search_url"]},
@@ -253,6 +274,13 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                         sidecar.unlink(missing_ok=True)
                 except OSError:
                     pass
+                try:
+                    if marker_backup is not None and marker_backup.exists():
+                        os.replace(marker_backup, marker)
+                    elif not marker_existed:
+                        marker.unlink(missing_ok=True)
+                except OSError:
+                    pass
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
         except BaseException:
             # Also restore on cancellation/interruption exceptions. A process
@@ -272,9 +300,16 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                         sidecar.unlink(missing_ok=True)
                 except OSError:
                     pass
+                try:
+                    if marker_backup is not None and marker_backup.exists():
+                        os.replace(marker_backup, marker)
+                    elif not marker_existed:
+                        marker.unlink(missing_ok=True)
+                except OSError:
+                    pass
             raise
         finally:
-            for backup in (primary_backup, sidecar_backup):
+            for backup in (primary_backup, sidecar_backup, marker_backup):
                 if backup is not None:
                     try:
                         backup.unlink(missing_ok=True)
