@@ -166,7 +166,10 @@ def read_settings() -> dict:
             sidecar_unusable = True
         marker = replacement_search_policy_marker_path()
         try:
-            policy_was_configured = marker.exists()
+            marker.lstat()
+            policy_was_configured = True
+        except FileNotFoundError:
+            policy_was_configured = False
         except OSError:
             policy_was_configured = True
         if sidecar_unusable or (sidecar_missing and policy_was_configured):
