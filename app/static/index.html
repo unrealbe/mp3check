@@ -311,7 +311,7 @@ async function settingsRefreshReplacementSearchPolicy(){
  if(settingsLoadPending||settingsSavePending)return;
  const refreshVersion=++settingsPolicyGeneration;
  try{
-  const response=await fetch('/api/settings');if(!response.ok)return;
+  const response=await fetch('/api/settings',{cache:'no-store'});if(!response.ok)return;
   const settings=await response.json();if(refreshVersion!==settingsPolicyGeneration)return;
   const nextTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
   if(nextTemplate===replacementSearchTemplate)return;
