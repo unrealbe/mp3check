@@ -280,6 +280,33 @@ def test_replacement_search_sidecar_never_overwrites_library_database(monkeypatc
     assert not settings_file.exists()
 
 
+def test_existing_explicit_policy_is_migrated_to_marker_on_read(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app.settings import replacement_search_policy_marker_path, replacement_search_settings_path
+
+    # Simulate an installation upgraded from the pre-marker implementation.
+    settings_file.write_text(json.dumps({
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "",
+    }))
+    client = settings_client()
+    assert not replacement_search_policy_marker_path().exists()
+
+    response = client.get("/api/settings")
+    assert response.status_code == 200
+    assert response.json()["replacement_search_url"] == ""
+    assert replacement_search_policy_marker_path().exists()
+
+    # A subsequent legacy rollback can strip the primary key; the migrated
+    # marker still protects the user's explicit opt-out if the sidecar is lost.
+    settings_file.write_text(json.dumps({
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+    }))
+    replacement_search_settings_path().unlink(missing_ok=True)
+    assert client.get("/api/settings").json()["replacement_search_url"] == ""
+
+
 def test_lost_sidecar_after_rollback_fails_closed_when_policy_marker_exists(monkeypatch, tmp_path):
     settings_file = tmp_path / "settings.json"
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
