@@ -413,7 +413,7 @@ const libRenderAlbumQueue=()=>{};
 const setInterval=(fn,ms)=>{callback=fn;intervalMs=ms;return 1};
 global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://new.example/search/{query}'})});
 """
-    program += refresh.group(0) + "\\n" + timer.group(0) + r"""
+    program += refresh.group(0) + "\n" + timer.group(0) + r"""
 (async()=>{
  if(intervalMs!==30000||typeof callback!=='function')throw new Error('periodic refresh timer was not registered');
  await callback();
