@@ -1,0 +1,425 @@
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HTML = Path(__file__).resolve().parents[1] / "app" / "static" / "index.html"
+
+
+def _run_search_helpers():
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise replacement-search helpers")
+    source = HTML.read_text(encoding="utf-8")
+    match = re.search(
+        r"(function replacementSearchUrl\(values\)\{.*?function replacementAlbumSearchLink\(item\)\{.*?\n\})\nconst kHz=",
+        source,
+        re.S,
+    )
+    assert match, "Replacement search helpers must remain grouped and testable"
+    program = "const esc=s=>String(s??'').replace(/[&<>\"']/g,c=>c);\n"
+    program += "const window={addEventListener(){}};const document={addEventListener(){}};const setInterval=()=>0;\n"
+    program += "let replacementSearchTemplate=null;\n"
+    program += match.group(1)
+    program += """
+const cases = {
+  standardTrack: replacementTrackSearchValues('Artist/Album/01 - Track.mp3'),
+  discTrack: replacementTrackSearchValues('Music/Artist/Album/CD1/01 Track.mp3'),
+  dashDiscTrack: replacementTrackSearchValues('Artist/Album/CD-2/t.mp3'),
+  underscoredDiscTrack: replacementTrackSearchValues('Artist/Album/CD_2/t.mp3'),
+  dottedDiscTrack: replacementTrackSearchValues('Artist/Album/Disc.2/t.mp3'),
+  albumOnlyDiscTrack: replacementTrackSearchValues('Album/CD1/t.mp3'),
+  genreAlbumNamedCD1: replacementTrackSearchValues('Genre/Artist/CD1/t.mp3'),
+  genreDiscTrack: replacementTrackSearchValues('Genre/Artist/Album/CD1/t.mp3'),
+  genreDiscAlbum: replacementAlbumSearchValues({name:'CD1',path:'Genre/Artist/Album/CD1'}),
+  colonArtistTrack: replacementTrackSearchValues('A: Side/Album/t.mp3'),
+  backslashInPosixName: replacementTrackSearchValues('Artist/AC\\\\DC Live/t.mp3'),
+  discAlbum: replacementAlbumSearchValues({name:'CD1',path:'Music/Artist/Album/CD1'}),
+  legitimateDiscNamedAlbum: replacementTrackSearchValues('Artist/CD1/01 Track.mp3'),
+  legitimateDiscNamedAlbumCard: replacementAlbumSearchValues({name:'CD1',path:'Artist/CD1'}),
+  unsafeAbsolute: replacementTrackSearchValues('/music/Artist/Album/Track.mp3'),
+  unsafeTraversal: replacementTrackSearchValues('Artist/../Album/Track.mp3'),
+  unsafeWindowsAbsolute: replacementTrackSearchValues('C:\\\\Music\\\\Artist\\\\Album\\\\t.mp3'),
+  unsafeUnc: replacementTrackSearchValues('\\\\\\\\server\\\\share\\\\t.mp3')
+};
+replacementSearchTemplate='https://monochrome.tf/search?artist={artist}&album={album}&track={track}&query={query}';
+cases.encodedUrl=replacementSearchUrl(cases.discTrack);
+cases.specialUrl=replacementSearchUrl(replacementTrackSearchValues('Artist &?/Album #?/CD1/01 &?#.mp3'));
+cases.safeTrackLink=replacementTrackSearchLink({path:'Artist/Album/01 - Track.mp3'});
+cases.safeAlbumLink=replacementAlbumSearchLink({name:'Album',path:'Artist/Album'});
+cases.unsafeLink=replacementTrackSearchLink({path:'/music/Artist/Album/Track.mp3'});
+cases.unsafeTraversalTrackLink=replacementTrackSearchLink({path:'Artist/../Album/Track.mp3'});
+cases.unsafeAlbumLink=replacementAlbumSearchLink({name:'Track',path:'Artist/../Album'});
+replacementSearchTemplate='';
+cases.disabledUrl=replacementSearchUrl(cases.discTrack);
+console.log(JSON.stringify(cases));
+"""
+    result = subprocess.run(
+        [node, "-e", program], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, f"Node helper failed: {result.stderr}"
+    return json.loads(result.stdout)
+
+
+def test_track_search_uses_distinct_artist_album_and_track_values():
+    result = _run_search_helpers()
+    assert result["standardTrack"] == {
+        "artist": "Artist",
+        "album": "Album",
+        "track": "01 - Track",
+        "query": "Artist Album 01 - Track",
+    }
+
+
+def test_disc_subfolders_are_not_mistaken_for_artist_or_album():
+    result = _run_search_helpers()
+    assert result["discTrack"] == {
+        "artist": "Artist",
+        "album": "Album",
+        "track": "01 Track",
+        "query": "Artist Album 01 Track",
+    }
+    assert result["discAlbum"] == {
+        "artist": "Artist",
+        "album": "Album",
+        "track": "",
+        "query": "Artist Album",
+    }
+
+
+def test_absolute_or_traversal_paths_never_generate_search_terms_or_links():
+    result = _run_search_helpers()
+    assert result["unsafeAbsolute"] is None
+    assert result["unsafeTraversal"] is None
+    assert " hidden" in result["unsafeLink"]
+    assert " hidden" in result["unsafeTraversalTrackLink"]
+    assert result["unsafeAlbumLink"] == ""
+
+
+def test_disc_folder_heuristic_preserves_album_named_cd1():
+    result = _run_search_helpers()
+    assert result["legitimateDiscNamedAlbum"] == {
+        "artist": "Artist",
+        "album": "CD1",
+        "track": "01 Track",
+        "query": "Artist CD1 01 Track",
+    }
+    assert result["legitimateDiscNamedAlbumCard"] == {
+        "artist": "Artist",
+        "album": "CD1",
+        "track": "",
+        "query": "Artist CD1",
+    }
+
+
+def test_search_terms_encode_reserved_characters_and_empty_template_disables_search():
+    result = _run_search_helpers()
+    assert result["encodedUrl"] == (
+        "https://monochrome.tf/search?artist=Artist&album=Album"
+        "&track=01%20Track&query=Artist%20Album%2001%20Track"
+    )
+    for encoded in ("%26", "%3F", "%23"):
+        assert encoded in result["specialUrl"]
+    assert result["disabledUrl"] is None
+
+
+def test_safe_album_and_track_links_are_rendered_with_secure_attributes():
+    result = _run_search_helpers()
+    for key in ("safeTrackLink", "safeAlbumLink"):
+        link = result[key]
+        assert link.startswith('<a class="lib-replacement-search" href="https://monochrome.tf/')
+        assert 'target="_blank"' in link
+        assert 'rel="noopener noreferrer"' in link
+    assert "Artist%20Album%2001%20-%20Track" in result["safeTrackLink"]
+    assert "Artist%20Album" in result["safeAlbumLink"]
+
+
+def test_search_template_placeholders_cannot_control_provider_hostname():
+    from app.settings import valid_search_url_template
+
+    assert not valid_search_url_template("https://{artist}.example/search/{query}")
+    assert not valid_search_url_template("https://example.test:{track}/search/{query}")
+    assert valid_search_url_template("https://example.test/search/{artist}/{album}/{track}?q={query}")
+
+
+
+
+def test_disc_folder_names_and_ambiguous_path_examples():
+    result = _run_search_helpers()
+    assert result["dashDiscTrack"] == {
+        "artist": "Artist", "album": "Album", "track": "t",
+        "query": "Artist Album t",
+    }
+    assert result["underscoredDiscTrack"]["album"] == "Album"
+    assert result["dottedDiscTrack"]["album"] == "Album"
+    assert result["albumOnlyDiscTrack"] == {
+        "artist": "", "album": "Album", "track": "t", "query": "Album t",
+    }
+    assert result["genreAlbumNamedCD1"] == {
+        "artist": "Artist", "album": "CD1", "track": "t", "query": "Artist CD1 t",
+    }
+    assert result["genreDiscTrack"] == {
+        "artist": "Artist", "album": "Album", "track": "t", "query": "Artist Album t",
+    }
+    assert result["genreDiscAlbum"] == {
+        "artist": "Artist", "album": "Album", "track": "", "query": "Artist Album",
+    }
+    assert result["colonArtistTrack"] == {
+        "artist": "A: Side", "album": "Album", "track": "t", "query": "A: Side Album t",
+    }
+    assert result["backslashInPosixName"]["artist"] == "Artist"
+    assert result["backslashInPosixName"]["album"] == "AC\\DC Live"
+    assert result["unsafeWindowsAbsolute"] is None
+    assert result["unsafeUnc"] is None
+
+
+def test_settings_load_response_started_before_save_cannot_reenable_disabled_search():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise settings races; CI must install it")
+    load_match = re.search(r"async function settingsLoad\(\)\{.*?\n\}", source, re.S)
+    save_match = re.search(r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);", source, re.S)
+    refresh_match = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
+    updater_match = re.search(r"function settingsUpdateRenderedLinks\(\)\{.*?\n\}", source, re.S)
+    assert load_match and save_match and refresh_match and updater_match
+    program = r"""
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsSaveInFlight=null,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
+const trackLinks=[{dataset:{replacementTrackPath:'Artist/Album/Track.mp3'},href:'https://old.example/',hidden:false}];
+const document={querySelectorAll:selector=>selector==='[data-replacement-track-path]'?trackLinks:[]};
+const replacementTrackSearchValues=()=>({artist:'Artist',album:'Album',track:'Track',query:'Artist Album Track'});
+const replacementSearchUrl=()=>replacementSearchTemplate?'https://monochrome.tf/search/Artist%20Album%20Track':null;
+const els={};
+for(const id of ['settings-theme','settings-advanced','settings-workers','settings-replacement-search-url','settings-advanced-info','settings-save','settings-dialog']) els[id]={value:'',checked:false,hidden:false,disabled:false,open:true,close(){}};
+els['settings-replacement-search-url'].value='';
+const $=id=>els[id]||(els[id]={value:'',checked:false,hidden:false,disabled:false,open:false,close(){}});
+const pending=[];
+global.fetch=(url,opts={})=>new Promise(resolve=>pending.push({url,opts,resolve}));
+const settingsApplyTheme=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReviewQueue=false;
+"""
+    program += updater_match.group(0) + "\n";
+    program += load_match.group(0) + "\n";
+    program += refresh_match.group(0) + "\n";
+    program += "const runSave=async()=>{" + save_match.group(1) + "};\n";
+    program += r"""
+(async()=>{
+ const oldLoad=settingsLoad();
+ await Promise.resolve();
+ await settingsRefreshReplacementSearchPolicy();
+ if(pending.length!==1)throw new Error('startup policy refresh duplicated an in-flight settings load');
+ $('settings-replacement-search-url').value='http://example.test/search/{query}';
+ await runSave();
+ if(pending.length!==1)throw new Error('browser accepted a non-HTTPS provider URL');
+ $('settings-replacement-search-url').value='';
+ const saving=runSave();
+ await Promise.resolve();
+ if(pending.length!==2)throw new Error('expected initial GET and save PUT');
+ const reopenedSettings=settingsLoad();
+ await Promise.resolve();
+ if(pending.length!==2)throw new Error('Settings-open GET was not held behind the pending save');
+ pending[1].resolve({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1,replacement_search_url:''})});
+ await saving;
+ await Promise.resolve();
+ if(pending.length!==3)throw new Error('Settings-open GET did not resume after the save');
+ pending[2].resolve({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1,replacement_search_url:''})});
+ await reopenedSettings;
+ pending[0].resolve({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1,replacement_search_url:'https://monochrome.tf/search/{query}'})});
+ await oldLoad;
+ if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!==''||!trackLinks[0].hidden||trackLinks[0].href!=='#')throw new Error('stale GET or stale track link re-enabled search');
+ console.log('ok');
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_album_queue_shows_loading_until_album_request_completes():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise album queue rendering")
+    match = re.search(r"function libRenderAlbumQueue\(\)\{.*?\n\}", source, re.S)
+    assert match
+    program = r"""
+const els={'lib-album-list':{innerHTML:''},'lib-album-filter':{value:'all'},'lib-album-search':{value:''},'lib-album-sort':{value:'name'},'lib-album-visible-count':{textContent:''}};
+const $=id=>els[id];const libAlbumItems=[];let libAlbumsLoaded=false;
+const libFilterAlbumQueue=()=>[];const esc=s=>String(s??'');const replacementAlbumSearchLink=()=> '';
+"""
+    program += match.group(0) + r"""
+libRenderAlbumQueue();const before=els['lib-album-list'].innerHTML;
+libAlbumsLoaded=true;libRenderAlbumQueue();const after=els['lib-album-list'].innerHTML;
+if(!before.includes('Loading album candidates')||!after.includes('No albums currently'))throw new Error(JSON.stringify({before,after}));
+console.log('ok');
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_settings_open_does_not_reload_library_files():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise settings dialog behavior")
+    match = re.search(r"\$\('settings-open'\)\.addEventListener\('click',async\(\)=>\{.*?\n", source)
+    assert match
+    handler = match.group(0).split("addEventListener('click',", 1)[1].rsplit(");", 1)[0]
+    program = r"""
+let filesLoads=0,renderCalls=0,opened=false;
+const els={'settings-dialog':{showModal(){opened=true}}};
+const $=id=>els[id];const settingsLoad=async()=>{};const libRenderAlbumQueue=()=>renderCalls++;
+const libLoadFiles=async()=>{filesLoads++};const libIncludeReviewQueue=false;const libShowError=()=>{},toast=()=>{};
+"""
+    program += "const handler=" + handler + ";\nhandler().then(()=>{if(filesLoads!==0||renderCalls!==1||!opened)throw new Error('settings open caused a files reload');console.log('ok')}).catch(e=>{console.error(e);process.exit(1)});"
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_policy_refresh_runs_when_tab_returns_to_focus_or_visibility():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise focus refresh behavior")
+    refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
+    events = re.search(r"window\.addEventListener\('focus'.*?\nfunction replacementAlbumSearchLink", source, re.S)
+    assert refresh and events
+    event_code = events.group(0).split("function replacementAlbumSearchLink", 1)[0]
+    program = r"""
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,linkUpdates=0;
+const windowHandlers={},documentHandlers={};const window={addEventListener:(n,f)=>windowHandlers[n]=f};
+const document={hidden:false,addEventListener:(n,f)=>documentHandlers[n]=f};const setInterval=()=>0;
+const els={'settings-dialog':{open:false},'settings-replacement-search-url':{value:''}};const $=id=>els[id];
+const settingsUpdateRenderedLinks=()=>linkUpdates++;
+global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://new.example/search/{query}'})});
+"""
+    program += refresh.group(0) + "\n" + event_code + r"""
+(async()=>{
+ await windowHandlers.focus();
+ if(replacementSearchTemplate!=='https://new.example/search/{query}'||linkUpdates!==1)throw new Error('focus did not refresh policy');
+ global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://newer.example/search/{query}'})});
+ await documentHandlers.visibilitychange();
+ if(replacementSearchTemplate!=='https://newer.example/search/{query}'||linkUpdates!==2)throw new Error('visibility change did not refresh policy');
+ console.log('ok');
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_scan_polling_refreshes_shared_replacement_policy():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise scan polling behavior")
+    match = re.search(r"function libWatchScan\(\)\{.*?\n\}", source, re.S)
+    assert match
+    program = r"""
+let libScanTimer=null,refreshes=0,intervalCallback=null;
+const libStopWatch=()=>{};
+const setInterval=callback=>{intervalCallback=callback;return 1};
+const libRequest=async()=>({state:'running'});
+const libRenderScan=()=>{};
+const settingsRefreshReplacementSearchPolicy=async()=>{refreshes++};
+const libLoadOverview=async()=>{},libLoadAlbums=async()=>{},libLoadFolders=async()=>{},libLoadFiles=async()=>{},libShowError=()=>{};
+"""
+    program += match.group(0) + r"""
+(async()=>{
+ libWatchScan();
+ await intervalCallback();await intervalCallback();await intervalCallback();
+ if(refreshes!==1)throw new Error('scan polling did not refresh shared policy');
+ console.log('ok');
+})().catch(e=>{console.error(e);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+
+def test_library_refresh_and_scan_start_do_not_wait_for_policy_refresh():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise library refresh behavior")
+    refresh_match = re.search(r"async function libRefresh\(\)\{.*?\n\}", source, re.S)
+    start_match = re.search(r"async function libStartScan\(\)\{.*?\n\}", source, re.S)
+    assert refresh_match and start_match
+    program = r"""
+let libOffset=0,watchStarted=false;
+const pendingPolicy=new Promise(()=>{});
+const settingsRefreshReplacementSearchPolicy=()=>pendingPolicy;
+const libLoadOverview=async()=>{};
+const libLoadAlbums=async()=>{};
+const libLoadFolders=async()=>{};
+const libLoadFiles=async()=>{};
+const libLoadVerifiedTranscodes=async()=>{};
+const libShowError=error=>{throw error};
+const libRequest=async()=>({});
+const libWatchScan=()=>{watchStarted=true};
+const $=()=>({open:false});
+"""
+    program += refresh_match.group(0) + "\n" + start_match.group(0) + r"""
+(async()=>{
+ const refreshed=await Promise.race([
+  libRefresh().then(()=>true),
+  new Promise(resolve=>setTimeout(()=>resolve(false),50))
+ ]);
+ if(!refreshed)throw new Error('library refresh waited for an unresolved policy request');
+ await libStartScan();
+ if(!watchStarted)throw new Error('scan watcher did not start while policy request remained pending');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+
+def test_settings_validation_errors_display_pydantic_messages():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise browser validation messages")
+    match = re.search(r"function settingsErrorMessage\(data\)\{.*?\n", source)
+    assert match
+    program = match.group(0) + r"""
+const arrayMessage=settingsErrorMessage({detail:[{type:'value_error',loc:['body','replacement_search_url'],msg:'Replacement search URL must be HTTPS.'}]});
+const stringMessage=settingsErrorMessage({detail:'Provider rejected the URL'});
+const fallback=settingsErrorMessage({});
+if(arrayMessage!=='Replacement search URL must be HTTPS.'||stringMessage!=='Provider rejected the URL'||fallback!=='Could not save settings')throw new Error(JSON.stringify({arrayMessage,stringMessage,fallback}));
+console.log('ok');
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def test_active_dashboard_periodically_refreshes_shared_policy():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise periodic policy refresh")
+    refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
+    timer = re.search(r"const settingsPolicyRefreshTimer=setInterval\(\(\)=>settingsRefreshReplacementSearchPolicy\(\),30000\);", source)
+    assert refresh and timer
+    program = r"""
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
+let replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate;
+let callback=null,intervalMs=null,linkUpdates=0;
+const els={'settings-dialog':{open:false},'settings-replacement-search-url':{value:replacementSearchTemplate}};
+const $=id=>els[id];
+const settingsUpdateRenderedLinks=()=>linkUpdates++;
+const libRenderAlbumQueue=()=>{};
+const setInterval=(fn,ms)=>{callback=fn;intervalMs=ms;return 1};
+global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://new.example/search/{query}'})});
+"""
+    program += refresh.group(0) + "\n" + timer.group(0) + r"""
+(async()=>{
+ if(intervalMs!==30000||typeof callback!=='function')throw new Error('periodic refresh timer was not registered');
+ await callback();
+ if(replacementSearchTemplate!=='https://new.example/search/{query}'||linkUpdates!==1)throw new Error('active dashboard did not adopt the shared policy');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
