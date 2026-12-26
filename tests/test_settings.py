@@ -280,6 +280,53 @@ def test_replacement_search_sidecar_never_overwrites_library_database(monkeypatc
     assert not settings_file.exists()
 
 
+def test_lost_sidecar_after_rollback_fails_closed_when_policy_marker_exists(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    client = settings_client()
+
+    saved = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "",
+    })
+    assert saved.status_code == 200
+    from app.settings import replacement_search_policy_marker_path, replacement_search_settings_path
+
+    marker = replacement_search_policy_marker_path()
+    sidecar = replacement_search_settings_path()
+    assert marker.exists()
+    assert sidecar.exists()
+
+    # Simulate an older rollback version rewriting only legacy settings keys,
+    # followed by loss of the policy sidecar. The durable marker distinguishes
+    # this from a first-time legacy installation and prevents default re-enable.
+    settings_file.write_text(json.dumps({
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+    }))
+    sidecar.unlink()
+
+    response = client.get("/api/settings")
+    assert response.status_code == 200
+    assert response.json()["replacement_search_url"] == ""
+
+
+def test_lost_sidecar_uses_valid_primary_policy_when_marker_exists(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    client = settings_client()
+    custom_url = "https://clone.example/search/{query}"
+
+    saved = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": custom_url,
+    })
+    assert saved.status_code == 200
+    from app.settings import replacement_search_settings_path
+
+    replacement_search_settings_path().unlink()
+    assert client.get("/api/settings").json()["replacement_search_url"] == custom_url
+
+
 def test_damaged_sidecar_fails_closed_without_a_recoverable_policy(monkeypatch, tmp_path):
     settings_file = tmp_path / "settings.json"
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
