@@ -424,13 +424,15 @@ def test_failed_atomic_sidecar_replacement_preserves_disabled_legacy_policy(monk
         "theme": "system", "advanced_mode": False, "max_workers": 1,
     }))
     sidecar = settings_module.replacement_search_settings_path()
+    marker = settings_module.replacement_search_policy_marker_path()
     sidecar.write_text(json.dumps({"replacement_search_url": ""}))
     before = sidecar.read_bytes()
+    real_write = settings_module._write_json_atomic
 
     def fail_before_replace(path, payload):
         if path == sidecar:
             raise KeyboardInterrupt("simulated process interruption before atomic replace")
-        raise AssertionError("primary write must not run")
+        return real_write(path, payload)
 
     monkeypatch.setattr(settings_module, "_write_json_atomic", fail_before_replace)
     with pytest.raises(KeyboardInterrupt):
@@ -439,6 +441,7 @@ def test_failed_atomic_sidecar_replacement_preserves_disabled_legacy_policy(monk
             "replacement_search_url": "https://clone.example/search/{query}",
         })
     assert sidecar.read_bytes() == before
+    assert not marker.exists()
     assert settings_module.read_settings()["replacement_search_url"] == ""
 
 
