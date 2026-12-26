@@ -289,7 +289,7 @@ def test_policy_refresh_runs_when_tab_returns_to_focus_or_visibility():
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,linkUpdates=0;
 const windowHandlers={},documentHandlers={};const window={addEventListener:(n,f)=>windowHandlers[n]=f};
-const document={hidden:false,addEventListener:(n,f)=>documentHandlers[n]=f};
+const document={hidden:false,addEventListener:(n,f)=>documentHandlers[n]=f};const setInterval=()=>0;
 const els={'settings-dialog':{open:false},'settings-replacement-search-url':{value:''}};const $=id=>els[id];
 const settingsUpdateRenderedLinks=()=>linkUpdates++;
 global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://new.example/search/{query}'})});
