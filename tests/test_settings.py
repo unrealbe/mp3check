@@ -357,14 +357,21 @@ def test_lost_sidecar_uses_valid_primary_policy_when_marker_exists(monkeypatch, 
 def test_damaged_sidecar_fails_closed_without_a_recoverable_policy(monkeypatch, tmp_path):
     settings_file = tmp_path / "settings.json"
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
-    from app.settings import replacement_search_settings_path
+    from app.settings import replacement_search_policy_marker_path, replacement_search_settings_path
 
     sidecar = replacement_search_settings_path()
     sidecar.parent.mkdir(parents=True, exist_ok=True)
     sidecar.write_text("{ damaged")
-    response = settings_client().get("/api/settings")
+    client = settings_client()
+    response = client.get("/api/settings")
     assert response.status_code == 200
     assert response.json()["replacement_search_url"] == ""
+    assert replacement_search_policy_marker_path().exists()
+
+    # Even if the damaged sidecar disappears later, the migration marker
+    # prevents a fresh legacy default from re-enabling external search.
+    sidecar.unlink()
+    assert client.get("/api/settings").json()["replacement_search_url"] == ""
 
 
 def test_explicit_update_repairs_unreadable_sidecar_and_keeps_rollback_backup(monkeypatch, tmp_path):
