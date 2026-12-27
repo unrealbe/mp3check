@@ -104,14 +104,21 @@ def test_unknown_mode_partial_320_is_reassessed_from_saved_measurements(tmp_path
         valid_segment_ratio=4 / 6,
         cutoff_spread_hz=250,
         cutoff_stable=True,
+        coverage_unknown=False,
     )
+    # Model the sparse live payload: clean short decodes omit empty skipped-window
+    # and decoder metadata fields, but persist explicit known-clean coverage.
+    stored.pop("skipped_windows")
+    stored.pop("decoded_duration_seconds")
+    stored.pop("decode_stopped_at_seconds")
+    stored.pop("decode_interrupted")
     db = Database(path)
     db.save_result("/music/unknown-mode-320.mp3", 1000, 10, "old-version", stored, 15)
     db._conn.close()
 
     report = reassess_database(path)
 
-    assert report["assessment_revision"] == ASSESSMENT_REVISION == 4
+    assert report["assessment_revision"] == ASSESSMENT_REVISION == 5
     assert report["status_counts"] == {"likely_transcoded": 1}
     assert report["audio_files_read"] is False
     assert report["analyzer_revision_changed"] is False
