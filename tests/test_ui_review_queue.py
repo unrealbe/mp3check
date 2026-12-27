@@ -98,3 +98,25 @@ def test_track_review_preserves_pre_decision_queue_for_auto_advance():
     refresh_pos = handler.index("await libRefresh()")
     assert snapshot_pos < request_pos < refresh_pos
     assert "await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath,queueBefore)" in handler
+
+
+def test_album_bulk_review_uses_lightweight_parallel_refresh():
+    html = HTML.read_text(encoding="utf-8")
+    refresh = html.split("async function libRefreshAfterAlbumReview(){", 1)[1].split("\\n}", 1)[0]
+    assert "Promise.all([" in refresh
+    assert "libLoadOverview()" in refresh
+    assert "libLoadAlbums()" in refresh
+    assert "libLoadFolders()" in refresh
+    assert "libLoadFiles" not in refresh
+    handler = html.split("$('lib-album-list').addEventListener('click',async e=>{", 1)[1].split("$('lib-verified').addEventListener", 1)[0]
+    assert "await libRefreshAfterAlbumReview()" in handler
+    assert "await libRefresh()" not in handler
+
+
+def test_album_auto_advance_reuses_the_refreshed_queue():
+    html = HTML.read_text(encoding="utf-8")
+    advance = html.split("async function libAdvanceReviewQueue(", 1)[1].split("async function libPreviousReviewFolder", 1)[0]
+    assert "queueAlreadyRefreshed=false" in advance
+    assert "queueAlreadyRefreshed?libReviewQueue:" in advance
+    handler = html.split("$('lib-album-list').addEventListener('click',async e=>{", 1)[1].split("$('lib-verified').addEventListener", 1)[0]
+    assert "libAdvanceReviewQueue(false,path,queueBefore,true)" in handler
