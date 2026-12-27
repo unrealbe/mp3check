@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.analysis import assess_file
 
-ASSESSMENT_REVISION = 4
+ASSESSMENT_REVISION = 5
 LOSSLESS_CODECS = {"flac", "alac", "ape", "wavpack", "wv", "tta", "tak", "wav"}
 MEASUREMENT_KEYS = {
     "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
@@ -90,6 +90,8 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
         return None
     if "decode_interrupted" in stored and not isinstance(stored["decode_interrupted"], bool):
         return None
+    if "coverage_unknown" in stored and not isinstance(stored["coverage_unknown"], bool):
+        return None
     for key, minimum in (("cutoff_hz", 0), ("cutoff_spread_hz", 0)):
         value = stored[key]
         if value is not None and (
@@ -144,12 +146,14 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
     # coverage is unknown; it is not evidence of an actual decoder error.
     # Keep this separate so the assessor can withhold full-coverage
     # compatibility verdicts without displaying a false decode warning.
-    if "skipped_windows" not in stored and not all(
+    if "coverage_unknown" not in stored and "skipped_windows" not in stored and not all(
         key in stored for key in (
             "decoded_duration_seconds", "decode_stopped_at_seconds",
             "decode_interrupted",
         )
     ):
+        # Legacy sparse records remain conservative. New live results persist
+        # this flag explicitly, including the known-clean (False) case.
         measurements["coverage_unknown"] = True
     return info, measurements
 
