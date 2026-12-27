@@ -641,6 +641,12 @@ def test_replacement_search_url_trailing_whitespace_is_normalized(monkeypatch, t
     }))
     assert client.get("/api/settings").json()["replacement_search_url"] == expected
 
+    primary = json.loads(settings_module.settings_path().read_text())
+    primary["replacement_search_url"] = expected + "   "
+    settings_module.settings_path().write_text(json.dumps(primary))
+    settings_module.replacement_search_settings_path().unlink()
+    assert client.get("/api/settings").json()["replacement_search_url"] == expected
+
 
 def test_failed_settings_restore_retains_backup_for_recovery(monkeypatch, tmp_path):
     from app import settings as settings_module
