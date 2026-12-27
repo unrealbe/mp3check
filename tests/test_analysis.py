@@ -742,6 +742,32 @@ def test_unknown_mode_320_with_high_confidence_profile_at_or_below_192_is_likely
         assert "not a recovered source bitrate" in result["explanation"]
 
 
+def test_unknown_mode_320_stable_profile_requires_complete_known_coverage():
+    for changes in (
+        {"coverage_unknown": True},
+        {"skipped_windows": [{"start_seconds": 20.0, "end_seconds": 40.0}]},
+        {"decode_interrupted": True},
+        {"decode_stopped_at_seconds": 80.0},
+        {"coverage_unknown": None},
+    ):
+        measurements = _mp3_measurements(18_750)
+        measurements.update({
+            "cutoff_stable": True,
+            "valid_segment_count": 6,
+            "total_segment_count": 6,
+            "valid_segment_ratio": 1.0,
+            "cutoff_spread_hz": 24,
+            **changes,
+        })
+        if changes.get("coverage_unknown") is None:
+            measurements.pop("coverage_unknown")
+        result = assess_file(
+            {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+            measurements,
+        )
+        assert result["status"] == "inconclusive"
+
+
 def test_unknown_mode_320_short_track_does_not_bypass_high_confidence_guard():
     measurements = _mp3_measurements(16_700)
     measurements.update({
