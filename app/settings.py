@@ -394,12 +394,14 @@ def make_router() -> APIRouter:
         # stored provider instead of silently resetting a user choice.
         with _LOCK:
             update = body.dict(exclude_unset=True)
+            policy_recovery_required = False
             try:
                 settings = read_settings()
             except HTTPException:
                 # A complete PUT is also the recovery path for malformed or
                 # unreadable legacy settings.json files. Never infer an enabled
                 # provider from a corrupt primary file.
+                policy_recovery_required = True
                 settings = dict(_DEFAULTS)
                 settings["replacement_search_url"] = ""
                 try:
@@ -411,7 +413,7 @@ def make_router() -> APIRouter:
             settings.update(update)
             return write_settings(
                 settings,
-                persist_search_policy="replacement_search_url" in update,
+                persist_search_policy=("replacement_search_url" in update or policy_recovery_required),
             )
 
     return router
