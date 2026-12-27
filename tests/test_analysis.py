@@ -79,6 +79,7 @@ def _mp3_measurements(cutoff=16_700):
         "total_segment_count": 6,
         "valid_segment_ratio": 1.0,
         "cutoff_spread_hz": 0,
+        "coverage_unknown": False,
     }
 
 
@@ -681,6 +682,22 @@ def test_unknown_mode_320_coherent_partial_profile_review_thresholds(
     if expected == "likely_transcoded":
         assert result["spectral_profile_kbps"] == 192
         assert any(f["key"] == "strong_spectral_profile_mismatch" for f in result["findings"])
+
+def test_unknown_mode_320_partial_profile_requires_explicit_known_coverage():
+    measurements = _mp3_measurements(18_750)
+    measurements.pop("coverage_unknown")
+    measurements.update({
+        "valid_segment_count": 4,
+        "total_segment_count": 6,
+        "valid_segment_ratio": 4 / 6,
+        "cutoff_spread_hz": 250,
+    })
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == "inconclusive"
+
 
 
 def test_unknown_mode_320_partial_profile_rejects_unknown_coverage_and_decode_errors():
