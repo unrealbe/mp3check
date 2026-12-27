@@ -29,6 +29,14 @@ def _candidate_rows(connection: sqlite3.Connection, version: str):
         LEFT JOIN reviews AS r
           ON r.path=f.path AND r.size=f.size AND r.mtime_ns=f.mtime_ns
         WHERE f.status='likely_transcoded'
+          AND coalesce(f.compatibility_override,0)=0
+          AND lower(coalesce(f.codec,'')) NOT IN
+              ('flac','alac','ape','wavpack','wv','tta','wav')
+          AND lower(coalesce(f.codec,'')) NOT LIKE 'pcm_%'
+          AND NOT (
+              lower(coalesce(f.codec,''))='mp3'
+              AND f.vbr IS NOT NULL AND coalesce(f.vbr,0) != 0
+          )
           AND f.analyzer_version=?
           AND f.analyzer_revision=?
           AND r.path IS NULL
@@ -120,6 +128,14 @@ def migrate_database(db_path: str | Path, apply: bool = False) -> dict:
                     FROM files AS f
                     WHERE f.id=? AND f.path=? AND f.size=? AND f.mtime_ns=?
                       AND f.status='likely_transcoded'
+                      AND coalesce(f.compatibility_override,0)=0
+                      AND lower(coalesce(f.codec,'')) NOT IN
+                          ('flac','alac','ape','wavpack','wv','tta','wav')
+                      AND lower(coalesce(f.codec,'')) NOT LIKE 'pcm_%'
+                      AND NOT (
+                          lower(coalesce(f.codec,''))='mp3'
+                          AND f.vbr IS NOT NULL AND coalesce(f.vbr,0) != 0
+                      )
                       AND f.analyzer_version=? AND f.analyzer_revision=?
                       AND NOT EXISTS (
                           SELECT 1 FROM reviews r
