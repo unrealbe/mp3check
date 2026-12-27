@@ -90,4 +90,5 @@ def test_album_queue_uses_analyzer_status_for_replacement_candidates():
 def test_album_list_and_auto_advance_use_summary_only_album_api():
     source = HTML.read_text(encoding="utf-8")
     assert "const d=await libRequest('/api/library/albums?summary_only=true')" in source
-    assert "const before=(oldQueue||[]).slice(),d=await libRequest('/api/library/albums?summary_only=true')" in source
+    assert "const before=(oldQueue||[]).slice(),queue=queueAlreadyRefreshed?libReviewQueue:((await libRequest('/api/library/albums?summary_only=true')).items||[])" in source
+    assert "if(!queueAlreadyRefreshed)libReviewQueue=queue" in source
