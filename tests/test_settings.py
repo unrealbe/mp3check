@@ -734,7 +734,7 @@ def test_settings_backup_copy_fallback_keeps_backup_private(monkeypatch, tmp_pat
         raise OSError("hard links are unavailable")
 
     def verify_private_destination(source, destination, *args, **kwargs):
-        mode = stat.S_IMODE(os.fstat(destination.fileno()).st_mode)
+        mode = stat.S_IMODE(settings_module.os.fstat(destination.fileno()).st_mode)
         observed_modes.append(mode)
         assert mode == 0o600
         return original_copyfileobj(source, destination, *args, **kwargs)
