@@ -102,7 +102,7 @@ def test_track_review_preserves_pre_decision_queue_for_auto_advance():
 
 def test_album_bulk_review_uses_lightweight_parallel_refresh():
     html = HTML.read_text(encoding="utf-8")
-    refresh = html.split("async function libRefreshAfterAlbumReview(){", 1)[1].split("\\n}", 1)[0]
+    refresh = html.split("async function libRefreshAfterAlbumReview(){", 1)[1].split("\n}", 1)[0]
     assert "Promise.all([" in refresh
     assert "libLoadOverview()" in refresh
     assert "libLoadAlbums()" in refresh
