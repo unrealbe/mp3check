@@ -702,7 +702,7 @@ def test_settings_backup_chains_hardlink_and_copy_errors(monkeypatch, tmp_path):
         raise PermissionError("copy failure")
 
     monkeypatch.setattr(settings_module.os, "link", fail_link)
-    monkeypatch.setattr(settings_module.shutil, "copyfile", fail_copy)
+    monkeypatch.setattr(settings_module.shutil, "copyfileobj", fail_copy)
 
     with pytest.raises(HTTPException) as raised:
         settings_module.write_settings({
@@ -727,20 +727,20 @@ def test_settings_backup_copy_fallback_keeps_backup_private(monkeypatch, tmp_pat
         "theme": "dark", "advanced_mode": False, "max_workers": 1,
         "replacement_search_url": "https://old.example/search/{query}",
     })
-    original_copyfile = settings_module.shutil.copyfile
+    original_copyfileobj = settings_module.shutil.copyfileobj
     observed_modes = []
 
     def unsupported_hardlink(source, destination):
         raise OSError("hard links are unavailable")
 
     def verify_private_destination(source, destination, *args, **kwargs):
-        mode = stat.S_IMODE(Path(destination).stat().st_mode)
+        mode = stat.S_IMODE(os.fstat(destination.fileno()).st_mode)
         observed_modes.append(mode)
         assert mode == 0o600
-        return original_copyfile(source, destination, *args, **kwargs)
+        return original_copyfileobj(source, destination, *args, **kwargs)
 
     monkeypatch.setattr(settings_module.os, "link", unsupported_hardlink)
-    monkeypatch.setattr(settings_module.shutil, "copyfile", verify_private_destination)
+    monkeypatch.setattr(settings_module.shutil, "copyfileobj", verify_private_destination)
     settings_module.write_settings({
         "theme": "light", "advanced_mode": True, "max_workers": 2,
         "replacement_search_url": "https://new.example/search/{query}",
@@ -771,12 +771,12 @@ def test_settings_backup_fails_safely_when_hardlink_and_copy_are_unavailable(mon
     original_copyfile = settings_module.shutil.copyfile
 
     def unreadable_primary_copy(source, destination, *args, **kwargs):
-        if Path(source) == settings_file:
+        if Path(source.name) == settings_file:
             raise PermissionError("simulated unreadable root-owned settings file")
         return original_copyfile(source, destination, *args, **kwargs)
 
     monkeypatch.setattr(settings_module.os, "link", unsupported_hardlink)
-    monkeypatch.setattr(settings_module.shutil, "copyfile", unreadable_primary_copy)
+    monkeypatch.setattr(settings_module.shutil, "copyfileobj", unreadable_primary_copy)
     updated = client.put("/api/settings", json={
         "theme": "light", "advanced_mode": True, "max_workers": 2,
         "replacement_search_url": "https://new.example/search/{query}",
