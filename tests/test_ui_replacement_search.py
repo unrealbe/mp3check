@@ -600,7 +600,7 @@ def test_policy_refresh_timeout_covers_stalled_response_body_and_releases_lock()
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
 let settingsPolicyRefreshInFlight=null,replacementSearchTemplate='https://old.example/search/{query}';
-let settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,abortCount=0;
+let settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,abortCount=0,bodyStarted=false;
 const input={value:replacementSearchTemplate},dialog={open:false};
 const $=id=>id==='settings-dialog'?dialog:input;
 const settingsUpdateRenderedLinks=()=>{};
@@ -611,21 +611,31 @@ global.AbortController=class {
 global.fetch=async(url,options)=>{
  fetchCount++;
  if(!options.signal)throw new Error('AbortSignal was not passed to fetch');
- return {ok:true,json:()=>new Promise(()=>{})}; // Headers arrive; body never completes.
+ return {ok:true,json:()=>{bodyStarted=true;return new Promise(()=>{})}}; // Headers arrive; body never completes.
 };
 const nativeSetTimeout=global.setTimeout.bind(global);
-const nativeClearTimeout=global.clearTimeout.bind(global);
-const setTimeout=(callback,delay)=>nativeSetTimeout(callback,0);
-const clearTimeout=id=>nativeClearTimeout(id);
+let nextTimerId=1;
+const pendingTimers=new Map();
+const setTimeout=(callback,delay)=>{const id=nextTimerId++;pendingTimers.set(id,callback);return id};
+const clearTimeout=id=>pendingTimers.delete(id);
 """
     program += refresh.group(0) + r"""
-(async()=>{
- await settingsRefreshReplacementSearchPolicy();
- if(fetchCount!==1||abortCount!==1)throw new Error(JSON.stringify({fetchCount,abortCount}));
+async function runStalledBodyTimeout(expectedFetchCount){
+ const pending=settingsRefreshReplacementSearchPolicy();
+ await new Promise(resolve=>nativeSetTimeout(resolve,0));
+ if(!bodyStarted)throw new Error('timeout fired before response.json() started');
+ const timer=pendingTimers.entries().next().value;
+ if(!timer)throw new Error('refresh timeout was not scheduled');
+ pendingTimers.delete(timer[0]);
+ timer[1]();
+ await pending;
+ if(fetchCount!==expectedFetchCount||abortCount!==expectedFetchCount)throw new Error(JSON.stringify({fetchCount,abortCount}));
  if(settingsPolicyRefreshInFlight!==null)throw new Error('timed-out body kept the in-flight lock');
- await settingsRefreshReplacementSearchPolicy();
- if(fetchCount!==2||abortCount!==2)throw new Error('a later refresh did not start after the stalled-body timeout');
- if(settingsPolicyRefreshInFlight!==null)throw new Error('second timeout kept the in-flight lock');
+ bodyStarted=false;
+}
+(async()=>{
+ await runStalledBodyTimeout(1);
+ await runStalledBodyTimeout(2);
  console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1)});
 """
