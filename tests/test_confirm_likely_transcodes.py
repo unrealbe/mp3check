@@ -10,7 +10,8 @@ def _database(path: Path):
         """
         CREATE TABLE files(
             id INTEGER PRIMARY KEY, path TEXT UNIQUE, size INTEGER, mtime_ns INTEGER,
-            status TEXT, analyzer_version TEXT, analyzer_revision INTEGER
+            status TEXT, analyzer_version TEXT, analyzer_revision INTEGER,
+            codec TEXT, vbr INTEGER, compatibility_override INTEGER
         );
         CREATE TABLE reviews(
             path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
