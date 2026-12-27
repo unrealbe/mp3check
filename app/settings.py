@@ -266,9 +266,10 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                     # does not expose source permissions during the copy.
                     try:
                         fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                        os.close(fd)
-                        shutil.copyfile(source, backup)
-                        os.chmod(backup, 0o600)
+                        with os.fdopen(fd, "wb") as destination_stream, source.open("rb") as source_stream:
+                            shutil.copyfileobj(source_stream, destination_stream)
+                            destination_stream.flush()
+                            os.fsync(destination_stream.fileno())
                     except OSError as copy_error:
                         raise copy_error from link_error
                 return backup
