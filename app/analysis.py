@@ -500,6 +500,10 @@ def _assess_file(info: dict, measurements: dict) -> dict:
                     and cutoff < HIGH_BITRATE_BOUNDARY_HZ - HIGH_BITRATE_BOUNDARY_MARGIN_HZ
                     and int(measurements.get("valid_segment_count") or 0) >= MIN_VALID_SEGMENTS
                     and int(measurements.get("total_segment_count") or 0) >= MIN_VALID_SEGMENTS
+                    and measurements.get("coverage_unknown") is False
+                    and not measurements.get("skipped_windows")
+                    and not measurements.get("decode_interrupted", False)
+                    and measurements.get("decode_stopped_at_seconds") is None
                 )
                 findings.append({
                     "key": "unknown_mode_spectral_profile",
