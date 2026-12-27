@@ -316,9 +316,12 @@ async function settingsRefreshReplacementSearchPolicy(){
   const nextTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
   if(nextTemplate===replacementSearchTemplate)return;
   replacementSearchTemplate=nextTemplate;
-  if(!$('settings-dialog').open){
+  const searchInput=$('settings-replacement-search-url');
+  // If the dialog is open, refresh its baseline only while the user has not
+  // edited the field. Preserve an in-progress edit so Save remains intentional.
+  if(!$('settings-dialog').open||searchInput.value===settingsLoadedSearchTemplate){
    settingsLoadedSearchTemplate=nextTemplate;
-   $('settings-replacement-search-url').value=nextTemplate;
+   searchInput.value=nextTemplate;
   }
   settingsUpdateRenderedLinks();
  }catch(_){/* Keep the last known policy if a refresh is temporarily unavailable. */}
