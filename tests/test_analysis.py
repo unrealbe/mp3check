@@ -681,6 +681,7 @@ def test_unknown_mode_320_coherent_partial_profile_review_thresholds(
     assert result["estimated_kbps"] is None
     if expected == "likely_transcoded":
         assert result["spectral_profile_kbps"] == 192
+        assert result["bulk_confirmation_eligible"] is False
         assert any(f["key"] == "strong_spectral_profile_mismatch" for f in result["findings"])
 
 def test_unknown_mode_320_partial_profile_requires_explicit_known_coverage():
