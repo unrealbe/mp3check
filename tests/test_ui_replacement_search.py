@@ -557,10 +557,10 @@ def test_legacy_backend_save_response_without_policy_stays_fail_closed():
     assert save_match
     program = r"""
 let settingsPolicyGeneration=0,settingsSavePending=false,settingsSaveInFlight=null;
-let replacementSearchTemplate='',settingsLoadedSearchTemplate='';
+let replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate;
 const elements={
  'settings-theme':{value:'dark'},'settings-advanced':{checked:false},
- 'settings-workers':{value:'1'},'settings-replacement-search-url':{value:''},
+ 'settings-workers':{value:'1'},'settings-replacement-search-url':{value:replacementSearchTemplate},
  'settings-save':{disabled:false},'settings-advanced-info':{hidden:false},
  'settings-dialog':{close(){}}
 };
@@ -613,8 +613,10 @@ global.fetch=async(url,options)=>{
  if(!options.signal)throw new Error('AbortSignal was not passed to fetch');
  return {ok:true,json:()=>new Promise(()=>{})}; // Headers arrive; body never completes.
 };
-const setTimeout=callback=>{callback();return 1};
-const clearTimeout=()=>{};
+const nativeSetTimeout=global.setTimeout.bind(global);
+const nativeClearTimeout=global.clearTimeout.bind(global);
+const setTimeout=(callback,delay)=>nativeSetTimeout(callback,0);
+const clearTimeout=id=>nativeClearTimeout(id);
 """
     program += refresh.group(0) + r"""
 (async()=>{
