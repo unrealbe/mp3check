@@ -502,6 +502,13 @@ const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{};
 
  replacementSearchTemplate='https://monochrome.tf/search/{query}';
  settingsLoadedSearchTemplate=replacementSearchTemplate;
+ $('settings-replacement-search-url').value=replacementSearchTemplate;
+ global.fetch=async()=>({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1})});
+ await settingsRefreshReplacementSearchPolicy();
+ if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!=='')throw new Error('legacy background refresh re-enabled external search');
+
+ replacementSearchTemplate='https://monochrome.tf/search/{query}';
+ settingsLoadedSearchTemplate=replacementSearchTemplate;
  let resolveFetch,fetchCount=0;
  global.fetch=()=>{fetchCount++;return new Promise(resolve=>{resolveFetch=resolve})};
  const first=settingsRefreshReplacementSearchPolicy();
@@ -511,6 +518,15 @@ const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{};
  resolveFetch({ok:true,json:async()=>({replacement_search_url:'https://new.example/search/{query}'})});
  await Promise.all([first,second]);
  if(replacementSearchTemplate!=='https://new.example/search/{query}')throw new Error('shared refresh result was not applied');
+
+ const nativeSetTimeout=global.setTimeout,nativeClearTimeout=global.clearTimeout;
+ global.setTimeout=callback=>{callback();return 1};
+ global.clearTimeout=()=>{};
+ global.fetch=()=>new Promise(()=>{});
+ await settingsRefreshReplacementSearchPolicy();
+ if(settingsPolicyRefreshInFlight!==null)throw new Error('timed-out refresh kept the in-flight lock');
+ global.setTimeout=nativeSetTimeout;
+ global.clearTimeout=nativeClearTimeout;
  console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1)});
 """
