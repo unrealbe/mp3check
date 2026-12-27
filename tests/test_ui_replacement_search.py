@@ -234,6 +234,7 @@ const settingsApplyTheme=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
 
 
 def test_album_queue_shows_loading_until_album_request_completes():
@@ -256,6 +257,7 @@ console.log('ok');
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
 
 
 def test_settings_open_does_not_reload_library_files():
@@ -275,6 +277,7 @@ const libLoadFiles=async()=>{filesLoads++};const libIncludeReviewQueue=false;con
     program += "const handler=" + handler + ";\nhandler().then(()=>{if(filesLoads!==0||renderCalls!==1||!opened)throw new Error('settings open caused a files reload');console.log('ok')}).catch(e=>{console.error(e);process.exit(1)});"
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
 
 
 def test_policy_refresh_runs_when_tab_returns_to_focus_or_visibility():
@@ -306,6 +309,7 @@ global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
 
 
 def test_scan_polling_refreshes_shared_replacement_policy():
@@ -334,6 +338,7 @@ const libLoadOverview=async()=>{},libLoadAlbums=async()=>{},libLoadFolders=async
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
 
 
 
@@ -373,6 +378,7 @@ const $=()=>({open:false});
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
     assert "ok" in result.stdout, "Node test exited without reaching its completion assertion"
 
 
@@ -393,6 +399,7 @@ console.log('ok');
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
 
 
 def test_active_dashboard_periodically_refreshes_shared_policy():
@@ -424,6 +431,7 @@ global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
 
 
 
@@ -476,6 +484,7 @@ global.fetch=async(url,options)=>{requestOptions=options;return {ok:true,json:as
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
 
 
 def test_legacy_backend_missing_policy_fails_closed_and_refreshes_are_deduplicated():
@@ -532,4 +541,5 @@ const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{};
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
     assert "ok" in result.stdout, "Node test exited without reaching its completion assertion"
