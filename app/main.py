@@ -631,6 +631,12 @@ def _analyze_core(path):
     windows = decoded.windows
     S = stft_db(decoded.samples)
     measurements = analyze_segments(S, info["sample_rate"], HOP, N_FFT)
+    # Persist explicit coverage knowledge so stored-measurement reassessment can
+    # distinguish a clean decode from legacy rows with missing decoder metadata.
+    measurements["coverage_unknown"] = bool(
+        decoded.skipped_windows or decoded.decode_interrupted
+        or decoded.stopped_at_seconds is not None
+    )
     if decoded.decoded_seconds is not None:
         measurements["decoded_duration_seconds"] = round(decoded.decoded_seconds, 1)
     if decoded.stopped_at_seconds is not None:
