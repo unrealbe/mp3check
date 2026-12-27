@@ -247,7 +247,7 @@ $('settings-save').addEventListener('click',async()=>{
   if(requestVersion!==settingsPolicyGeneration)return;
   settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;
   ++settingsPolicyGeneration;
-  replacementSearchTemplate=data.replacement_search_url??'https://monochrome.tf/search/{query}';
+  replacementSearchTemplate=data.replacement_search_url??'';
   settingsLoadedSearchTemplate=replacementSearchTemplate;
   $('settings-replacement-search-url').value=replacementSearchTemplate;
   settingsUpdateRenderedLinks();libRenderAlbumQueue();
@@ -313,13 +313,22 @@ async function settingsRefreshReplacementSearchPolicy(){
  const refreshVersion=++settingsPolicyGeneration;
  const refreshPromise=(async()=>{
   let timeoutId=null;
+  const controller=new AbortController();
   try{
-   const response=await Promise.race([
-    fetch('/api/settings',{cache:'no-store'}),
-    new Promise((_,reject)=>{timeoutId=setTimeout(()=>reject(new Error('Replacement-search policy refresh timed out')),10000)})
+   const settings=await Promise.race([
+    (async()=>{
+     const response=await fetch('/api/settings',{cache:'no-store',signal:controller.signal});
+     if(!response.ok)return null;
+     return await response.json();
+    })(),
+    new Promise((_,reject)=>{
+     timeoutId=setTimeout(()=>{
+      controller.abort();
+      reject(new Error('Replacement-search policy refresh timed out'));
+     },10000);
+    })
    ]);
-   if(!response.ok)return;
-   const settings=await response.json();if(refreshVersion!==settingsPolicyGeneration)return;
+   if(!settings||refreshVersion!==settingsPolicyGeneration)return;
    // Missing fields indicate an older backend: fail closed rather than
    // silently restoring an enabled external provider after a downgrade.
    const nextTemplate=settings.replacement_search_url??'';
