@@ -574,3 +574,89 @@ def test_unreadable_primary_settings_can_be_replaced_safely(monkeypatch, tmp_pat
     saved_settings = json.loads(settings_file.read_bytes())
     assert saved_settings["theme"] == "light"
     assert saved_settings["replacement_search_url"] == "https://repaired.example/search/{query}"
+
+
+
+def test_fresh_install_legacy_settings_put_does_not_mark_default_policy_configured(monkeypatch, tmp_path):
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    from app.settings import replacement_search_policy_marker_path, replacement_search_settings_path
+
+    client = settings_client()
+    assert client.get("/api/settings").json()["replacement_search_url"] == "https://monochrome.tf/search/{query}"
+
+    # An older tab can save unrelated preferences without explicitly saving
+    # the default replacement-search policy.
+    response = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": True, "max_workers": 2,
+    })
+    assert response.status_code == 200
+    assert response.json()["replacement_search_url"] == "https://monochrome.tf/search/{query}"
+    assert "replacement_search_url" not in json.loads(settings_file.read_text())
+    assert not replacement_search_policy_marker_path().exists()
+    assert not replacement_search_settings_path().exists()
+    assert client.get("/api/settings").json()["replacement_search_url"] == "https://monochrome.tf/search/{query}"
+
+
+def test_settings_backup_falls_back_when_filesystem_does_not_support_hardlinks(monkeypatch, tmp_path):
+    import errno
+    from app import settings as settings_module
+
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    client = settings_client()
+    initial = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://old.example/search/{query}",
+    })
+    assert initial.status_code == 200
+
+    def unsupported_hardlink(source, destination):
+        raise OSError(errno.EOPNOTSUPP, "hard links are not supported")
+
+    monkeypatch.setattr(settings_module.os, "link", unsupported_hardlink)
+    updated = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": "https://new.example/search/{query}",
+    })
+    assert updated.status_code == 200
+    assert client.get("/api/settings").json()["replacement_search_url"] == "https://new.example/search/{query}"
+
+
+def test_failed_settings_restore_retains_backup_for_recovery(monkeypatch, tmp_path):
+    from app import settings as settings_module
+
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    client = settings_client()
+    original = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": "https://old.example/search/{query}",
+    })
+    assert original.status_code == 200
+    original_primary = settings_file.read_bytes()
+
+    real_write = settings_module._write_json_atomic
+    real_replace = settings_module.os.replace
+
+    def fail_primary_write(path, payload):
+        if path == settings_file:
+            raise OSError("simulated primary write failure")
+        return real_write(path, payload)
+
+    def fail_primary_restore(source, destination):
+        if Path(source).name.startswith(".mp3check-settings-backup-") and destination == settings_file:
+            raise OSError("simulated restore failure")
+        return real_replace(source, destination)
+
+    monkeypatch.setattr(settings_module, "_write_json_atomic", fail_primary_write)
+    monkeypatch.setattr(settings_module.os, "replace", fail_primary_restore)
+    response = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://new.example/search/{query}",
+    })
+    assert response.status_code == 500
+
+    retained = list(tmp_path.glob(".mp3check-settings-backup-*"))
+    assert retained, "failed restore must leave a recovery backup on disk"
+    assert any(backup.read_bytes() == original_primary for backup in retained)
