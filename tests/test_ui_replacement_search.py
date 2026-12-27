@@ -543,3 +543,90 @@ const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{};
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == 'ok', 'Node test exited without completing its assertions'
     assert "ok" in result.stdout, "Node test exited without reaching its completion assertion"
+
+
+def test_legacy_backend_save_response_without_policy_stays_fail_closed():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise legacy policy save behavior")
+    save_match = re.search(
+        r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);",
+        source, re.S,
+    )
+    assert save_match
+    program = r"""
+let settingsPolicyGeneration=0,settingsSavePending=false,settingsSaveInFlight=null;
+let replacementSearchTemplate='',settingsLoadedSearchTemplate='';
+const elements={
+ 'settings-theme':{value:'dark'},'settings-advanced':{checked:false},
+ 'settings-workers':{value:'1'},'settings-replacement-search-url':{value:''},
+ 'settings-save':{disabled:false},'settings-advanced-info':{hidden:false},
+ 'settings-dialog':{close(){}}
+};
+const $=id=>elements[id];
+let sentBody=null;
+global.fetch=async(url,options)=>{
+ sentBody=JSON.parse(options.body);
+ return {ok:true,json:async()=>({theme:'dark',advanced_mode:false,max_workers:1})};
+};
+const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{},libRenderAlbumQueue=()=>{};
+const libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReviewQueue=false;
+"""
+    program += "const runSave=async()=>{" + save_match.group(1) + r""" 
+};
+(async()=>{
+ await runSave();
+ if(Object.prototype.hasOwnProperty.call(sentBody,'replacement_search_url'))throw new Error('untouched policy was unexpectedly submitted');
+ if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!=='')throw new Error('legacy PUT response re-enabled the default provider');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok", "Node test exited without completing its assertions"
+
+
+def test_policy_refresh_timeout_covers_stalled_response_body_and_releases_lock():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise policy refresh timeout behavior")
+    refresh = re.search(
+        r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}",
+        source, re.S,
+    )
+    assert refresh
+    program = r"""
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
+let settingsPolicyRefreshInFlight=null,replacementSearchTemplate='https://old.example/search/{query}';
+let settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,abortCount=0;
+const input={value:replacementSearchTemplate},dialog={open:false};
+const $=id=>id==='settings-dialog'?dialog:input;
+const settingsUpdateRenderedLinks=()=>{};
+global.AbortController=class {
+ constructor(){this.signal={};}
+ abort(){abortCount++;}
+};
+global.fetch=async(url,options)=>{
+ fetchCount++;
+ if(!options.signal)throw new Error('AbortSignal was not passed to fetch');
+ return {ok:true,json:()=>new Promise(()=>{})}; // Headers arrive; body never completes.
+};
+const setTimeout=callback=>{callback();return 1};
+const clearTimeout=()=>{};
+"""
+    program += refresh.group(0) + r"""
+(async()=>{
+ await settingsRefreshReplacementSearchPolicy();
+ if(fetchCount!==1||abortCount!==1)throw new Error(JSON.stringify({fetchCount,abortCount}));
+ if(settingsPolicyRefreshInFlight!==null)throw new Error('timed-out body kept the in-flight lock');
+ await settingsRefreshReplacementSearchPolicy();
+ if(fetchCount!==2||abortCount!==2)throw new Error('a later refresh did not start after the stalled-body timeout');
+ if(settingsPolicyRefreshInFlight!==null)throw new Error('second timeout kept the in-flight lock');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok", "Node test exited without completing its assertions"
