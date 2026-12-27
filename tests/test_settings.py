@@ -660,3 +660,37 @@ def test_failed_settings_restore_retains_backup_for_recovery(monkeypatch, tmp_pa
     retained = list(tmp_path.glob(".mp3check-settings-backup-*"))
     assert retained, "failed restore must leave a recovery backup on disk"
     assert any(backup.read_bytes() == original_primary for backup in retained)
+
+
+
+def test_settings_backup_can_preserve_unreadable_file_without_hardlink_support(monkeypatch, tmp_path):
+    import errno
+    from app import settings as settings_module
+
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    client = settings_client()
+    initial = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://old.example/search/{query}",
+    })
+    assert initial.status_code == 200
+
+    real_copy = settings_module.shutil.copy2
+
+    def unsupported_hardlink(source, destination):
+        raise OSError(errno.EOPNOTSUPP, "hard links are not supported")
+
+    def unreadable_primary_copy(source, destination, *args, **kwargs):
+        if Path(source) == settings_file:
+            raise PermissionError("simulated unreadable root-owned settings file")
+        return real_copy(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(settings_module.os, "link", unsupported_hardlink)
+    monkeypatch.setattr(settings_module.shutil, "copy2", unreadable_primary_copy)
+    updated = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": "https://new.example/search/{query}",
+    })
+    assert updated.status_code == 200
+    assert client.get("/api/settings").json()["replacement_search_url"] == "https://new.example/search/{query}"
