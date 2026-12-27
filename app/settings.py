@@ -155,6 +155,8 @@ def read_settings() -> dict:
         # general settings file without resetting the external-search policy.
         primary_policy_key_present = primary_policy_persisted and "replacement_search_url" in data
         primary_policy = data.get("replacement_search_url")
+        if isinstance(primary_policy, str):
+            primary_policy = primary_policy.strip()
         primary_policy_valid = primary_policy_key_present and valid_search_url_template(primary_policy)
         sidecar_unusable = False
         sidecar_missing = False
@@ -262,8 +264,8 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                     os.link(source, backup)
                 except OSError as link_error:
                     # Recreate the destination with private permissions before
-                    # copying. copyfileobj writes through this already-open 0600 file descriptor and
-                    # does not expose source permissions during the copy.
+                    # copying. copyfileobj writes through this already-open 0600
+                    # file descriptor without exposing source permissions.
                     try:
                         fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
                         with os.fdopen(fd, "wb") as destination_stream, source.open("rb") as source_stream:
