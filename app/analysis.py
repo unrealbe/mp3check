@@ -442,6 +442,7 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             and partial_spread is not None
             and partial_spread <= 1_200
             and partial_coverage_ok
+            and measurements.get("coverage_unknown") is False
         ):
             findings.append({
                 "key": "strong_spectral_profile_mismatch",
@@ -459,6 +460,9 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             return {
                 "status": "likely_transcoded",
                 "estimated_kbps": None,
+                # This lower-confidence cohort is review-only and must never be
+                # auto-certified by the maintenance bulk-confirm command.
+                "bulk_confirmation_eligible": False,
                 "spectral_profile_kbps": partial_profile,
                 "findings": findings,
                 "explanation": (
