@@ -340,10 +340,11 @@ Please remember that real-world test cases are especially valuable for improving
 
 The application uses FastAPI, a static browser interface, FFmpeg/FFprobe and Python dependencies listed in `requirements.txt`.
 
-Run the test suite with:
+Run the test suite with Python dependencies from `requirements-dev.txt` and Node.js 22 or newer (required by the browser-side replacement-search tests):
 
 ```bash
 pip install -r requirements-dev.txt
+node --version  # Node.js 22+
 pytest -q
 ```
 
