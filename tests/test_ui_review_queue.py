@@ -128,7 +128,7 @@ def test_album_auto_advance_reuses_the_refreshed_queue():
 
 def test_album_refresh_failure_does_not_skip_auto_advance_queue_fetch():
     html = HTML.read_text(encoding="utf-8")
-    refresh = html.split("async function libRefreshAfterAlbumReview(){", 1)[1].split("\\n}", 1)[0]
+    refresh = html.split("async function libRefreshAfterAlbumReview(){", 1)[1].split("\n}", 1)[0]
     assert "Promise.allSettled([" in refresh
     assert "return refreshes[1].status==='fulfilled'" in refresh
     advance = html.split("async function libAdvanceReviewQueue(", 1)[1].split("async function libPreviousReviewFolder", 1)[0]
