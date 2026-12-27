@@ -103,7 +103,9 @@ def test_track_review_preserves_pre_decision_queue_for_auto_advance():
 def test_album_bulk_review_uses_lightweight_parallel_refresh():
     html = HTML.read_text(encoding="utf-8")
     refresh = html.split("async function libRefreshAfterAlbumReview(){", 1)[1].split("\n}", 1)[0]
-    assert "Promise.all([" in refresh
+    assert "Promise.allSettled([" in refresh
+    assert "return refreshes[1].status==='fulfilled'" in refresh
+    assert "for(const result of refreshes)if(result.status==='rejected')libShowError(result.reason)" in refresh
     assert "libLoadOverview()" in refresh
     assert "libLoadAlbums()" in refresh
     assert "libLoadFolders()" in refresh
@@ -119,4 +121,18 @@ def test_album_auto_advance_reuses_the_refreshed_queue():
     assert "queueAlreadyRefreshed=false" in advance
     assert "queueAlreadyRefreshed?libReviewQueue:" in advance
     handler = html.split("$('lib-album-list').addEventListener('click',async e=>{", 1)[1].split("$('lib-verified').addEventListener", 1)[0]
-    assert "libAdvanceReviewQueue(false,path,queueBefore,true)" in handler
+    assert "libAdvanceReviewQueue(false,path,queueBefore,albumQueueRefreshed)" in handler
+    assert "const albumQueueRefreshed=await libRefreshAfterAlbumReview()" in handler
+
+
+
+def test_album_refresh_failure_does_not_skip_auto_advance_queue_fetch():
+    html = HTML.read_text(encoding="utf-8")
+    refresh = html.split("async function libRefreshAfterAlbumReview(){", 1)[1].split("\\n}", 1)[0]
+    assert "Promise.allSettled([" in refresh
+    assert "return refreshes[1].status==='fulfilled'" in refresh
+    advance = html.split("async function libAdvanceReviewQueue(", 1)[1].split("async function libPreviousReviewFolder", 1)[0]
+    assert "queueAlreadyRefreshed?libReviewQueue:" in advance
+    assert "if(!queueAlreadyRefreshed)libReviewQueue=queue" in advance
+    handler = html.split("$('lib-album-list').addEventListener('click',async e=>{", 1)[1].split("$('lib-verified').addEventListener", 1)[0]
+    assert "libAdvanceReviewQueue(false,path,queueBefore,albumQueueRefreshed)" in handler
