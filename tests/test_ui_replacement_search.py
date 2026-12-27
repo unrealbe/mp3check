@@ -423,3 +423,55 @@ global.fetch=async()=>({ok:true,json:async()=>({replacement_search_url:'https://
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+
+def test_open_settings_dialog_tracks_shared_policy_without_overwriting_user_edits():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise shared Settings policy updates")
+    refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\\(\\)\\{.*?\\n\\}", source, re.S)
+    assert refresh
+    program = r"""
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
+let replacementSearchTemplate='https://old.example/search/{query}';
+let settingsLoadedSearchTemplate=replacementSearchTemplate;
+let nextResponse='https://new.example/search/{query}';
+const input={value:replacementSearchTemplate};
+const dialog={open:true};
+const $=id=>id==='settings-dialog'?dialog:input;
+let rendered=0,requestOptions=null;
+const settingsUpdateRenderedLinks=()=>rendered++;
+global.fetch=async(url,options)=>{requestOptions=options;return {ok:true,json:async()=>({replacement_search_url:nextResponse})}};
+"""
+    program += refresh.group(0) + r"""
+(async()=>{
+ await settingsRefreshReplacementSearchPolicy();
+ if(input.value!==nextResponse||settingsLoadedSearchTemplate!==nextResponse)throw new Error('open untouched Settings dialog did not adopt shared policy');
+ if(requestOptions.cache!=='no-store')throw new Error('policy refresh did not bypass HTTP cache');
+ const userEdit='https://my-edit.example/search/{query}';
+ input.value=userEdit;
+ nextResponse='https://third.example/search/{query}';
+ await settingsRefreshReplacementSearchPolicy();
+ if(input.value!==userEdit)throw new Error('background refresh overwrote an unsaved user edit');
+ if(settingsLoadedSearchTemplate!=='https://new.example/search/{query}')throw new Error('background refresh changed the baseline for an unsaved edit');
+ if(replacementSearchTemplate!==nextResponse)throw new Error('rendered policy did not follow the shared provider');
+ let resolveStale;
+ global.fetch=async()=>new Promise(resolve=>{resolveStale=resolve});
+ const stale=settingsRefreshReplacementSearchPolicy();
+ await Promise.resolve();
+ settingsPolicyGeneration++;
+ resolveStale({ok:true,json:async()=>({replacement_search_url:'https://stale.example/search/{query}'})});
+ await stale;
+ if(replacementSearchTemplate!==nextResponse)throw new Error('stale policy response overwrote newer state');
+ const before=rendered;
+ settingsLoadPending++;
+ await settingsRefreshReplacementSearchPolicy();
+ settingsLoadPending--;
+ if(rendered!==before)throw new Error('policy refresh ran during a full Settings load');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
