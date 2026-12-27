@@ -187,7 +187,7 @@ def test_settings_load_response_started_before_save_cannot_reenable_disabled_sea
     updater_match = re.search(r"function settingsUpdateRenderedLinks\(\)\{.*?\n\}", source, re.S)
     assert load_match and save_match and refresh_match and updater_match
     program = r"""
-let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsSaveInFlight=null,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsPolicyRefreshInFlight=null,settingsSaveInFlight=null,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
 const trackLinks=[{dataset:{replacementTrackPath:'Artist/Album/Track.mp3'},href:'https://old.example/',hidden:false}];
 const document={querySelectorAll:selector=>selector==='[data-replacement-track-path]'?trackLinks:[]};
 const replacementTrackSearchValues=()=>({artist:'Artist',album:'Album',track:'Track',query:'Artist Album Track'});
@@ -287,7 +287,7 @@ def test_policy_refresh_runs_when_tab_returns_to_focus_or_visibility():
     assert refresh and events
     event_code = events.group(0).split("function replacementAlbumSearchLink", 1)[0]
     program = r"""
-let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,linkUpdates=0;
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsPolicyRefreshInFlight=null,replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate,fetchCount=0,linkUpdates=0;
 const windowHandlers={},documentHandlers={};const window={addEventListener:(n,f)=>windowHandlers[n]=f};
 const document={hidden:false,addEventListener:(n,f)=>documentHandlers[n]=f};const setInterval=()=>0;
 const els={'settings-dialog':{open:false},'settings-replacement-search-url':{value:''}};const $=id=>els[id];
@@ -404,7 +404,7 @@ def test_active_dashboard_periodically_refreshes_shared_policy():
     timer = re.search(r"const settingsPolicyRefreshTimer=setInterval\(\(\)=>settingsRefreshReplacementSearchPolicy\(\),30000\);", source)
     assert refresh and timer
     program = r"""
-let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsPolicyRefreshInFlight=null;
 let replacementSearchTemplate='https://old.example/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate;
 let callback=null,intervalMs=null,linkUpdates=0;
 const els={'settings-dialog':{open:false},'settings-replacement-search-url':{value:replacementSearchTemplate}};
@@ -435,7 +435,7 @@ def test_open_settings_dialog_tracks_shared_policy_without_overwriting_user_edit
     refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
     assert refresh
     program = r"""
-let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsPolicyRefreshInFlight=null;
 let replacementSearchTemplate='https://old.example/search/{query}';
 let settingsLoadedSearchTemplate=replacementSearchTemplate;
 let nextResponse='https://new.example/search/{query}';
