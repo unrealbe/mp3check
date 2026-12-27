@@ -767,7 +767,10 @@ $('lib-album-list').addEventListener('click',async e=>{
    const result=await libRequest('/api/library/folders/review',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path,decision,direct_only:true,expected_count:count})});
    $('lib-message').textContent=result.accepted?(decision==='indeed_transcode'?'Confirmed ':'Marked as not a transcode ')+result.accepted+' tracks directly in '+path+'.':'No tracks were changed. Refreshing the album queue.';
    libRecordDecision(path,decision,true,result);
-   await libRefresh();libUpdateReviewNav();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path,queueBefore);
+   await libLoadOverview();
+   if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path,queueBefore);
+   else{await libLoadAlbums();await libLoadFolders()}
+   libUpdateReviewNav();
   }catch(err){libShowError(err)}
   finally{libSetReviewActionBusy(false);libUpdateReviewNav()}
   return;
