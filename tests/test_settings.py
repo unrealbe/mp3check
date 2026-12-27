@@ -773,7 +773,7 @@ def test_settings_backup_fails_safely_when_hardlink_and_copy_are_unavailable(mon
     def unreadable_primary_copy(source, destination, *args, **kwargs):
         if Path(source.name) == settings_file:
             raise PermissionError("simulated unreadable root-owned settings file")
-        return original_copyfile(source, destination, *args, **kwargs)
+        return original_copyfileobj(source, destination, *args, **kwargs)
 
     monkeypatch.setattr(settings_module.os, "link", unsupported_hardlink)
     monkeypatch.setattr(settings_module.shutil, "copyfileobj", unreadable_primary_copy)
