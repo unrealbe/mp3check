@@ -262,7 +262,7 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                     os.link(source, backup)
                 except OSError as link_error:
                     # Recreate the destination with private permissions before
-                    # copying. copyfile writes into this existing 0600 file and
+                    # copying. copyfileobj writes through this already-open 0600 file descriptor and
                     # does not expose source permissions during the copy.
                     try:
                         fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
