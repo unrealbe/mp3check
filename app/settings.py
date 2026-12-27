@@ -249,8 +249,6 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
         sidecar_backup = None
         marker_backup = None
 
-        moved_backups = set()
-
         def make_backup(source: Path, prefix: str) -> Path:
             fd, backup_name = tempfile.mkstemp(prefix=prefix, dir=str(source.parent))
             os.close(fd)
@@ -302,13 +300,7 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
             ):
                 if backup is None:
                     continue
-                if backup in moved_backups:
-                    try:
-                        os.replace(backup, original)
-                    except OSError:
-                        _LOGGER.exception("Could not restore source file %s after backup preparation failed; recovery copy retained at %s", original, backup)
-                else:
-                    backup.unlink(missing_ok=True)
+                backup.unlink(missing_ok=True)
             raise HTTPException(500, "Settings could not be safely backed up; check the persistent data volume.")
 
         preserve_backups = False
