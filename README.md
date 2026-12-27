@@ -250,7 +250,7 @@ docker exec -it <mp3check-container-name> python /srv/scripts/reassess_stored_me
   --library-root /music
 ```
 
-Only after reviewing the counts, run with `--apply`. This applies the assessment rules currently in `app/analysis.py`. The current assessment revision is 3: stable calibrated CBR profile mismatches are flagged for review even when the indicated profile is only one tier below the reported bitrate, while the ambiguous 256/320 transition band remains inconclusive. The same rules also flag a reported 320 kbps unknown-mode MP3 when its stable spectral profile is clearly below that transition band.
+Only after reviewing the counts, run with `--apply`. This applies the assessment rules currently in `app/analysis.py`. The current assessment revision is 5: stable calibrated CBR profile mismatches are flagged for review even when the indicated profile is only one tier below the reported bitrate, while the ambiguous 256/320 transition band remains inconclusive. Reported 320 kbps unknown-mode MP3s with a coherent lower spectral profile can also be flagged as review-only candidates when the saved analysis explicitly confirms known coverage; these candidates are never eligible for automatic bulk confirmation. Live analysis stores that coverage evidence so reassessment can reproduce the same decision. Legacy records without explicit coverage evidence remain conservative.
 
 
 ## Library scanning and data safety
