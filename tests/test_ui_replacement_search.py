@@ -135,6 +135,7 @@ def test_safe_album_and_track_links_are_rendered_with_secure_attributes():
         assert 'rel="noopener noreferrer"' in link
     assert "Artist%20Album%2001%20-%20Track" in result["safeTrackLink"]
     assert "Artist%20Album" in result["safeAlbumLink"]
+    assert ">Search Album</a>" in result["safeAlbumLink"]
 
 
 def test_search_template_placeholders_cannot_control_provider_hostname():
