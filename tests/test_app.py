@@ -4,6 +4,29 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+def test_analyze_core_persists_explicit_coverage_state(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "probe", lambda path: {"codec": "mp3", "sample_rate": 44_100, "duration": 10.0})
+    monkeypatch.setattr(main, "stft_db", lambda samples: object())
+    monkeypatch.setattr(main, "analyze_segments", lambda *args: {
+        "cutoff_hz": 18_750, "segment_cutoffs_hz": [18_750],
+        "valid_segment_count": 1, "total_segment_count": 1,
+        "valid_segment_ratio": 1.0, "cutoff_spread_hz": 0, "cutoff_stable": True,
+    })
+    monkeypatch.setattr(main, "assess_file", lambda info, measurements: {})
+
+    monkeypatch.setattr(main, "_decode_for_analysis", lambda path, info: main.Decoded([1.0], []))
+    _, _, clean, _ = main._analyze_core("clean.mp3")
+    assert clean["coverage_unknown"] is False
+
+    monkeypatch.setattr(main, "_decode_for_analysis", lambda path, info: main.Decoded(
+        [1.0], [], skipped_windows=((2.0, 4.0),)
+    ))
+    _, _, partial, _ = main._analyze_core("partial.mp3")
+    assert partial["coverage_unknown"] is True
+
+
 
 def test_fastapi_application_imports():
     from app.main import app
