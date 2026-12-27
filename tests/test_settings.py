@@ -615,16 +615,12 @@ def test_settings_backup_falls_back_when_filesystem_does_not_support_hardlinks(m
         raise OSError(errno.EOPNOTSUPP, "hard links are not supported")
 
     monkeypatch.setattr(settings_module.os, "link", unsupported_hardlink)
-    original_primary = settings_file.read_bytes()
-    original_policy = settings_module.replacement_search_settings_path().read_bytes()
     updated = client.put("/api/settings", json={
         "theme": "light", "advanced_mode": True, "max_workers": 2,
         "replacement_search_url": "https://new.example/search/{query}",
     })
-    assert updated.status_code == 500
-    assert settings_file.read_bytes() == original_primary
-    assert settings_module.replacement_search_settings_path().read_bytes() == original_policy
-    assert client.get("/api/settings").json()["replacement_search_url"] == "https://old.example/search/{query}"
+    assert updated.status_code == 200
+    assert client.get("/api/settings").json()["replacement_search_url"] == "https://new.example/search/{query}"
 
 
 def test_failed_settings_restore_retains_backup_for_recovery(monkeypatch, tmp_path):
@@ -667,7 +663,7 @@ def test_failed_settings_restore_retains_backup_for_recovery(monkeypatch, tmp_pa
 
 
 
-def test_settings_backup_can_preserve_unreadable_file_without_hardlink_support(monkeypatch, tmp_path):
+def test_settings_backup_fails_safely_when_hardlink_and_copy_are_unavailable(monkeypatch, tmp_path):
     import errno
     from app import settings as settings_module
 
@@ -679,8 +675,9 @@ def test_settings_backup_can_preserve_unreadable_file_without_hardlink_support(m
         "replacement_search_url": "https://old.example/search/{query}",
     })
     assert initial.status_code == 200
-
-    real_copy = settings_module.shutil.copy2
+    original_primary = settings_file.read_bytes()
+    sidecar = settings_module.replacement_search_settings_path()
+    original_policy = sidecar.read_bytes()
 
     def unsupported_hardlink(source, destination):
         raise OSError(errno.EOPNOTSUPP, "hard links are not supported")
@@ -688,7 +685,7 @@ def test_settings_backup_can_preserve_unreadable_file_without_hardlink_support(m
     def unreadable_primary_copy(source, destination, *args, **kwargs):
         if Path(source) == settings_file:
             raise PermissionError("simulated unreadable root-owned settings file")
-        return real_copy(source, destination, *args, **kwargs)
+        return settings_module.shutil.copy2(source, destination, *args, **kwargs)
 
     monkeypatch.setattr(settings_module.os, "link", unsupported_hardlink)
     monkeypatch.setattr(settings_module.shutil, "copy2", unreadable_primary_copy)
@@ -696,5 +693,8 @@ def test_settings_backup_can_preserve_unreadable_file_without_hardlink_support(m
         "theme": "light", "advanced_mode": True, "max_workers": 2,
         "replacement_search_url": "https://new.example/search/{query}",
     })
-    assert updated.status_code == 200
-    assert client.get("/api/settings").json()["replacement_search_url"] == "https://new.example/search/{query}"
+    assert updated.status_code == 500
+    assert settings_file.read_bytes() == original_primary
+    assert sidecar.read_bytes() == original_policy
+    assert client.get("/api/settings").json()["replacement_search_url"] == "https://old.example/search/{query}"
+
