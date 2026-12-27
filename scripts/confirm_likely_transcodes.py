@@ -39,7 +39,7 @@ def _candidate_rows(connection: sqlite3.Connection, version: str):
           )
           AND f.analyzer_version=?
           AND f.analyzer_revision=?
-          AND coalesce(json_extract(f.result_json, '$.bulk_confirmation_eligible'), 1)=1
+          AND coalesce(json_extract(CASE WHEN json_valid(f.result_json) THEN f.result_json ELSE '{}' END, '$.bulk_confirmation_eligible'), 1)=1
           AND r.path IS NULL
           AND NOT EXISTS (
               SELECT 1
