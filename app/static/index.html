@@ -208,16 +208,33 @@ async function settingsLoad(){
  if(settingsSavePending&&settingsSaveInFlight)await settingsSaveInFlight;
  const requestVersion=++settingsPolicyGeneration;
  settingsLoadPending++;
+ let timeoutId=null;
+ const controller=new AbortController();
  try{
-  const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
-  const settings=await response.json();if(requestVersion!==settingsPolicyGeneration)return;
+  const settings=await Promise.race([
+   (async()=>{
+    const response=await fetch('/api/settings',{signal:controller.signal});
+    if(!response.ok)throw new Error('Could not load settings');
+    return await response.json();
+   })(),
+   new Promise((_,reject)=>{
+    timeoutId=setTimeout(()=>{
+     controller.abort();
+     reject(new Error('Settings load timed out after 10 seconds'));
+    },10000);
+   })
+  ]);
+  if(requestVersion!==settingsPolicyGeneration)return;
   $('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);
   replacementSearchTemplate=settings.replacement_search_url??'';
   settingsLoadedSearchTemplate=replacementSearchTemplate;
   $('settings-replacement-search-url').value=replacementSearchTemplate;
   settingsApplyTheme(settings.theme||'system');$('settings-advanced-info').hidden=!settings.advanced_mode;
   settingsUpdateRenderedLinks();
- }finally{settingsLoadPending--}
+ }finally{
+  if(timeoutId!==null)clearTimeout(timeoutId);
+  settingsLoadPending--;
+ }
 }
 function settingsApplyTheme(theme){
  if(theme==='system')document.documentElement.removeAttribute('data-theme');
@@ -233,7 +250,7 @@ $('settings-save').addEventListener('click',async()=>{
  const requestVersion=++settingsPolicyGeneration;
  let saved=false;
  settingsSavePending=true;
- let resolveSettingsSave;
+ let resolveSettingsSave,timeoutId=null;
  settingsSaveInFlight=new Promise(resolve=>{resolveSettingsSave=resolve});
  try{
   const body={theme:$('settings-theme').value,advanced_mode:$('settings-advanced').checked,max_workers:Number($('settings-workers').value)};
@@ -242,8 +259,21 @@ $('settings-save').addEventListener('click',async()=>{
   // Do not submit an untouched cached policy: another dashboard may have
   // changed the shared provider or disabled it since this dialog was opened.
   if(requestedTemplate!==settingsLoadedSearchTemplate)body.replacement_search_url=requestedTemplate;
-  const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-  const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(settingsErrorMessage(data))
+  const controller=new AbortController();
+  const data=await Promise.race([
+   (async()=>{
+    const response=await fetch('/api/settings',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:controller.signal});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(settingsErrorMessage(result));
+    return result;
+   })(),
+   new Promise((_,reject)=>{
+    timeoutId=setTimeout(()=>{
+     controller.abort();
+     reject(new Error('Settings save timed out after 10 seconds'));
+    },10000);
+   })
+  ])
   if(requestVersion!==settingsPolicyGeneration)return;
   settingsApplyTheme(data.theme);$('settings-advanced-info').hidden=!data.advanced_mode;
   ++settingsPolicyGeneration;
@@ -253,7 +283,7 @@ $('settings-save').addEventListener('click',async()=>{
   settingsUpdateRenderedLinks();libRenderAlbumQueue();
   saved=true;toast('Settings saved');$('settings-dialog').close();
  }catch(error){toast(error.message)}
- finally{button.disabled=false;settingsSavePending=false;resolveSettingsSave();settingsSaveInFlight=null}
+ finally{if(timeoutId!==null)clearTimeout(timeoutId);button.disabled=false;settingsSavePending=false;resolveSettingsSave();settingsSaveInFlight=null}
  if(saved){try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}}
 });
 const initialSettingsPromise=settingsLoad();initialSettingsPromise.catch(error=>toast(error.message));
