@@ -98,3 +98,16 @@ def test_track_review_preserves_pre_decision_queue_for_auto_advance():
     refresh_pos = handler.index("await libRefresh()")
     assert snapshot_pos < request_pos < refresh_pos
     assert "await libRefresh();if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,libFolderPath,queueBefore)" in handler
+
+
+def test_album_bulk_review_uses_targeted_refresh_and_preserves_file_list():
+    html = HTML.read_text(encoding="utf-8")
+    handler = html.split("const review=e.target.closest('[data-lib-album-review]');", 1)[1].split(
+        "const b=e.target.closest('[data-lib-album-path]');", 1
+    )[0]
+    assert "await libLoadOverview();" in handler
+    assert "if($('lib-auto-advance').checked)await libAdvanceReviewQueue(false,path,queueBefore);" in handler
+    assert "else{await libLoadAlbums();await libLoadFolders()}" in handler
+    assert "await libRefresh()" not in handler
+    assert "await libLoadFiles()" not in handler
+    assert "direct_only:true,expected_count:count" in handler
