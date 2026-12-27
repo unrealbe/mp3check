@@ -660,7 +660,42 @@ def test_failed_settings_restore_retains_backup_for_recovery(monkeypatch, tmp_pa
     retained = list(tmp_path.glob(".mp3check-settings-backup-*"))
     assert retained, "failed restore must leave a recovery backup on disk"
     assert any(backup.read_bytes() == original_primary for backup in retained)
+    detail = response.json()["detail"].lower()
+    assert "rollback was incomplete" in detail
+    assert "retained" in detail
+    assert "manual recovery" in detail
 
+
+def test_settings_backup_chains_hardlink_and_copy_errors(monkeypatch, tmp_path):
+    from app import settings as settings_module
+    from fastapi import HTTPException
+
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    settings_file.write_text(json.dumps({
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+    }))
+
+    def fail_link(source, destination):
+        raise OSError("hardlink failure")
+
+    def fail_copy(source, destination, *args, **kwargs):
+        raise PermissionError("copy failure")
+
+    monkeypatch.setattr(settings_module.os, "link", fail_link)
+    monkeypatch.setattr(settings_module.shutil, "copy2", fail_copy)
+
+    with pytest.raises(HTTPException) as raised:
+        settings_module.write_settings({
+            "theme": "light", "advanced_mode": True, "max_workers": 2,
+            "replacement_search_url": "",
+        })
+
+    copy_error = raised.value.__context__
+    assert isinstance(copy_error, PermissionError)
+    assert str(copy_error) == "copy failure"
+    assert isinstance(copy_error.__cause__, OSError)
+    assert str(copy_error.__cause__) == "hardlink failure"
 
 
 def test_settings_backup_fails_safely_when_hardlink_and_copy_are_unavailable(monkeypatch, tmp_path):
