@@ -267,8 +267,8 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                     # run the exception rollback below.
                     try:
                         shutil.copy2(source, backup)
-                    except OSError:
-                        raise link_error
+                    except OSError as copy_error:
+                        raise copy_error from link_error
                 return backup
             except BaseException:
                 backup.unlink(missing_ok=True)
@@ -332,6 +332,11 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                 restored = restore_backup(sidecar_backup, sidecar, sidecar_existed) and restored
                 restored = restore_backup(marker_backup, marker, marker_existed) and restored
             preserve_backups = not restored
+            if preserve_backups:
+                raise HTTPException(
+                    500,
+                    "Settings rollback was incomplete; backup files were retained on the persistent data volume for manual recovery.",
+                )
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
         except BaseException:
             # Also restore on cancellation/interruption exceptions. A process
