@@ -21,12 +21,12 @@ def test_settings_default_and_persist(monkeypatch, tmp_path):
 
     assert read_settings() == {
         "theme": "system", "advanced_mode": False, "max_workers": 1,
-        "replacement_search_url": "https://monochrome.tf/search/{query}",
+        "replacement_search_url": "",
     }
     saved = write_settings({"theme": "dark", "advanced_mode": True, "max_workers": 3})
     assert saved == {
         "theme": "dark", "advanced_mode": True, "max_workers": 3,
-        "replacement_search_url": "https://monochrome.tf/search/{query}",
+        "replacement_search_url": "",
     }
     assert json.loads(settings_file.read_text()) == saved
     assert settings_file.stat().st_mode & 0o777 == 0o600
@@ -37,7 +37,7 @@ def test_settings_api_validates_and_persists(monkeypatch, tmp_path):
     client = settings_client()
     assert client.get("/api/settings").json() == {
         "theme": "system", "advanced_mode": False, "max_workers": 1,
-        "replacement_search_url": "https://monochrome.tf/search/{query}",
+        "replacement_search_url": "",
     }
     response = client.put(
         "/api/settings",
@@ -92,7 +92,7 @@ def test_settings_api_rejects_unsafe_replacement_search_urls(monkeypatch, tmp_pa
 
 
 
-def test_legacy_settings_file_gets_monochrome_default(monkeypatch, tmp_path):
+def test_legacy_settings_file_defaults_to_disabled_search(monkeypatch, tmp_path):
     settings_file = tmp_path / "settings.json"
     settings_file.write_text(json.dumps({
         "theme": "dark", "advanced_mode": True, "max_workers": 2,
@@ -100,7 +100,7 @@ def test_legacy_settings_file_gets_monochrome_default(monkeypatch, tmp_path):
     monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
     from app.settings import read_settings
 
-    assert read_settings()["replacement_search_url"] == "https://monochrome.tf/search/{query}"
+    assert read_settings()["replacement_search_url"] == ""
 
 
 def test_older_settings_client_preserves_custom_replacement_provider(monkeypatch, tmp_path):
@@ -136,7 +136,7 @@ def test_production_app_registers_settings_api(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.json() == {
         "theme": "system", "advanced_mode": False, "max_workers": 1,
-        "replacement_search_url": "https://monochrome.tf/search/{query}",
+        "replacement_search_url": "",
     }
 
 
@@ -583,7 +583,7 @@ def test_fresh_install_legacy_settings_put_does_not_mark_default_policy_configur
     from app.settings import replacement_search_policy_marker_path, replacement_search_settings_path
 
     client = settings_client()
-    assert client.get("/api/settings").json()["replacement_search_url"] == "https://monochrome.tf/search/{query}"
+    assert client.get("/api/settings").json()["replacement_search_url"] == ""
 
     # An older tab can save unrelated preferences without explicitly saving
     # the default replacement-search policy.
@@ -591,11 +591,11 @@ def test_fresh_install_legacy_settings_put_does_not_mark_default_policy_configur
         "theme": "dark", "advanced_mode": True, "max_workers": 2,
     })
     assert response.status_code == 200
-    assert response.json()["replacement_search_url"] == "https://monochrome.tf/search/{query}"
+    assert response.json()["replacement_search_url"] == ""
     assert "replacement_search_url" not in json.loads(settings_file.read_text())
     assert not replacement_search_policy_marker_path().exists()
     assert not replacement_search_settings_path().exists()
-    assert client.get("/api/settings").json()["replacement_search_url"] == "https://monochrome.tf/search/{query}"
+    assert client.get("/api/settings").json()["replacement_search_url"] == ""
 
 
 def test_settings_backup_falls_back_when_filesystem_does_not_support_hardlinks(monkeypatch, tmp_path):
