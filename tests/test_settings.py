@@ -623,6 +623,25 @@ def test_settings_backup_falls_back_when_filesystem_does_not_support_hardlinks(m
     assert client.get("/api/settings").json()["replacement_search_url"] == "https://new.example/search/{query}"
 
 
+def test_replacement_search_url_trailing_whitespace_is_normalized(monkeypatch, tmp_path):
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(tmp_path / "settings.json"))
+    client = settings_client()
+    response = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://provider.example/search/{query}   ",
+    })
+    assert response.status_code == 200
+    expected = "https://provider.example/search/{query}"
+    assert response.json()["replacement_search_url"] == expected
+    assert client.get("/api/settings").json()["replacement_search_url"] == expected
+
+    from app import settings as settings_module
+    settings_module.replacement_search_settings_path().write_text(json.dumps({
+        "replacement_search_url": expected + "   ",
+    }))
+    assert client.get("/api/settings").json()["replacement_search_url"] == expected
+
+
 def test_failed_settings_restore_retains_backup_for_recovery(monkeypatch, tmp_path):
     from app import settings as settings_module
 
@@ -683,7 +702,7 @@ def test_settings_backup_chains_hardlink_and_copy_errors(monkeypatch, tmp_path):
         raise PermissionError("copy failure")
 
     monkeypatch.setattr(settings_module.os, "link", fail_link)
-    monkeypatch.setattr(settings_module.shutil, "copy2", fail_copy)
+    monkeypatch.setattr(settings_module.shutil, "copyfile", fail_copy)
 
     with pytest.raises(HTTPException) as raised:
         settings_module.write_settings({
@@ -696,6 +715,38 @@ def test_settings_backup_chains_hardlink_and_copy_errors(monkeypatch, tmp_path):
     assert str(copy_error) == "copy failure"
     assert isinstance(copy_error.__cause__, OSError)
     assert str(copy_error.__cause__) == "hardlink failure"
+
+
+def test_settings_backup_copy_fallback_keeps_backup_private(monkeypatch, tmp_path):
+    import stat
+    from app import settings as settings_module
+
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    settings_module.write_settings({
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://old.example/search/{query}",
+    })
+    original_copyfile = settings_module.shutil.copyfile
+    observed_modes = []
+
+    def unsupported_hardlink(source, destination):
+        raise OSError("hard links are unavailable")
+
+    def verify_private_destination(source, destination, *args, **kwargs):
+        mode = stat.S_IMODE(Path(destination).stat().st_mode)
+        observed_modes.append(mode)
+        assert mode == 0o600
+        return original_copyfile(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(settings_module.os, "link", unsupported_hardlink)
+    monkeypatch.setattr(settings_module.shutil, "copyfile", verify_private_destination)
+    settings_module.write_settings({
+        "theme": "light", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": "https://new.example/search/{query}",
+    })
+    assert len(observed_modes) == 3
+    assert set(observed_modes) == {0o600}
 
 
 def test_settings_backup_fails_safely_when_hardlink_and_copy_are_unavailable(monkeypatch, tmp_path):
@@ -717,13 +768,15 @@ def test_settings_backup_fails_safely_when_hardlink_and_copy_are_unavailable(mon
     def unsupported_hardlink(source, destination):
         raise OSError(errno.EOPNOTSUPP, "hard links are not supported")
 
+    original_copyfile = settings_module.shutil.copyfile
+
     def unreadable_primary_copy(source, destination, *args, **kwargs):
         if Path(source) == settings_file:
             raise PermissionError("simulated unreadable root-owned settings file")
-        return settings_module.shutil.copy2(source, destination, *args, **kwargs)
+        return original_copyfile(source, destination, *args, **kwargs)
 
     monkeypatch.setattr(settings_module.os, "link", unsupported_hardlink)
-    monkeypatch.setattr(settings_module.shutil, "copy2", unreadable_primary_copy)
+    monkeypatch.setattr(settings_module.shutil, "copyfile", unreadable_primary_copy)
     updated = client.put("/api/settings", json={
         "theme": "light", "advanced_mode": True, "max_workers": 2,
         "replacement_search_url": "https://new.example/search/{query}",
