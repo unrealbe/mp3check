@@ -476,3 +476,44 @@ global.fetch=async(url,options)=>{requestOptions=options;return {ok:true,json:as
 """
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+
+
+def test_legacy_backend_missing_policy_fails_closed_and_refreshes_are_deduplicated():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise legacy policy compatibility")
+    load_match = re.search(r"async function settingsLoad\(\)\{.*?\n\}", source, re.S)
+    refresh_match = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
+    assert load_match and refresh_match
+    program = r"""
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsSaveInFlight=null,settingsPolicyRefreshInFlight=null;
+let replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate;
+const elements={};
+for(const id of ['settings-theme','settings-advanced','settings-workers','settings-replacement-search-url','settings-advanced-info','settings-dialog'])elements[id]={value:replacementSearchTemplate,checked:false,hidden:false,open:false};
+const $=id=>elements[id];
+const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{};
+"""
+    program += load_match.group(0) + "\n" + refresh_match.group(0) + r"""
+(async()=>{
+ global.fetch=async()=>({ok:true,json:async()=>({theme:'system',advanced_mode:false,max_workers:1})});
+ await settingsLoad();
+ if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!=='')throw new Error('legacy settings load re-enabled external search');
+
+ replacementSearchTemplate='https://monochrome.tf/search/{query}';
+ settingsLoadedSearchTemplate=replacementSearchTemplate;
+ let resolveFetch,fetchCount=0;
+ global.fetch=()=>{fetchCount++;return new Promise(resolve=>{resolveFetch=resolve})};
+ const first=settingsRefreshReplacementSearchPolicy();
+ const second=settingsRefreshReplacementSearchPolicy();
+ await Promise.resolve();
+ if(fetchCount!==1)throw new Error('overlapping policy refreshes were not deduplicated');
+ resolveFetch({ok:true,json:async()=>({replacement_search_url:'https://new.example/search/{query}'})});
+ await Promise.all([first,second]);
+ if(replacementSearchTemplate!=='https://new.example/search/{query}')throw new Error('shared refresh result was not applied');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout, "Node test exited without reaching its completion assertion"
