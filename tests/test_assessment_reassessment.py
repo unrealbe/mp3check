@@ -93,6 +93,30 @@ def test_dry_run_uses_saved_measurements_and_does_not_write(tmp_path):
     assert after == before
 
 
+def test_unknown_mode_partial_320_is_reassessed_from_saved_measurements(tmp_path):
+    path = tmp_path / "mp3check.db"
+    stored = result(
+        vbr=None,
+        cutoff_hz=18_750,
+        segment_cutoffs_hz=[18_740, 18_750, 18_760, 18_755, None, None],
+        valid_segment_count=4,
+        total_segment_count=6,
+        valid_segment_ratio=4 / 6,
+        cutoff_spread_hz=250,
+        cutoff_stable=True,
+    )
+    db = Database(path)
+    db.save_result("/music/unknown-mode-320.mp3", 1000, 10, "old-version", stored, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["assessment_revision"] == ASSESSMENT_REVISION == 4
+    assert report["status_counts"] == {"likely_transcoded": 1}
+    assert report["audio_files_read"] is False
+    assert report["analyzer_revision_changed"] is False
+
+
 def test_legacy_measurements_without_decoder_metadata_are_reassessed(tmp_path):
     path = tmp_path / "mp3check.db"
     legacy = result()
