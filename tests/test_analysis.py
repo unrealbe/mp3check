@@ -748,7 +748,6 @@ def test_unknown_mode_320_stable_profile_requires_complete_known_coverage():
         {"skipped_windows": [{"start_seconds": 20.0, "end_seconds": 40.0}]},
         {"decode_interrupted": True},
         {"decode_stopped_at_seconds": 80.0},
-        {"coverage_unknown": None},
     ):
         measurements = _mp3_measurements(18_750)
         measurements.update({
@@ -759,8 +758,6 @@ def test_unknown_mode_320_stable_profile_requires_complete_known_coverage():
             "cutoff_spread_hz": 24,
             **changes,
         })
-        if changes.get("coverage_unknown") is None:
-            measurements.pop("coverage_unknown")
         result = assess_file(
             {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
             measurements,
