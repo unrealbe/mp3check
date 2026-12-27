@@ -371,8 +371,9 @@ const $=()=>({open:false});
  console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1)});
 """
-    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False)
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout, "Node test exited without reaching its completion assertion"
 
 
 
