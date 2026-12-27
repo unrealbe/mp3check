@@ -431,7 +431,7 @@ def test_open_settings_dialog_tracks_shared_policy_without_overwriting_user_edit
     node = shutil.which("node")
     if not node:
         pytest.fail("Node.js is required to exercise shared Settings policy updates")
-    refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\\(\\)\\{.*?\\n\\}", source, re.S)
+    refresh = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
     assert refresh
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
