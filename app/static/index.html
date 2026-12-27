@@ -203,7 +203,7 @@ const $=id=>document.getElementById(id);
 function settingsErrorMessage(data){const detail=Array.isArray(data?.detail)?data.detail.map(item=>typeof item==='string'?item:item?.msg).filter(Boolean).join('; '):data?.detail;return typeof detail==='string'&&detail?detail:'Could not save settings'}
 let replacementSearchTemplate=null;
 let settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
-let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsSaveInFlight=null;
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsSaveInFlight=null,settingsPolicyRefreshInFlight=null;
 async function settingsLoad(){
  if(settingsSavePending&&settingsSaveInFlight)await settingsSaveInFlight;
  const requestVersion=++settingsPolicyGeneration;
@@ -212,7 +212,7 @@ async function settingsLoad(){
   const response=await fetch('/api/settings');if(!response.ok)throw new Error('Could not load settings');
   const settings=await response.json();if(requestVersion!==settingsPolicyGeneration)return;
   $('settings-theme').value=settings.theme||'system';$('settings-advanced').checked=!!settings.advanced_mode;$('settings-workers').value=String(settings.max_workers||1);
-  replacementSearchTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
+  replacementSearchTemplate=settings.replacement_search_url??'';
   settingsLoadedSearchTemplate=replacementSearchTemplate;
   $('settings-replacement-search-url').value=replacementSearchTemplate;
   settingsApplyTheme(settings.theme||'system');$('settings-advanced-info').hidden=!settings.advanced_mode;
@@ -309,22 +309,36 @@ function settingsUpdateRenderedLinks(){
 }
 async function settingsRefreshReplacementSearchPolicy(){
  if(settingsLoadPending||settingsSavePending)return;
+ if(settingsPolicyRefreshInFlight)return settingsPolicyRefreshInFlight;
  const refreshVersion=++settingsPolicyGeneration;
- try{
-  const response=await fetch('/api/settings',{cache:'no-store'});if(!response.ok)return;
-  const settings=await response.json();if(refreshVersion!==settingsPolicyGeneration)return;
-  const nextTemplate=settings.replacement_search_url??'https://monochrome.tf/search/{query}';
-  if(nextTemplate===replacementSearchTemplate)return;
-  replacementSearchTemplate=nextTemplate;
-  const searchInput=$('settings-replacement-search-url');
-  // If the dialog is open, refresh its baseline only while the user has not
-  // edited the field. Preserve an in-progress edit so Save remains intentional.
-  if(!$('settings-dialog').open||searchInput.value===settingsLoadedSearchTemplate){
-   settingsLoadedSearchTemplate=nextTemplate;
-   searchInput.value=nextTemplate;
-  }
-  settingsUpdateRenderedLinks();
- }catch(_){/* Keep the last known policy if a refresh is temporarily unavailable. */}
+ const refreshPromise=(async()=>{
+  let timeoutId=null;
+  try{
+   const response=await Promise.race([
+    fetch('/api/settings',{cache:'no-store'}),
+    new Promise((_,reject)=>{timeoutId=setTimeout(()=>reject(new Error('Replacement-search policy refresh timed out')),10000)})
+   ]);
+   if(!response.ok)return;
+   const settings=await response.json();if(refreshVersion!==settingsPolicyGeneration)return;
+   // Missing fields indicate an older backend: fail closed rather than
+   // silently restoring an enabled external provider after a downgrade.
+   const nextTemplate=settings.replacement_search_url??'';
+   if(nextTemplate===replacementSearchTemplate)return;
+   replacementSearchTemplate=nextTemplate;
+   const searchInput=$('settings-replacement-search-url');
+   // If the dialog is open, refresh its baseline only while the user has not
+   // edited the field. Preserve an in-progress edit so Save remains intentional.
+   if(!$('settings-dialog').open||searchInput.value===settingsLoadedSearchTemplate){
+    settingsLoadedSearchTemplate=nextTemplate;
+    searchInput.value=nextTemplate;
+   }
+   settingsUpdateRenderedLinks();
+  }catch(_){/* Keep the last known policy if a refresh is temporarily unavailable. */}
+  finally{if(timeoutId!==null)clearTimeout(timeoutId)}
+ })();
+ settingsPolicyRefreshInFlight=refreshPromise;
+ try{return await refreshPromise}
+ finally{if(settingsPolicyRefreshInFlight===refreshPromise)settingsPolicyRefreshInFlight=null}
 }
 window.addEventListener('focus',()=>settingsRefreshReplacementSearchPolicy());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)return settingsRefreshReplacementSearchPolicy()});
