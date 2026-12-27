@@ -1,8 +1,11 @@
 """Persistent, deliberately small application settings for MP3Check."""
+import errno
 import ipaddress
 import json
+import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -14,6 +17,7 @@ from pydantic import BaseModel, Field, conint, validator
 
 _DEFAULTS = {"theme": "system", "advanced_mode": False, "max_workers": 1, "replacement_search_url": "https://monochrome.tf/search/{query}"}
 _LOCK = threading.RLock()
+_LOGGER = logging.getLogger(__name__)
 _SEARCH_PLACEHOLDERS = {"artist", "album", "track", "query"}
 
 
@@ -252,13 +256,37 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
             os.unlink(backup_name)
             backup = Path(backup_name)
             try:
-                # A hard link preserves the original inode, including files
-                # that the service can replace but cannot read.
-                os.link(source, backup)
+                # Prefer a hard link: it preserves the original inode without
+                # reading it, including unreadable legacy settings files.
+                try:
+                    os.link(source, backup)
+                except OSError as link_error:
+                    # Some filesystems (notably certain NAS/shared-volume
+                    # configurations) do not support hard links. Copy when
+                    # readable; if permissions prevent that, an atomic rename
+                    # still preserves the original inode without reading it.
+                    try:
+                        shutil.copy2(source, backup)
+                    except OSError:
+                        try:
+                            os.replace(source, backup)
+                        except OSError:
+                            raise link_error
+                return backup
             except BaseException:
                 backup.unlink(missing_ok=True)
                 raise
-            return backup
+
+        def restore_backup(backup: Path | None, target: Path, existed: bool) -> bool:
+            try:
+                if backup is not None and backup.exists():
+                    os.replace(backup, target)
+                elif not existed:
+                    target.unlink(missing_ok=True)
+                return True
+            except OSError:
+                _LOGGER.exception("Could not restore settings backup %s to %s; backup retained for recovery", backup, target)
+                return False
 
         try:
             if primary_existed:
@@ -273,6 +301,8 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                     backup.unlink(missing_ok=True)
             raise HTTPException(500, "Settings could not be safely backed up; check the persistent data volume.")
 
+        preserve_backups = False
+        write_succeeded = False
         try:
             if persist_search_policy:
                 _write_json_atomic(marker, {"configured": True})
@@ -280,64 +310,46 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                     sidecar,
                     {"replacement_search_url": payload["replacement_search_url"]},
                 )
-            _write_json_atomic(path, payload)
+            disk_payload = dict(payload)
+            if not persist_search_policy:
+                # A legacy tab may save theme/workers before any replacement
+                # policy has ever been explicitly configured. Do not write
+                # the default into the primary file: its presence is used to
+                # distinguish a configured policy from a fresh installation.
+                try:
+                    existing = json.loads(path.read_text(encoding="utf-8"))
+                    if not isinstance(existing, dict) or "replacement_search_url" not in existing:
+                        disk_payload.pop("replacement_search_url", None)
+                except (OSError, ValueError):
+                    disk_payload.pop("replacement_search_url", None)
+            _write_json_atomic(path, disk_payload)
+            write_succeeded = True
         except OSError:
-            try:
-                if primary_backup is not None and primary_backup.exists():
-                    os.replace(primary_backup, path)
-                elif not primary_existed:
-                    path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            restored = restore_backup(primary_backup, path, primary_existed)
             if persist_search_policy:
-                try:
-                    if sidecar_backup is not None and sidecar_backup.exists():
-                        os.replace(sidecar_backup, sidecar)
-                    elif not sidecar_existed:
-                        sidecar.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                try:
-                    if marker_backup is not None and marker_backup.exists():
-                        os.replace(marker_backup, marker)
-                    elif not marker_existed:
-                        marker.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                restored = restore_backup(sidecar_backup, sidecar, sidecar_existed) and restored
+                restored = restore_backup(marker_backup, marker, marker_existed) and restored
+            preserve_backups = not restored
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
         except BaseException:
             # Also restore on cancellation/interruption exceptions. A process
             # kill cannot be caught, but atomic replace leaves no rename gap.
-            try:
-                if primary_backup is not None and primary_backup.exists():
-                    os.replace(primary_backup, path)
-                elif not primary_existed:
-                    path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            restored = restore_backup(primary_backup, path, primary_existed)
             if persist_search_policy:
-                try:
-                    if sidecar_backup is not None and sidecar_backup.exists():
-                        os.replace(sidecar_backup, sidecar)
-                    elif not sidecar_existed:
-                        sidecar.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                try:
-                    if marker_backup is not None and marker_backup.exists():
-                        os.replace(marker_backup, marker)
-                    elif not marker_existed:
-                        marker.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                restored = restore_backup(sidecar_backup, sidecar, sidecar_existed) and restored
+                restored = restore_backup(marker_backup, marker, marker_existed) and restored
+            preserve_backups = not restored
             raise
         finally:
-            for backup in (primary_backup, sidecar_backup, marker_backup):
-                if backup is not None:
-                    try:
-                        backup.unlink(missing_ok=True)
-                    except OSError:
-                        pass
+            # On successful writes backups are disposable. After a failed
+            # rollback, keep every remaining copy for manual recovery.
+            if write_succeeded or not preserve_backups:
+                for backup in (primary_backup, sidecar_backup, marker_backup):
+                    if backup is not None:
+                        try:
+                            backup.unlink(missing_ok=True)
+                        except OSError:
+                            _LOGGER.exception("Could not remove temporary settings backup %s", backup)
     return payload
 
 class SettingsUpdate(BaseModel):
