@@ -263,17 +263,14 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                     os.link(source, backup)
                 except OSError as link_error:
                     # Some filesystems (notably certain NAS/shared-volume
-                    # configurations) do not support hard links. Copy when
-                    # readable; if permissions prevent that, an atomic rename
-                    # still preserves the original inode without reading it.
+                    # configurations) do not support hard links. A copy is
+                    # the only safe fallback: never move the live settings
+                    # file away, even briefly, because a process crash cannot
+                    # run the exception rollback below.
                     try:
                         shutil.copy2(source, backup)
                     except OSError:
-                        try:
-                            os.replace(source, backup)
-                            moved_backups.add(backup)
-                        except OSError:
-                            raise link_error
+                        raise link_error
                 return backup
             except BaseException:
                 backup.unlink(missing_ok=True)
