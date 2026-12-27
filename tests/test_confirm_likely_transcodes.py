@@ -24,13 +24,16 @@ def _database(path: Path):
         """
     )
     connection.executemany(
-        "INSERT INTO files VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?,?)",
         [
-            (1, "/music/clear.mp3", 100, 1, "likely_transcoded", "v-current", 15),
-            (2, "/music/uncertain.mp3", 100, 1, "inconclusive", "v-current", 15),
-            (3, "/music/old.mp3", 100, 1, "likely_transcoded", "v-old", 14),
-            (4, "/music/reviewed.mp3", 100, 1, "likely_transcoded", "v-current", 15),
-            (5, "/music/reanalysing.mp3", 100, 1, "likely_transcoded", "v-current", 15),
+            (1, "/music/clear.mp3", 100, 1, "likely_transcoded", "v-current", 15, "mp3", 0, 0),
+            (2, "/music/uncertain.mp3", 100, 1, "inconclusive", "v-current", 15, "mp3", 0, 0),
+            (3, "/music/old.mp3", 100, 1, "likely_transcoded", "v-old", 14, "mp3", 0, 0),
+            (4, "/music/reviewed.mp3", 100, 1, "likely_transcoded", "v-current", 15, "mp3", 0, 0),
+            (5, "/music/reanalysing.mp3", 100, 1, "likely_transcoded", "v-current", 15, "mp3", 0, 0),
+            (6, "/music/vbr.mp3", 100, 1, "likely_transcoded", "v-current", 15, "mp3", 1, 0),
+            (7, "/music/lossless.flac", 100, 1, "likely_transcoded", "v-current", 15, "flac", 0, 0),
+            (8, "/music/override.mp3", 100, 1, "likely_transcoded", "v-current", 15, "mp3", 0, 1),
         ],
     )
     connection.execute(
