@@ -203,6 +203,8 @@ def read_settings() -> dict:
             replacement_search_url = _DEFAULTS["replacement_search_url"]
         else:
             replacement_search_url = data["replacement_search_url"]
+            if isinstance(replacement_search_url, str):
+                replacement_search_url = replacement_search_url.strip()
             if not valid_search_url_template(replacement_search_url):
                 replacement_search_url = ""
         return {
@@ -252,21 +254,21 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
         def make_backup(source: Path, prefix: str) -> Path:
             fd, backup_name = tempfile.mkstemp(prefix=prefix, dir=str(source.parent))
             os.close(fd)
-            os.unlink(backup_name)
             backup = Path(backup_name)
             try:
-                # Prefer a hard link: it preserves the original inode without
-                # reading it, including unreadable legacy settings files.
+                # A hard link needs a destination path that does not exist.
+                backup.unlink()
                 try:
                     os.link(source, backup)
                 except OSError as link_error:
-                    # Some filesystems (notably certain NAS/shared-volume
-                    # configurations) do not support hard links. A copy is
-                    # the only safe fallback: never move the live settings
-                    # file away, even briefly, because a process crash cannot
-                    # run the exception rollback below.
+                    # Recreate the destination with private permissions before
+                    # copying. copyfile writes into this existing 0600 file and
+                    # does not expose source permissions during the copy.
                     try:
-                        shutil.copy2(source, backup)
+                        fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                        os.close(fd)
+                        shutil.copyfile(source, backup)
+                        os.chmod(backup, 0o600)
                     except OSError as copy_error:
                         raise copy_error from link_error
                 return backup
@@ -370,7 +372,10 @@ class SettingsUpdate(BaseModel):
 
     @validator("replacement_search_url")
     def validate_replacement_search_url(cls, value):
-        if value is None or not valid_search_url_template(value):
+        if value is None:
+            raise ValueError("Replacement search URL must be HTTPS and may use only {artist}, {album}, {track}, and {query}.")
+        value = value.strip()
+        if not valid_search_url_template(value):
             raise ValueError("Replacement search URL must be HTTPS and may use only {artist}, {album}, {track}, and {query}.")
         return value
 
