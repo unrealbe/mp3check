@@ -29,6 +29,7 @@ def _assessment(stored: dict) -> dict:
             "cutoff_spread_hz", "valid_segment_count", "total_segment_count",
             "segment_cutoffs_hz", "sampled_windows", "skipped_windows",
             "decoded_duration_seconds", "decode_stopped_at_seconds", "decode_interrupted",
+            "coverage_unknown",
         )
     }
     # Only complete measurements are eligible for this assessment-only backfill.
