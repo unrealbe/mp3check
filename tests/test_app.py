@@ -578,3 +578,58 @@ def test_mp3_frame_sampling_reads_each_window_in_one_batch(tmp_path, monkeypatch
     assert len(bitrates) >= 32
     assert set(bitrates) == {9}
     assert counts == {"seek": 8, "read": 8}
+
+
+
+def test_decode_recovery_without_duration_keeps_coverage_unknown(monkeypatch):
+    from app import main
+
+    windows = [(0.0, 20.0), (76.0, 96.0), (152.0, 172.0),
+               (228.0, 248.0), (304.0, 324.0), (380.0, 400.0)]
+
+    def failed_initial_decode(*args, **kwargs):
+        raise main.HTTPException(400, "initial decode failed")
+
+    monkeypatch.setattr(main, "sample_windows", lambda duration: windows)
+    monkeypatch.setattr(main, "decode", failed_initial_decode)
+    monkeypatch.setattr(main, "decoded_duration", lambda path: None)
+    monkeypatch.setattr(
+        main, "_decode_windows_individually",
+        lambda *args, **kwargs: main.Decoded([0.0], windows),
+    )
+
+    recovered = main._decode_for_analysis(
+        "damaged.mp3", {"sample_rate": 44_100, "duration": 400.0}
+    )
+
+    assert recovered.windows == windows
+    assert recovered.decode_interrupted is True
+
+
+def test_decode_recovery_after_confirmed_clean_eof_remains_coverage_known(monkeypatch):
+    from app import main
+
+    windows = [(0.0, 20.0), (56.0, 76.0), (112.0, 132.0),
+               (168.0, 188.0), (224.0, 244.0), (280.0, 300.0)]
+
+    def failed_initial_decode(*args, **kwargs):
+        raise main.HTTPException(400, "initial decode failed")
+
+    monkeypatch.setattr(main, "sample_windows", lambda duration: windows)
+    monkeypatch.setattr(main, "decode", failed_initial_decode)
+    monkeypatch.setattr(
+        main, "decoded_duration",
+        lambda path: main.DurationMeasurement(300.0, True),
+    )
+    monkeypatch.setattr(
+        main, "_decode_windows_individually",
+        lambda *args, **kwargs: main.Decoded([0.0], windows),
+    )
+
+    recovered = main._decode_for_analysis(
+        "clean-eof.mp3", {"sample_rate": 44_100, "duration": 400.0}
+    )
+
+    assert recovered.decoded_seconds == 300.0
+    assert recovered.decode_interrupted is False
+    assert recovered.stopped_at_seconds is None
