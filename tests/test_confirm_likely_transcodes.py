@@ -111,3 +111,28 @@ def test_apply_is_idempotent(tmp_path, monkeypatch):
     assert first["confirmed"] == 1
     assert second["confirmed"] == 0
     assert second["backup"] is None
+
+
+def test_apply_handles_malformed_result_json_consistently(tmp_path, monkeypatch):
+    db_path = tmp_path / "mp3check.db"
+    _database(db_path)
+    connection = sqlite3.connect(db_path)
+    connection.execute(
+        "UPDATE files SET result_json=? WHERE path='/music/clear.mp3'",
+        ("{malformed",),
+    )
+    connection.commit()
+    connection.close()
+    monkeypatch.setattr(script, "analyzer_version", lambda: "v-current")
+    monkeypatch.setattr(script, "ANALYZER_REVISION", 15)
+
+    report = script.migrate_database(db_path, apply=True)
+
+    assert report["likely_transcodes_to_confirm"] == 1
+    assert report["confirmed"] == 1
+    connection = sqlite3.connect(db_path)
+    decision = connection.execute(
+        "SELECT decision FROM reviews WHERE path='/music/clear.mp3'"
+    ).fetchone()[0]
+    connection.close()
+    assert decision == "indeed_transcode"
