@@ -97,6 +97,8 @@ def test_apply_confirms_only_current_likely_results_and_creates_backup(tmp_path,
         "/music/reviewed.mp3": "not_a_transcode",
         "/music/clear.mp3": "indeed_transcode",
     }
+    # The apply path must enforce the same review-only exclusion as dry-run.
+    assert "/music/review-only.mp3" not in reviews
 
 
 def test_apply_is_idempotent(tmp_path, monkeypatch):
