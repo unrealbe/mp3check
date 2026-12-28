@@ -738,6 +738,9 @@ def test_unknown_mode_320_with_high_confidence_profile_at_or_below_192_is_likely
         assert result["estimated_kbps"] is None
         assert result["spectral_profile_kbps"] == expected_profile
         assert result["spectral_profile_confidence"] == "high"
+        # These profiles already met the pre-existing high-confidence bulk
+        # confirmation policy before the lower-confidence cohort was added.
+        assert result["bulk_confirmation_eligible"] is True
         assert any(f["key"] == "strong_spectral_profile_mismatch" for f in result["findings"])
         assert "not a recovered source bitrate" in result["explanation"]
 
@@ -855,3 +858,60 @@ def test_spectral_profile_confidence_is_high_only_for_repeatable_full_coverage()
         short_measurements,
     )
     assert short_clip["spectral_profile_confidence"] == "medium"
+
+
+
+@pytest.mark.parametrize(
+    "coverage_change",
+    [
+        {"coverage_unknown": True},
+        {"skipped_windows": [{"start_seconds": 20.0, "end_seconds": 40.0}]},
+        {"decode_interrupted": True},
+        {"decode_stopped_at_seconds": 80.0},
+    ],
+)
+def test_unknown_mode_320_stable_256_profile_rejects_incomplete_coverage(coverage_change):
+    measurements = _mp3_measurements(19_400)
+    measurements.update({
+        "cutoff_stable": True,
+        "valid_segment_count": 6,
+        "total_segment_count": 6,
+        "valid_segment_ratio": 1.0,
+        "cutoff_spread_hz": 24,
+        **coverage_change,
+    })
+
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        measurements,
+    )
+
+    assert result["status"] == "inconclusive"
+
+
+@pytest.mark.parametrize(
+    "coverage_change",
+    [
+        {"coverage_unknown": True},
+        {"skipped_windows": [{"start_seconds": 20.0, "end_seconds": 40.0}]},
+        {"decode_interrupted": True},
+        {"decode_stopped_at_seconds": 80.0},
+    ],
+)
+def test_unknown_mode_320_20khz_compatibility_rejects_incomplete_coverage(coverage_change):
+    measurements = _mp3_measurements(20_000)
+    measurements.update({
+        "cutoff_stable": True,
+        "valid_segment_count": 6,
+        "total_segment_count": 6,
+        "valid_segment_ratio": 1.0,
+        "cutoff_spread_hz": 24,
+        **coverage_change,
+    })
+
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        measurements,
+    )
+
+    assert result["status"] == "inconclusive"
