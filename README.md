@@ -252,6 +252,8 @@ docker exec -it <mp3check-container-name> python /srv/scripts/reassess_stored_me
 
 Only after reviewing the counts, run with `--apply`. This applies the assessment rules currently in `app/analysis.py`. The current assessment revision is 5: stable calibrated CBR profile mismatches are flagged for review even when the indicated profile is only one tier below the reported bitrate, while the ambiguous 256/320 transition band remains inconclusive. Reported 320 kbps unknown-mode MP3s with a coherent lower spectral profile can also be flagged as review-only candidates when the saved analysis explicitly confirms known coverage; these candidates are never eligible for automatic bulk confirmation. Live analysis stores that coverage evidence so reassessment can reproduce the same decision. Legacy records without explicit coverage evidence remain conservative.
 
+**Rollback warning:** The review-only bulk-confirmation restriction is enforced by the `confirm_likely_transcodes.py` version shipped with this assessment revision. Older images do not read the `bulk_confirmation_eligible` marker. If you roll back the container while keeping this database, do not run `confirm_likely_transcodes.py --apply` from the older image; restore the current compatible image before using that maintenance command. The normal application review flow is unaffected.
+
 
 ## Library scanning and data safety
 
