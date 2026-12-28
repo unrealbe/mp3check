@@ -588,6 +588,7 @@ def _decode_for_analysis(path, info):
             # The confirmed decodable duration is now a short track. Decode
             # that complete prefix normally; the 80-second damaged-prefix
             # fallback is not appropriate for a clean, shorter EOF.
+            expected = min(float(measured_seconds), MAX_SECONDS) * sr
             try:
                 retry = decode(path, sr, measured_seconds)
             except HTTPException as exc:
@@ -595,7 +596,6 @@ def _decode_for_analysis(path, info):
                     raise
                 failure = failure or exc
             else:
-                expected = min(float(measured_seconds), MAX_SECONDS) * sr
                 if len(retry) >= max(N_FFT * 4, 0.9 * expected):
                     return Decoded(retry, [], measured_seconds)
             fallback = _decode_prefix_tolerantly(path, sr)
