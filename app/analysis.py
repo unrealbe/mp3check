@@ -392,6 +392,10 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             and claimed == 320
             and int(info.get("sample_rate") or 0) == 44_100
             and cutoff >= UNKNOWN_MODE_320_MIN_CUTOFF_HZ
+            and not measurements.get("coverage_unknown", False)
+            and not measurements.get("skipped_windows")
+            and not measurements.get("decode_interrupted", False)
+            and measurements.get("decode_stopped_at_seconds") is None
         ):
             findings.append({
                 "key": "high_bitrate_spectral_compatibility",
@@ -424,6 +428,15 @@ def _assess_file(info: dict, measurements: dict) -> dict:
         partial_spread = measurements.get("cutoff_spread_hz")
         partial_valid = int(measurements.get("valid_segment_count") or 0)
         partial_total = int(measurements.get("total_segment_count") or 0)
+        high_confidence_profile = (
+            stable
+            and partial_valid >= MIN_VALID_SEGMENTS
+            and partial_total >= MIN_VALID_SEGMENTS
+            and partial_ratio >= 0.9
+            and partial_spread is not None
+            and partial_spread <= 300
+            and cutoff < HIGH_BITRATE_BOUNDARY_HZ - HIGH_BITRATE_BOUNDARY_MARGIN_HZ
+        )
         partial_coverage_ok = (
             not measurements.get("coverage_unknown", False)
             and not measurements.get("skipped_windows")
@@ -460,9 +473,10 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             return {
                 "status": "likely_transcoded",
                 "estimated_kbps": None,
-                # This lower-confidence cohort is review-only and must never be
-                # auto-certified by the maintenance bulk-confirm command.
-                "bulk_confirmation_eligible": False,
+                # Preserve the existing bulk-confirm policy for profiles that
+                # already satisfy the stable high-confidence fallback. Only
+                # newly admitted lower-confidence profiles remain review-only.
+                "bulk_confirmation_eligible": high_confidence_profile,
                 "spectral_profile_kbps": partial_profile,
                 "findings": findings,
                 "explanation": (
