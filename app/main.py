@@ -608,7 +608,12 @@ def _decode_for_analysis(path, info):
         path, sr, windows, stopped_at=measured_seconds if measured and not complete else None
     )
     if result is not None:
-        return result
+        # If the initial full decode failed and FFmpeg could not establish a
+        # decoded duration, successful window recovery does not prove complete
+        # coverage. A confirmed clean EOF recovery above remains eligible.
+        return result._replace(
+            decode_interrupted=result.decode_interrupted or measured is None
+        )
 
     # Short, damaged tracks may not have four 20-second windows. Decode a
     # bounded prefix while tolerating errors, without claiming it is the full file.
