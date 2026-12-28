@@ -640,8 +640,9 @@ def test_decode_recovery_after_confirmed_clean_eof_remains_coverage_known(monkey
     "recovered_samples,expected_interrupted",
     [(80_500, True), (82_000, False)],
 )
+@pytest.mark.parametrize("retry_raises", [False, True])
 def test_short_tolerant_fallback_checks_recovered_duration_coverage(
-    monkeypatch, recovered_samples, expected_interrupted
+    monkeypatch, recovered_samples, expected_interrupted, retry_raises
 ):
     from app import main
 
@@ -652,7 +653,16 @@ def test_short_tolerant_fallback_checks_recovered_duration_coverage(
         main, "sample_windows",
         lambda duration: windows if duration > 120 else [],
     )
-    monkeypatch.setattr(main, "decode", lambda *args, **kwargs: [0.0])
+    decode_calls = 0
+
+    def decode_with_optional_retry_error(*args, **kwargs):
+        nonlocal decode_calls
+        decode_calls += 1
+        if retry_raises and decode_calls == 2:
+            raise main.HTTPException(400, "corrected decode failed")
+        return [0.0]
+
+    monkeypatch.setattr(main, "decode", decode_with_optional_retry_error)
     monkeypatch.setattr(
         main, "decoded_duration",
         lambda path: main.DurationMeasurement(90.0, True),
