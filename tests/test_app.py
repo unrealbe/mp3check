@@ -633,3 +633,38 @@ def test_decode_recovery_after_confirmed_clean_eof_remains_coverage_known(monkey
     assert recovered.decoded_seconds == 300.0
     assert recovered.decode_interrupted is False
     assert recovered.stopped_at_seconds is None
+
+
+
+@pytest.mark.parametrize(
+    "recovered_samples,expected_interrupted",
+    [(80_500, True), (82_000, False)],
+)
+def test_short_tolerant_fallback_checks_recovered_duration_coverage(
+    monkeypatch, recovered_samples, expected_interrupted
+):
+    from app import main
+
+    windows = [(0.0, 20.0), (76.0, 96.0), (152.0, 172.0),
+               (228.0, 248.0), (304.0, 324.0), (380.0, 400.0)]
+    monkeypatch.setattr(main, "N_FFT", 10)
+    monkeypatch.setattr(
+        main, "sample_windows",
+        lambda duration: windows if duration > 120 else [],
+    )
+    monkeypatch.setattr(main, "decode", lambda *args, **kwargs: [0.0])
+    monkeypatch.setattr(
+        main, "decoded_duration",
+        lambda path: main.DurationMeasurement(90.0, True),
+    )
+    monkeypatch.setattr(
+        main, "_decode_prefix_tolerantly",
+        lambda *args, **kwargs: main.Decoded([0.0] * recovered_samples, []),
+    )
+
+    recovered = main._decode_for_analysis(
+        "short-recovery.mp3", {"sample_rate": 1_000, "duration": 400.0}
+    )
+
+    assert recovered.decoded_seconds == 90.0
+    assert recovered.decode_interrupted is expected_interrupted
