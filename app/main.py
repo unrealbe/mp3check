@@ -600,7 +600,13 @@ def _decode_for_analysis(path, info):
                     return Decoded(retry, [], measured_seconds)
             fallback = _decode_prefix_tolerantly(path, sr)
             if fallback is not None:
-                return fallback._replace(decoded_seconds=measured_seconds)
+                fallback_covers_duration = len(fallback.samples) >= max(
+                    N_FFT * 4, 0.9 * expected
+                )
+                return fallback._replace(
+                    decoded_seconds=measured_seconds,
+                    decode_interrupted=not fallback_covers_duration,
+                )
 
     # Incomplete decode: preserve the original full-track sample positions.
     # This allows windows after a damaged stretch to be inspected as well.
