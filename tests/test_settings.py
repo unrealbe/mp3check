@@ -691,6 +691,44 @@ def test_failed_settings_restore_retains_backup_for_recovery(monkeypatch, tmp_pa
     assert "manual recovery" in detail
 
 
+def test_incomplete_first_save_rollback_does_not_claim_missing_backups(monkeypatch, tmp_path):
+    from app import settings as settings_module
+
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    sidecar = settings_module.replacement_search_settings_path()
+    real_unlink = Path.unlink
+
+    def fail_sidecar_unlink(path, *args, **kwargs):
+        if path == sidecar and path.exists():
+            raise OSError("simulated sidecar rollback unlink failure")
+        return real_unlink(path, *args, **kwargs)
+
+    real_write = settings_module._write_json_atomic
+
+    def fail_primary_write(path, payload):
+        if path == settings_file:
+            raise OSError("simulated first primary write failure")
+        return real_write(path, payload)
+
+    monkeypatch.setattr(Path, "unlink", fail_sidecar_unlink)
+    monkeypatch.setattr(settings_module, "_write_json_atomic", fail_primary_write)
+
+    failed = settings_client().put("/api/settings", json={
+        "theme": "dark", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://new.example/search/{query}",
+    })
+    assert failed.status_code == 500
+    assert sidecar.exists()
+    assert settings_module.read_settings()["replacement_search_url"] == "https://new.example/search/{query}"
+
+    detail = failed.json()["detail"].lower()
+    assert "new settings may still be active" in detail
+    assert "no original backup files were available" in detail
+    assert "check the active settings" in detail
+    assert not list(tmp_path.glob(".mp3check-*-backup-*"))
+
+
 def test_settings_backup_chains_hardlink_and_copy_errors(monkeypatch, tmp_path):
     from app import settings as settings_module
     from fastapi import HTTPException
