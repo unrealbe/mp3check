@@ -186,7 +186,11 @@ def test_settings_load_response_started_before_save_cannot_reenable_disabled_sea
     save_match = re.search(r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);", source, re.S)
     refresh_match = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
     updater_match = re.search(r"function settingsUpdateRenderedLinks\(\)\{.*?\n\}", source, re.S)
-    assert load_match and save_match and refresh_match and updater_match
+    dismiss_match = re.search(
+        r"\$\('settings-error-dismiss'\)\.addEventListener\('click',\(\)=>\{.*?\}\);",
+        source,
+    )
+    assert load_match and save_match and dismiss_match and refresh_match and updater_match
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsPolicyRefreshInFlight=null,settingsSaveInFlight=null,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
 const trackLinks=[{dataset:{replacementTrackPath:'Artist/Album/Track.mp3'},href:'https://old.example/',hidden:false}];
@@ -202,6 +206,7 @@ global.fetch=(url,opts={})=>new Promise(resolve=>pending.push({url,opts,resolve}
 const settingsApplyTheme=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReviewQueue=false;
 """
     program += updater_match.group(0) + "\n";
+    program += dismiss_match.group(0) + "\n";
     program += load_match.group(0) + "\n";
     program += refresh_match.group(0) + "\n";
     program += "const runSave=async()=>{" + save_match.group(1) + "};\n";
@@ -560,6 +565,9 @@ def test_legacy_backend_save_response_without_policy_stays_fail_closed():
 let settingsPolicyGeneration=0,settingsSavePending=false,settingsSaveInFlight=null;
 let replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate;
 const elements={
+ 'settings-error':{hidden:true},
+ 'settings-error-message':{textContent:''},
+ 'settings-error-dismiss':{addEventListener(type,handler){dismissHandlers[type]=handler;}},
  'settings-theme':{value:'dark'},'settings-advanced':{checked:false},
  'settings-workers':{value:'1'},'settings-replacement-search-url':{value:replacementSearchTemplate},
  'settings-save':{disabled:false},'settings-advanced-info':{hidden:false},
@@ -662,7 +670,7 @@ let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
 let settingsSaveInFlight=null,settingsPolicyRefreshInFlight=null;
 let replacementSearchTemplate='',settingsLoadedSearchTemplate='';
 let abortCount=0,nextTimerId=1,putSignal=null;
-const pendingTimers=new Map(),clearedTimers=[],toastMessages=[];
+const pendingTimers=new Map(),clearedTimers=[],toastMessages=[],dismissHandlers={};
 const elements={
  'settings-theme':{value:'dark'},
  'settings-advanced':{checked:false},
@@ -717,7 +725,11 @@ const libIncludeReviewQueue=false;
  if(!putSignal||putSignal.aborted!==true)throw new Error('timed-out PUT request did not receive an aborted signal');
  if(settingsSavePending||settingsSaveInFlight!==null)throw new Error('save barrier was not released');
  if($('settings-save').disabled)throw new Error('Save button remained disabled after timeout');
- if(!toastMessages.some(message=>message.includes('outcome is unknown')))throw new Error('timeout did not explain that save outcome is unknown');
+ if($('settings-error').hidden)throw new Error('save timeout warning was not shown inside Settings');
+ if(!$('settings-error-message').textContent.includes('outcome is unknown'))throw new Error('persistent warning did not explain that save outcome is unknown');
+ if(typeof dismissHandlers.click!=='function')throw new Error('persistent warning has no dismiss action');
+ dismissHandlers.click();
+ if(!$('settings-error').hidden||$('settings-error-message').textContent!=='')throw new Error('dismiss action did not clear the persistent warning');
  if(pendingTimers.size!==0||!clearedTimers.includes(saveTimer[0]))throw new Error('save timeout was not cleaned up');
 
  // The waiting Settings load must resume after the save timeout and clean up
