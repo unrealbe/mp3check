@@ -202,7 +202,6 @@ global.fetch=(url,opts={})=>new Promise(resolve=>pending.push({url,opts,resolve}
 const settingsApplyTheme=()=>{},libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReviewQueue=false;
 """
     program += updater_match.group(0) + "\n";
-    program += dismiss_match.group(0) + "\n";
     program += load_match.group(0) + "\n";
     program += refresh_match.group(0) + "\n";
     program += "const runSave=async()=>{" + save_match.group(1) + "};\n";
