@@ -177,7 +177,31 @@ def _calculate(row: sqlite3.Row):
         assessment = assess_file(info, measurements)
     except (TypeError, ValueError, OverflowError, KeyError):
         return None, "invalid_measurements"
-    updated = {**stored, **assessment, "assessment_revision": ASSESSMENT_REVISION}
+    coverage_incomplete = bool(
+        measurements.get("coverage_unknown")
+        or measurements.get("skipped_windows")
+        or measurements.get("decode_interrupted")
+        or measurements.get("decode_stopped_at_seconds") is not None
+    )
+    # This assessment-only backfill introduces a new review cohort; it must
+    # not revoke a verdict that the previous analyzer already exposed merely
+    # because older measurements now fail the stricter coverage gate. Preserve
+    # existing verdicts on incomplete/legacy coverage, while withholding any
+    # new promotion from those same measurements.
+    if row["status"] in ("likely_transcoded", "consistent") and coverage_incomplete:
+        preserved = dict(stored)
+        preserved["assessment_revision"] = ASSESSMENT_REVISION
+        return preserved, None
+
+    # A previous review-only marker is assessment output, not measurement
+    # evidence. Remove it before merging so it cannot survive when the new
+    # assessment no longer emits that restriction.
+    updated = {
+        key: value for key, value in stored.items()
+        if key != "bulk_confirmation_eligible"
+    }
+    updated.update(assessment)
+    updated["assessment_revision"] = ASSESSMENT_REVISION
     if "message" in updated:
         updated["message"] = assessment.get("explanation", updated.get("message"))
     return updated, None
