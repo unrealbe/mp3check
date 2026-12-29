@@ -353,7 +353,7 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                     recovery_detail = (
                         "Backup files were retained on the persistent data volume for manual recovery."
                         if retained_backups
-                        else "No original backup files were available; check the active settings before retrying."
+                        else "No backup files remain on the persistent data volume; check the active settings before retrying."
                     )
                 raise HTTPException(
                     500,
