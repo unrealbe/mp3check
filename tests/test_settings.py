@@ -886,3 +886,52 @@ def test_incomplete_sidecar_rollback_warns_new_policy_may_remain_active(monkeypa
     assert "new settings may still be active" in detail
     assert "backup files were retained" in detail
     assert "manual recovery" in detail
+
+def test_incomplete_rollback_preserves_warning_when_backup_lookup_fails(monkeypatch, tmp_path):
+    from app import settings as settings_module
+
+    settings_file = tmp_path / "settings.json"
+    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
+    client = settings_client()
+    saved = client.put("/api/settings", json={
+        "theme": "dark", "advanced_mode": True, "max_workers": 2,
+        "replacement_search_url": "https://old.example/search/{query}",
+    })
+    assert saved.status_code == 200
+
+    real_write = settings_module._write_json_atomic
+    real_replace = settings_module.os.replace
+    real_exists = Path.exists
+    backup_exists_calls = {}
+
+    def fail_primary_write(path, payload):
+        if path == settings_file:
+            raise OSError("simulated primary settings write failure")
+        return real_write(path, payload)
+
+    def fail_primary_restore(source, destination):
+        if Path(source).name.startswith(".mp3check-settings-backup-") and destination == settings_file:
+            raise OSError("simulated primary restore failure")
+        return real_replace(source, destination)
+
+    def fail_backup_lookup_after_restore_attempt(path):
+        if path.name.startswith(".mp3check-settings-backup-"):
+            backup_exists_calls[path] = backup_exists_calls.get(path, 0) + 1
+            if backup_exists_calls[path] >= 2:
+                raise OSError("simulated backup metadata lookup failure")
+        return real_exists(path)
+
+    monkeypatch.setattr(settings_module, "_write_json_atomic", fail_primary_write)
+    monkeypatch.setattr(settings_module.os, "replace", fail_primary_restore)
+    monkeypatch.setattr(Path, "exists", fail_backup_lookup_after_restore_attempt)
+
+    failed = client.put("/api/settings", json={
+        "theme": "light", "advanced_mode": False, "max_workers": 1,
+        "replacement_search_url": "https://new.example/search/{query}",
+    })
+    assert failed.status_code == 500
+    detail = failed.json()["detail"].lower()
+    assert "rollback was incomplete" in detail
+    assert "new settings may still be active" in detail
+    assert "backup availability could not be verified" in detail
+    assert "check the active settings" in detail
