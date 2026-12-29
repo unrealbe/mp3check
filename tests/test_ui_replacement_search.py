@@ -661,7 +661,7 @@ def test_settings_save_timeout_releases_waiting_settings_load_and_cleans_timers(
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
 let settingsSaveInFlight=null,settingsPolicyRefreshInFlight=null;
 let replacementSearchTemplate='',settingsLoadedSearchTemplate='';
-let abortCount=0,nextTimerId=1;
+let abortCount=0,nextTimerId=1,putSignal=null;
 const pendingTimers=new Map(),clearedTimers=[],toastMessages=[];
 const elements={
  'settings-theme':{value:'dark'},
@@ -674,11 +674,11 @@ const elements={
 };
 const $=id=>elements[id];
 global.AbortController=class {
- constructor(){this.signal={};this.aborted=false;}
- abort(){this.aborted=true;abortCount++;}
+ constructor(){this.signal={aborted:false};}
+ abort(){this.signal.aborted=true;abortCount++;}
 };
 global.fetch=async(url,options={})=>{
- if(options.method==='PUT')return new Promise(()=>{}); // Simulate a request that never settles.
+ if(options.method==='PUT'){putSignal=options.signal;return new Promise(()=>{});} // Simulate a request that never settles.
  return {ok:true,json:async()=>({
   theme:'light',advanced_mode:false,max_workers:2,replacement_search_url:''
  })};
@@ -714,6 +714,7 @@ const libIncludeReviewQueue=false;
  await saving;
  await loading;
  if(abortCount!==1)throw new Error('timed-out save did not abort its request');
+ if(!putSignal||putSignal.aborted!==true)throw new Error('timed-out PUT request did not receive an aborted signal');
  if(settingsSavePending||settingsSaveInFlight!==null)throw new Error('save barrier was not released');
  if($('settings-save').disabled)throw new Error('Save button remained disabled after timeout');
  if(!toastMessages.some(message=>message.includes('outcome is unknown')))throw new Error('timeout did not explain that save outcome is unknown');
