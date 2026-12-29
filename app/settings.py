@@ -338,9 +338,19 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
                 restored = restore_backup(marker_backup, marker, marker_existed) and restored
             preserve_backups = not restored
             if preserve_backups:
+                retained_backups = any(
+                    backup is not None and backup.exists()
+                    for backup in (primary_backup, sidecar_backup, marker_backup)
+                )
+                recovery_detail = (
+                    "Backup files were retained on the persistent data volume for manual recovery."
+                    if retained_backups
+                    else "No original backup files were available; check the active settings before retrying."
+                )
                 raise HTTPException(
                     500,
-                    "Settings rollback was incomplete; one or more new settings may still be active. Backup files were retained on the persistent data volume for manual recovery.",
+                    "Settings rollback was incomplete; one or more new settings may still be active. "
+                    + recovery_detail,
                 )
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
         except BaseException:
