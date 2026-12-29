@@ -643,3 +643,85 @@ async function runStalledBodyTimeout(expectedFetchCount){
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok", "Node test exited without completing its assertions"
+
+
+def test_settings_save_timeout_releases_waiting_settings_load_and_cleans_timers():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise Settings request timeout behavior")
+    load_match = re.search(r"async function settingsLoad\(\)\{.*?\n\}", source, re.S)
+    save_match = re.search(
+        r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);",
+        source, re.S,
+    )
+    assert load_match and save_match
+
+    program = r"""
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
+let settingsSaveInFlight=null,settingsPolicyRefreshInFlight=null;
+let abortCount=0,nextTimerId=1;
+const pendingTimers=new Map(),clearedTimers=[],toastMessages=[];
+const elements={
+ 'settings-theme':{value:'dark'},
+ 'settings-advanced':{checked:false},
+ 'settings-workers':{value:'1'},
+ 'settings-replacement-search-url':{value:''},
+ 'settings-save':{disabled:false},
+ 'settings-advanced-info':{hidden:false},
+ 'settings-dialog':{close(){}}
+};
+const $=id=>elements[id];
+global.AbortController=class {
+ constructor(){this.signal={};this.aborted=false;}
+ abort(){this.aborted=true;abortCount++;}
+};
+global.fetch=async(url,options={})=>{
+ if(options.method==='PUT')return new Promise(()=>{}); // Simulate a request that never settles.
+ return {ok:true,json:async()=>({
+  theme:'light',advanced_mode:false,max_workers:2,replacement_search_url:''
+ })};
+};
+const setTimeout=(callback,delay)=>{
+ const id=nextTimerId++;
+ pendingTimers.set(id,callback);
+ return id;
+};
+const clearTimeout=id=>{
+ clearedTimers.push(id);
+ pendingTimers.delete(id);
+};
+const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{};
+const libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{};
+const toast=message=>toastMessages.push(message);
+const libIncludeReviewQueue=false;
+"""
+    program += load_match.group(0) + "\n";
+    program += "const runSave=async()=>{" + save_match.group(1) + r"""
+};
+(async()=>{
+ const saving=runSave();
+ const saveTimer=[...pendingTimers.entries()][0];
+ if(!saveTimer)throw new Error('save timeout was not scheduled');
+ if(!$('settings-save').disabled)throw new Error('Save button was not disabled during save');
+ saveTimer[1]();
+ await saving;
+ if(abortCount!==1)throw new Error('timed-out save did not abort its request');
+ if(settingsSavePending||settingsSaveInFlight!==null)throw new Error('save barrier was not released');
+ if($('settings-save').disabled)throw new Error('Save button remained disabled after timeout');
+ if(!toastMessages.some(message=>message.includes('outcome is unknown')))throw new Error('timeout did not explain that save outcome is unknown');
+ if(pendingTimers.size!==0||!clearedTimers.includes(saveTimer[0]))throw new Error('save timeout was not cleaned up');
+
+ // Opening Settings while a save is pending waits on the save barrier.
+ // Once the save timeout fires, the load must proceed normally.
+ await settingsLoad();
+ if($('settings-theme').value!=='light'||$('settings-workers').value!=='2')throw new Error('Settings load did not resume after save timeout');
+ if(settingsLoadPending!==0)throw new Error('settings load counter was not released');
+ if(pendingTimers.size!==0)throw new Error('successful Settings load left a timeout behind');
+ if(clearedTimers.length!==2)throw new Error('save/load timeout timers were not both cleared');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok", "Node Settings timeout regression did not complete"
