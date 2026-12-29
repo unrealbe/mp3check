@@ -556,6 +556,14 @@ def _decode_for_analysis(path, info):
             if fallback is not None:
                 return fallback._replace(decode_interrupted=True)
             raise failure
+        # A zero exit code is not sufficient evidence that FFmpeg decoded the
+        # complete short track: damaged inputs can yield a truncated prefix
+        # while still exiting successfully. Require at least 90% of the
+        # duration reported by ffprobe before treating coverage as complete.
+        expected = min(float(duration), MAX_SECONDS) * sr
+        minimum = max(N_FFT * 4, 0.9 * expected)
+        if len(x) < minimum:
+            return Decoded(x, windows, decode_interrupted=True)
         return Decoded(x, windows)
 
     requested = sum(end - start for start, end in windows) * sr
