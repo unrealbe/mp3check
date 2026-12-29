@@ -340,7 +340,7 @@ def write_settings(settings: dict, *, persist_search_policy: bool = True) -> dic
             if preserve_backups:
                 raise HTTPException(
                     500,
-                    "Settings rollback was incomplete; backup files were retained on the persistent data volume for manual recovery.",
+                    "Settings rollback was incomplete; one or more new settings may still be active. Backup files were retained on the persistent data volume for manual recovery.",
                 )
             raise HTTPException(500, "Settings could not be saved; check the persistent data volume.")
         except BaseException:
