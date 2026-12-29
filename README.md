@@ -275,7 +275,7 @@ The Settings dialog lets you choose 1–4 parallel analysis workers for the next
 
 Settings requests use a client-side timeout. If a save times out, the browser aborts the request, but the server may already have committed the update; the result is therefore **unknown**, not necessarily failed. Reopen Settings or refresh the page and check the persisted values before retrying.
 
-If the API reports that rollback was incomplete, one or more new settings may still be active. Backup files are retained in the persistent settings directory for manual recovery. Do not remove those backups until the active settings and the recovery copies have been checked.
+If the API reports that rollback was incomplete, one or more new settings may still be active. When original backup files exist, they are retained in the persistent settings directory for manual recovery; do not remove them until the active settings and recovery copies have been checked. On a first save there may be no original files to back up, so the error will say when no recovery backups were available. In either case, check the active settings before retrying.
 
 ## API
 
