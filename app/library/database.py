@@ -442,7 +442,7 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     "WHERE files.path >= ? AND files.path < ? "
-                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
+                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override,0)=0 AND COALESCE(json_extract(CASE WHEN json_valid(files.result_json) THEN files.result_json ELSE '{}' END, '$.bulk_confirmation_eligible'), 1)=1 AND reviews.path IS NULL",
                     (prefix, upper),
                 ).fetchall()
                 accepted_at = now()
@@ -476,6 +476,7 @@ class Database:
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
             "AND COALESCE(files.compatibility_override,0)=0 "
+            "AND COALESCE(json_extract(CASE WHEN json_valid(files.result_json) THEN files.result_json ELSE '{}' END, '$.bulk_confirmation_eligible'), 1)=1 "
             "AND reviews.path IS NULL" + direct_clause,
             args,
         )
@@ -509,6 +510,7 @@ class Database:
                     "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
                     "AND COALESCE(files.compatibility_override,0)=0 "
+                    "AND COALESCE(json_extract(CASE WHEN json_valid(files.result_json) THEN files.result_json ELSE '{}' END, '$.bulk_confirmation_eligible'), 1)=1 "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
                 ).fetchall()
