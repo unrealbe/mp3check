@@ -915,3 +915,32 @@ def test_unknown_mode_320_20khz_compatibility_rejects_incomplete_coverage(covera
     )
 
     assert result["status"] == "inconclusive"
+
+
+@pytest.mark.parametrize(
+    "cutoff,expected",
+    [
+        (19_089, "likely_transcoded"),
+        (19_090, "inconclusive"),
+    ],
+)
+def test_unknown_mode_320_lower_profile_boundary_at_192_to_256_reference(cutoff, expected):
+    measurements = _mp3_measurements(cutoff)
+    measurements.update({
+        "cutoff_stable": False,
+        "valid_segment_count": 3,
+        "total_segment_count": 6,
+        "valid_segment_ratio": 0.5,
+        "cutoff_spread_hz": 1_200,
+        "coverage_unknown": False,
+    })
+    result = assess_file(
+        {"codec": "mp3", "lossless": False, "claimed_kbps": 320, "vbr": None, "sample_rate": 44_100},
+        measurements,
+    )
+    assert result["status"] == expected
+    if expected == "likely_transcoded":
+        assert result["spectral_profile_kbps"] == 192
+        assert result["bulk_confirmation_eligible"] is False
+    else:
+        assert result["spectral_profile_kbps"] == 256
