@@ -137,3 +137,28 @@ def test_incomplete_decode_finding_does_not_claim_header_duration_mismatch():
     assert "decode_interrupted" in findings
     assert "header_duration_mismatch" not in findings
     assert "not necessarily the end" in findings["decode_interrupted"]["detail"]
+
+
+def test_short_decode_with_success_exit_but_truncated_samples_marks_coverage_unknown(monkeypatch):
+    partial = np.zeros(int(70 * SR), dtype=np.float32)
+    monkeypatch.setattr(main, "decode", lambda *a: partial)
+    monkeypatch.setattr(main, "decoded_duration", lambda p: pytest.fail("clean short decode must not be reprobed"))
+
+    result = main._decode_for_analysis("truncated-short.mp3", _info(100.0))
+
+    assert result.samples is partial
+    assert result.windows == []
+    assert result.decode_interrupted is True
+
+    info = {
+        "codec": "mp3", "sample_rate": SR, "duration": 100.0,
+        "claimed_kbps": 320, "vbr": None,
+    }
+    measurements = {
+        "cutoff_hz": 18_750, "cutoff_stable": True,
+        "valid_segment_count": 4, "total_segment_count": 6,
+        "valid_segment_ratio": 4 / 6, "cutoff_spread_hz": 250,
+        "coverage_unknown": True, "decode_interrupted": True,
+    }
+    assert assess_file(info, measurements)["status"] == "inconclusive"
+
