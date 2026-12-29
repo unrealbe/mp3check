@@ -724,7 +724,7 @@ def test_incomplete_first_save_rollback_does_not_claim_missing_backups(monkeypat
 
     detail = failed.json()["detail"].lower()
     assert "new settings may still be active" in detail
-    assert "no backup files remain on the persistent data volume" in detail
+    assert "no backup files from this save remain on the persistent data volume" in detail
     assert "check the active settings" in detail
     assert not list(tmp_path.glob(".mp3check-*-backup-*"))
 
