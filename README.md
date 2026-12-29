@@ -271,6 +271,12 @@ The SQLite database should be stored on a local filesystem volume rather than an
 
 The Settings dialog lets you choose 1–4 parallel analysis workers for the next library scan. The default is **1 (sequential)**. Start with 2 workers and increase only if the host has spare CPU and memory. Each worker analyses a file independently; the scan coordinator remains the sole owner of progress, pause/resume/stop state, durable checkpoints and SQLite writes. Changing this setting does not affect a scan already in progress. Parallelism is bounded to four workers to avoid unbounded resource use. For deployments managed through environment variables, `MP3CHECK_SCAN_WORKERS` can override the Settings value (valid range: 1–4; invalid values fall back to 1).
 
+### Settings save recovery
+
+Settings requests use a client-side timeout. If a save times out, the browser aborts the request, but the server may already have committed the update; the result is therefore **unknown**, not necessarily failed. Reopen Settings or refresh the page and check the persisted values before retrying.
+
+If the API reports that rollback was incomplete, one or more new settings may still be active. Backup files are retained in the persistent settings directory for manual recovery. Do not remove those backups until the active settings and the recovery copies have been checked.
+
 ## API
 
 The application exposes a FastAPI backend. Interactive API documentation is available at **`/docs`**.
