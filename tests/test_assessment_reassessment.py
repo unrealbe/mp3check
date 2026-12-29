@@ -488,3 +488,96 @@ def test_live_analyzer_result_round_trips_through_stored_reassessment(tmp_path, 
 
     assert report["status_counts"] == {"likely_transcoded": 1}
     assert report["audio_files_read"] is False
+
+
+def test_reassessment_preserves_existing_likely_verdict_with_skipped_window(tmp_path):
+    path = tmp_path / "mp3check.db"
+    previous = result(
+        status="likely_transcoded",
+        cutoff_hz=18_750,
+        segment_cutoffs_hz=[18_740, 18_750, 18_760, 18_755, None, None],
+        valid_segment_count=5,
+        total_segment_count=6,
+        valid_segment_ratio=5 / 6,
+        cutoff_spread_hz=250,
+        skipped_windows=[{"start_seconds": 80.0, "end_seconds": 100.0}],
+    )
+    db = Database(path)
+    db.save_result("/music/previously-suspect.mp3", 1000, 10, "old-version", previous, 15)
+    db._conn.close()
+
+    report = reassess_database(path, apply=True)
+
+    assert report["status_counts"] == {"likely_transcoded": 1}
+    conn = sqlite3.connect(path)
+    stored = json.loads(conn.execute(
+        "SELECT result_json FROM files WHERE path='/music/previously-suspect.mp3'"
+    ).fetchone()[0])
+    conn.close()
+    assert stored["status"] == "likely_transcoded"
+    assert stored["assessment_revision"] == ASSESSMENT_REVISION
+
+
+def test_reassessment_preserves_existing_consistent_verdict_when_legacy_coverage_is_unknown(tmp_path):
+    path = tmp_path / "mp3check.db"
+    previous = result(
+        status="consistent", vbr=None, cutoff_hz=20_100,
+    )
+    for key in ("coverage_unknown", "skipped_windows", "decoded_duration_seconds",
+                "decode_stopped_at_seconds", "decode_interrupted"):
+        previous.pop(key, None)
+    db = Database(path)
+    db.save_result("/music/previously-consistent.mp3", 1000, 10, "old-version", previous, 15)
+    db._conn.close()
+
+    report = reassess_database(path, apply=True)
+
+    assert report["status_counts"] == {"consistent": 1}
+    conn = sqlite3.connect(path)
+    status = conn.execute(
+        "SELECT status FROM files WHERE path='/music/previously-consistent.mp3'"
+    ).fetchone()[0]
+    conn.close()
+    assert status == "consistent"
+
+
+def test_legacy_low_confidence_unknown_mode_profile_is_not_promoted_without_explicit_clean_coverage(tmp_path):
+    path = tmp_path / "mp3check.db"
+    legacy = result(
+        vbr=None,
+        cutoff_hz=18_750,
+        segment_cutoffs_hz=[18_740, 18_750, 18_760, 18_755, None, None],
+        valid_segment_count=4,
+        total_segment_count=6,
+        valid_segment_ratio=4 / 6,
+        cutoff_spread_hz=250,
+    )
+    legacy.pop("coverage_unknown", None)
+    db = Database(path)
+    db.save_result("/music/legacy-partial-320.mp3", 1000, 10, "old-version", legacy, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["status_counts"] == {"inconclusive": 1}
+
+
+def test_reassessment_clears_stale_bulk_confirmation_marker_when_not_emitted(tmp_path):
+    path = tmp_path / "mp3check.db"
+    stored = result(
+        vbr=None, cutoff_hz=19_700, coverage_unknown=False,
+        bulk_confirmation_eligible=False,
+    )
+    db = Database(path)
+    db.save_result("/music/stale-marker.mp3", 1000, 10, "old-version", stored, 15)
+    db._conn.close()
+
+    reassess_database(path, apply=True)
+
+    conn = sqlite3.connect(path)
+    updated = json.loads(conn.execute(
+        "SELECT result_json FROM files WHERE path='/music/stale-marker.mp3'"
+    ).fetchone()[0])
+    conn.close()
+    assert updated["status"] == "inconclusive"
+    assert "bulk_confirmation_eligible" not in updated
