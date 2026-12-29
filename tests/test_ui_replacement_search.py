@@ -701,20 +701,22 @@ const libIncludeReviewQueue=false;
 };
 (async()=>{
  const saving=runSave();
+ const loading=settingsLoad(); // Waits on the in-flight save barrier.
+ if(settingsLoadPending!==0)throw new Error('Settings load did not wait for the pending save');
  const saveTimer=[...pendingTimers.entries()][0];
  if(!saveTimer)throw new Error('save timeout was not scheduled');
  if(!$('settings-save').disabled)throw new Error('Save button was not disabled during save');
  saveTimer[1]();
  await saving;
+ await loading;
  if(abortCount!==1)throw new Error('timed-out save did not abort its request');
  if(settingsSavePending||settingsSaveInFlight!==null)throw new Error('save barrier was not released');
  if($('settings-save').disabled)throw new Error('Save button remained disabled after timeout');
  if(!toastMessages.some(message=>message.includes('outcome is unknown')))throw new Error('timeout did not explain that save outcome is unknown');
  if(pendingTimers.size!==0||!clearedTimers.includes(saveTimer[0]))throw new Error('save timeout was not cleaned up');
 
- // Opening Settings while a save is pending waits on the save barrier.
- // Once the save timeout fires, the load must proceed normally.
- await settingsLoad();
+ // The waiting Settings load must resume after the save timeout and clean up
+ // its own timeout after the GET succeeds.
  if($('settings-theme').value!=='light'||$('settings-workers').value!=='2')throw new Error('Settings load did not resume after save timeout');
  if(settingsLoadPending!==0)throw new Error('settings load counter was not released');
  if(pendingTimers.size!==0)throw new Error('successful Settings load left a timeout behind');
