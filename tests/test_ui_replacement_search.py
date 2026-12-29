@@ -701,6 +701,9 @@ const libIncludeReviewQueue=false;
 };
 (async()=>{
  const saving=runSave();
+ // The async save handler may yield while constructing its request before the
+ // timeout promise is registered. Flush microtasks before inspecting timers.
+ for(let i=0;i<10&&pendingTimers.size===0;i++)await Promise.resolve();
  const loading=settingsLoad(); // Waits on the in-flight save barrier.
  if(settingsLoadPending!==0)throw new Error('Settings load did not wait for the pending save');
  const saveTimer=[...pendingTimers.entries()][0];
