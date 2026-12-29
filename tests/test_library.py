@@ -3073,3 +3073,29 @@ def test_review_only_assessments_are_excluded_from_all_folder_bulk_actions(libra
         "SELECT id FROM files WHERE path=?", (str(reject_only),)
     )[0]["id"]
     assert library.db.accept_file(reject_id, "indeed_transcode") is True
+
+
+
+def test_album_bulk_review_count_excludes_review_only_tracks_but_keeps_them_visible(library):
+    album = library.root / "Mixed Album"
+    eligible = album / "eligible.mp3"
+    review_only = album / "review-only.mp3"
+    for path, result_json in (
+        (eligible, "{}"),
+        (review_only, '{"bulk_confirmation_eligible": false}'),
+    ):
+        library.db._run(
+            "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr,reported_kbps,result_json) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (str(path), 100, 1, "v1", "inconclusive", "mp3", 0, 320, result_json),
+        )
+
+    albums = library.db.albums_needing_review(str(library.root), include_details=True)
+    summary = next(item for item in albums if item["path"] == str(album))
+
+    assert summary["tracks"] == 2
+    assert summary["inconclusive"] == 2
+    assert summary["bulk_review_tracks"] == 1
+    assert {track["name"] for track in summary["suspicious_tracks"]} == {
+        "eligible.mp3", "review-only.mp3"
+    }
