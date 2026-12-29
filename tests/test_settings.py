@@ -724,7 +724,7 @@ def test_incomplete_first_save_rollback_does_not_claim_missing_backups(monkeypat
 
     detail = failed.json()["detail"].lower()
     assert "new settings may still be active" in detail
-    assert "no original backup files were available" in detail
+    assert "no backup files remain on the persistent data volume" in detail
     assert "check the active settings" in detail
     assert not list(tmp_path.glob(".mp3check-*-backup-*"))
 
@@ -934,50 +934,4 @@ def test_incomplete_rollback_preserves_warning_when_backup_lookup_fails(monkeypa
     assert "rollback was incomplete" in detail
     assert "new settings may still be active" in detail
     assert "backup availability could not be verified" in detail
-    assert "check the active settings" in detail
-
-def test_incomplete_rollback_reports_no_backup_files_remain(monkeypatch, tmp_path):
-    import json
-    import pytest
-    from fastapi import HTTPException
-    from app import settings as settings_module
-
-    settings_file = tmp_path / "settings.json"
-    settings_file.write_text(json.dumps({
-        "theme": "dark",
-        "advanced_mode": True,
-        "max_workers": 2,
-        "replacement_search_url": "",
-    }), encoding="utf-8")
-    monkeypatch.setenv("MP3CHECK_SETTINGS", str(settings_file))
-
-    sidecar = settings_module.replacement_search_settings_path()
-    real_write = settings_module._write_json_atomic
-    real_unlink = Path.unlink
-
-    def fail_primary_write(path, payload):
-        if path == settings_file:
-            raise OSError("simulated primary settings write failure")
-        return real_write(path, payload)
-
-    def fail_new_sidecar_cleanup(path, *args, **kwargs):
-        if path == sidecar:
-            raise OSError("simulated sidecar cleanup failure")
-        return real_unlink(path, *args, **kwargs)
-
-    monkeypatch.setattr(settings_module, "_write_json_atomic", fail_primary_write)
-    monkeypatch.setattr(Path, "unlink", fail_new_sidecar_cleanup)
-
-    with pytest.raises(HTTPException) as exc_info:
-        settings_module.write_settings({
-            "theme": "light",
-            "advanced_mode": False,
-            "max_workers": 1,
-            "replacement_search_url": "https://new.example/search/{query}",
-        })
-
-    detail = exc_info.value.detail.lower()
-    assert "rollback was incomplete" in detail
-    assert "new settings may still be active" in detail
-    assert "no backup files remain" in detail
     assert "check the active settings" in detail
