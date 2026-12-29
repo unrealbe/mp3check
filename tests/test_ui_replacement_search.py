@@ -705,6 +705,7 @@ const libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{};
 const toast=message=>toastMessages.push(message);
 const libIncludeReviewQueue=false;
 """
+    program += dismiss_match.group(0) + "\n";
     program += load_match.group(0) + "\n";
     program += "const runSave=async()=>{" + save_match.group(1) + r"""
 };
