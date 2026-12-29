@@ -248,7 +248,6 @@ $('settings-dialog').addEventListener('click',event=>{if(event.target===$('setti
 $('settings-advanced').addEventListener('change',()=>{$('settings-advanced-info').hidden=!$('settings-advanced').checked});
 
 $('settings-save').addEventListener('click',async()=>{
- $('settings-error').hidden=true;$('settings-error-message').textContent='';
  const button=$('settings-save');button.disabled=true;
  const requestVersion=++settingsPolicyGeneration;
  let saved=false;
