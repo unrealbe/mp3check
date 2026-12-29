@@ -660,6 +660,7 @@ def test_settings_save_timeout_releases_waiting_settings_load_and_cleans_timers(
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
 let settingsSaveInFlight=null,settingsPolicyRefreshInFlight=null;
+let replacementSearchTemplate='',settingsLoadedSearchTemplate='';
 let abortCount=0,nextTimerId=1;
 const pendingTimers=new Map(),clearedTimers=[],toastMessages=[];
 const elements={
