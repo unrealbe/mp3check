@@ -270,7 +270,7 @@ $('settings-save').addEventListener('click',async()=>{
    new Promise((_,reject)=>{
     timeoutId=setTimeout(()=>{
      controller.abort();
-     reject(new Error('Settings save timed out after 10 seconds'));
+     reject(new Error('Settings save timed out after 10 seconds; the save outcome is unknown. Reopen Settings to verify the stored value.'));
     },10000);
    })
   ])
