@@ -186,11 +186,7 @@ def test_settings_load_response_started_before_save_cannot_reenable_disabled_sea
     save_match = re.search(r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);", source, re.S)
     refresh_match = re.search(r"async function settingsRefreshReplacementSearchPolicy\(\)\{.*?\n\}", source, re.S)
     updater_match = re.search(r"function settingsUpdateRenderedLinks\(\)\{.*?\n\}", source, re.S)
-    dismiss_match = re.search(
-        r"\$\('settings-error-dismiss'\)\.addEventListener\('click',\(\)=>\{.*?\}\);",
-        source,
-    )
-    assert load_match and save_match and dismiss_match and refresh_match and updater_match
+    assert load_match and save_match and refresh_match and updater_match
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false,settingsPolicyRefreshInFlight=null,settingsSaveInFlight=null,replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate='https://monochrome.tf/search/{query}';
 const trackLinks=[{dataset:{replacementTrackPath:'Artist/Album/Track.mp3'},href:'https://old.example/',hidden:false}];
@@ -565,9 +561,6 @@ def test_legacy_backend_save_response_without_policy_stays_fail_closed():
 let settingsPolicyGeneration=0,settingsSavePending=false,settingsSaveInFlight=null;
 let replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate;
 const elements={
- 'settings-error':{hidden:true},
- 'settings-error-message':{textContent:''},
- 'settings-error-dismiss':{addEventListener(type,handler){dismissHandlers[type]=handler;}},
  'settings-theme':{value:'dark'},'settings-advanced':{checked:false},
  'settings-workers':{value:'1'},'settings-replacement-search-url':{value:replacementSearchTemplate},
  'settings-save':{disabled:false},'settings-advanced-info':{hidden:false},
@@ -663,7 +656,11 @@ def test_settings_save_timeout_releases_waiting_settings_load_and_cleans_timers(
         r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);",
         source, re.S,
     )
-    assert load_match and save_match
+    dismiss_match = re.search(
+        r"\$\('settings-error-dismiss'\)\.addEventListener\('click',\(\)=>\{.*?\}\);",
+        source,
+    )
+    assert load_match and save_match and dismiss_match
 
     program = r"""
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
@@ -672,6 +669,9 @@ let replacementSearchTemplate='',settingsLoadedSearchTemplate='';
 let abortCount=0,nextTimerId=1,putSignal=null;
 const pendingTimers=new Map(),clearedTimers=[],toastMessages=[],dismissHandlers={};
 const elements={
+ 'settings-error':{hidden:true},
+ 'settings-error-message':{textContent:''},
+ 'settings-error-dismiss':{addEventListener(type,handler){dismissHandlers[type]=handler;}},
  'settings-theme':{value:'dark'},
  'settings-advanced':{checked:false},
  'settings-workers':{value:'1'},
