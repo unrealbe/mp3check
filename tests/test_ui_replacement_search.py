@@ -665,7 +665,7 @@ def test_settings_save_timeout_releases_waiting_settings_load_and_cleans_timers(
 let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
 let settingsSaveInFlight=null,settingsPolicyRefreshInFlight=null;
 let replacementSearchTemplate='',settingsLoadedSearchTemplate='';
-let abortCount=0,nextTimerId=1,putSignal=null;
+let abortCount=0,nextTimerId=1,putSignal=null,putMode='hang';
 const pendingTimers=new Map(),clearedTimers=[],toastMessages=[],dismissHandlers={};
 const elements={
  'settings-error':{hidden:true},
@@ -685,7 +685,7 @@ global.AbortController=class {
  abort(){this.signal.aborted=true;abortCount++;}
 };
 global.fetch=async(url,options={})=>{
- if(options.method==='PUT'){putSignal=options.signal;return new Promise(()=>{});} // Simulate a request that never settles.
+ if(options.method==='PUT'){putSignal=options.signal;if(putMode==='hang')return new Promise(()=>{});return {ok:true,json:async()=>({theme:'light',advanced_mode:false,max_workers:2,replacement_search_url:''})};}
  return {ok:true,json:async()=>({
   theme:'light',advanced_mode:false,max_workers:2,replacement_search_url:''
  })};
@@ -739,6 +739,17 @@ const libIncludeReviewQueue=false;
  if(settingsLoadPending!==0)throw new Error('settings load counter was not released');
  if(pendingTimers.size!==0)throw new Error('successful Settings load left a timeout behind');
  if(clearedTimers.length!==2)throw new Error('save/load timeout timers were not both cleared');
+
+ // A later successful save must clear the stale warning before closing Settings.
+ $('settings-dialog').open=true;
+ $('settings-error').hidden=false;
+ $('settings-error-message').textContent='Previous save outcome is unknown';
+ putMode='success';
+ const successfulSave=runSave();
+ await successfulSave;
+ if(!$('settings-error').hidden||$('settings-error-message').textContent!=='')throw new Error('successful save did not clear the stale Settings warning');
+ if($('settings-dialog').open!==false)throw new Error('successful save did not close Settings');
+ if(!toastMessages.includes('Settings saved'))throw new Error('successful save did not show its confirmation');
  console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1)});
 """
