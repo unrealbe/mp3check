@@ -560,6 +560,7 @@ def test_legacy_backend_save_response_without_policy_stays_fail_closed():
 let settingsPolicyGeneration=0,settingsSavePending=false,settingsSaveInFlight=null;
 let replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate;
 const elements={
+ 'settings-error':{hidden:false},'settings-error-message':{textContent:'stale error'},
  'settings-theme':{value:'dark'},'settings-advanced':{checked:false},
  'settings-workers':{value:'1'},'settings-replacement-search-url':{value:replacementSearchTemplate},
  'settings-save':{disabled:false},'settings-advanced-info':{hidden:false},
@@ -580,6 +581,7 @@ const libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReview
  await runSave();
  if(Object.prototype.hasOwnProperty.call(sentBody,'replacement_search_url'))throw new Error('untouched policy was unexpectedly submitted');
  if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!=='')throw new Error('legacy PUT response re-enabled the default provider');
+ if(!$('settings-error').hidden||$('settings-error-message').textContent!=='')throw new Error('successful legacy save did not clear the stale Settings warning');
  console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1)});
 """
