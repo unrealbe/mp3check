@@ -62,6 +62,10 @@ def summarize_rows(rows) -> dict:
     by_mode_profile = defaultdict(Counter)
     profile_unknown_mode = Counter()
     high_quality_320 = Counter()
+    by_finding = Counter()
+    by_codec_mode_reported = Counter()
+    by_sample_rate = Counter()
+    measurement_quality = Counter()
     malformed_json = 0
     missing_profile = 0
     inconclusive_total = 0
@@ -94,10 +98,48 @@ def summarize_rows(rows) -> dict:
             profile_unknown_mode[profile] += 1
 
         findings = result.get("findings")
+        finding_names = []
         if isinstance(findings, list):
             for finding in findings:
                 if isinstance(finding, dict) and finding.get("key"):
-                    finding_keys[str(finding["key"])] += 1
+                    key = str(finding["key"])
+                    finding_keys[key] += 1
+                    finding_names.append(key)
+        if finding_names:
+            # Count one primary finding per track to keep this distribution
+            # mutually exclusive and useful for prioritising large cohorts.
+            by_finding[finding_names[0]] += 1
+        by_codec_mode_reported[
+            f"{_bucket(row['codec'])}|{mode}|{reported}"
+        ] += 1
+        by_sample_rate[_bucket(row["sample_rate"])] += 1
+
+        try:
+            valid = result.get("valid_segment_count")
+            total = result.get("total_segment_count")
+            ratio = float(result.get("valid_segment_ratio"))
+            spread = float(result.get("cutoff_spread_hz"))
+            if type(valid) is not int or type(total) is not int:
+                quality = "segment_counts_missing"
+            elif total <= 0 or valid < 0 or valid > total:
+                quality = "segment_counts_invalid"
+            elif valid == 0:
+                quality = "no_valid_segments"
+            elif valid < 3:
+                quality = "one_or_two_valid_segments"
+            elif valid < 4:
+                quality = "three_valid_segments"
+            elif ratio < 0.5:
+                quality = "four_plus_but_low_coverage"
+            elif ratio < 0.9:
+                quality = "partial_coverage_50_to_89"
+            elif spread > 300:
+                quality = "high_spread_over_300hz"
+            else:
+                quality = "stable_high_coverage"
+        except (TypeError, ValueError, OverflowError):
+            quality = "measurement_fields_invalid"
+        measurement_quality[quality] += 1
 
         # The calibrated profile is CBR-equivalent. Keep unknown-mode rows
         # visible as candidates for further validation, but never include VBR.
@@ -114,6 +156,12 @@ def summarize_rows(rows) -> dict:
         "inconclusive_by_reported_kbps": dict(sorted(by_reported.items())),
         "inconclusive_by_spectral_profile_kbps": dict(sorted(by_profile.items())),
         "inconclusive_by_profile_confidence": dict(sorted(by_confidence.items())),
+        "inconclusive_by_primary_finding": dict(sorted(by_finding.items())),
+        "inconclusive_by_codec_mode_reported_kbps": dict(
+            sorted(by_codec_mode_reported.items(), key=lambda item: (-item[1], item[0]))
+        ),
+        "inconclusive_by_sample_rate": dict(sorted(by_sample_rate.items())),
+        "inconclusive_measurement_quality": dict(sorted(measurement_quality.items())),
         "inconclusive_by_mode_and_profile": {
             mode: dict(sorted(counts.items()))
             for mode, counts in sorted(by_mode_profile.items())
