@@ -677,7 +677,7 @@ const elements={
  'settings-replacement-search-url':{value:''},
  'settings-save':{disabled:false},
  'settings-advanced-info':{hidden:false},
- 'settings-dialog':{close(){}}
+ 'settings-dialog':{open:false,close(){this.open=false}}
 };
 const $=id=>elements[id];
 global.AbortController=class {
@@ -727,6 +727,7 @@ const libIncludeReviewQueue=false;
  if($('settings-save').disabled)throw new Error('Save button remained disabled after timeout');
  if($('settings-error').hidden)throw new Error('save timeout warning was not shown inside Settings');
  if(!$('settings-error-message').textContent.includes('outcome is unknown'))throw new Error('persistent warning did not explain that save outcome is unknown');
+ if(!toastMessages.some(message=>String(message).includes('outcome is unknown')))throw new Error('closed Settings dialog did not notify the user about the save failure');
  if(typeof dismissHandlers.click!=='function')throw new Error('persistent warning has no dismiss action');
  dismissHandlers.click();
  if(!$('settings-error').hidden||$('settings-error-message').textContent!=='')throw new Error('dismiss action did not clear the persistent warning');
