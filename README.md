@@ -273,6 +273,12 @@ The SQLite database should be stored on a local filesystem volume rather than an
 
 The Settings dialog lets you choose 1–4 parallel analysis workers for the next library scan. The default is **1 (sequential)**. Start with 2 workers and increase only if the host has spare CPU and memory. Each worker analyses a file independently; the scan coordinator remains the sole owner of progress, pause/resume/stop state, durable checkpoints and SQLite writes. Changing this setting does not affect a scan already in progress. Parallelism is bounded to four workers to avoid unbounded resource use. For deployments managed through environment variables, `MP3CHECK_SCAN_WORKERS` can override the Settings value (valid range: 1–4; invalid values fall back to 1).
 
+### Settings save recovery
+
+Settings requests use a client-side timeout. If a save times out, the browser aborts the browser-side request, but this does not guarantee that the server stopped processing it. The server may still acquire its settings lock and commit the update after the timeout or after a first settings check; the result is therefore **unknown**, not necessarily failed. Do not retry immediately. Wait for the server to finish processing, reopen Settings or refresh the page and check the persisted values, then check again after a short interval before retrying. A single immediate GET is not proof that the timed-out save can no longer commit. The error remains visible inside the Settings dialog until dismissed or a subsequent save succeeds; a successful save clears the stale warning before closing the dialog. If the dialog was closed before a failure arrived, a toast also reports the error.
+
+If the API reports that rollback was incomplete, one or more new settings may still be active. When original backup files exist, they are retained in the persistent settings directory for manual recovery; do not remove them until the active settings and recovery copies have been checked. If rollback cannot be completed and no backup copies from that save remain on the persistent data volume, the error says so explicitly. In either case, check the active settings before retrying.
+
 ## API
 
 The application exposes a FastAPI backend. Interactive API documentation is available at **`/docs`**.

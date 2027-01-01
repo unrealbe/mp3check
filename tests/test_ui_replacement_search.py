@@ -560,6 +560,7 @@ def test_legacy_backend_save_response_without_policy_stays_fail_closed():
 let settingsPolicyGeneration=0,settingsSavePending=false,settingsSaveInFlight=null;
 let replacementSearchTemplate='https://monochrome.tf/search/{query}',settingsLoadedSearchTemplate=replacementSearchTemplate;
 const elements={
+ 'settings-error':{hidden:false},'settings-error-message':{textContent:'stale error'},
  'settings-theme':{value:'dark'},'settings-advanced':{checked:false},
  'settings-workers':{value:'1'},'settings-replacement-search-url':{value:replacementSearchTemplate},
  'settings-save':{disabled:false},'settings-advanced-info':{hidden:false},
@@ -580,6 +581,7 @@ const libLoadFiles=async()=>{},libShowError=()=>{},toast=()=>{},libIncludeReview
  await runSave();
  if(Object.prototype.hasOwnProperty.call(sentBody,'replacement_search_url'))throw new Error('untouched policy was unexpectedly submitted');
  if(replacementSearchTemplate!==''||$('settings-replacement-search-url').value!=='')throw new Error('legacy PUT response re-enabled the default provider');
+ if(!$('settings-error').hidden||$('settings-error-message').textContent!=='')throw new Error('successful legacy save did not clear the stale Settings warning');
  console.log('ok');
 })().catch(error=>{console.error(error);process.exit(1)});
 """
@@ -643,3 +645,116 @@ async function runStalledBodyTimeout(expectedFetchCount){
     result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok", "Node test exited without completing its assertions"
+
+
+def test_settings_save_timeout_releases_waiting_settings_load_and_cleans_timers():
+    source = HTML.read_text(encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.fail("Node.js is required to exercise Settings request timeout behavior")
+    load_match = re.search(r"async function settingsLoad\(\)\{.*?\n\}", source, re.S)
+    save_match = re.search(
+        r"\$\('settings-save'\)\.addEventListener\('click',async\(\)=>\{(.*?)\n\}\);",
+        source, re.S,
+    )
+    dismiss_match = re.search(
+        r"\$\('settings-error-dismiss'\)\.addEventListener\('click',\(\)=>\{.*?\}\);",
+        source,
+    )
+    assert load_match and save_match and dismiss_match
+
+    program = r"""
+let settingsPolicyGeneration=0,settingsLoadPending=0,settingsSavePending=false;
+let settingsSaveInFlight=null,settingsPolicyRefreshInFlight=null;
+let replacementSearchTemplate='',settingsLoadedSearchTemplate='';
+let abortCount=0,nextTimerId=1,putSignal=null,putMode='hang';
+const pendingTimers=new Map(),clearedTimers=[],toastMessages=[],dismissHandlers={};
+const elements={
+ 'settings-error':{hidden:true},
+ 'settings-error-message':{textContent:''},
+ 'settings-error-dismiss':{addEventListener(type,handler){dismissHandlers[type]=handler;}},
+ 'settings-theme':{value:'dark'},
+ 'settings-advanced':{checked:false},
+ 'settings-workers':{value:'1'},
+ 'settings-replacement-search-url':{value:''},
+ 'settings-save':{disabled:false},
+ 'settings-advanced-info':{hidden:false},
+ 'settings-dialog':{open:false,close(){this.open=false}}
+};
+const $=id=>elements[id];
+global.AbortController=class {
+ constructor(){this.signal={aborted:false};}
+ abort(){this.signal.aborted=true;abortCount++;}
+};
+global.fetch=async(url,options={})=>{
+ if(options.method==='PUT'){putSignal=options.signal;if(putMode==='hang')return new Promise(()=>{});return {ok:true,json:async()=>({theme:'light',advanced_mode:false,max_workers:2,replacement_search_url:''})};}
+ return {ok:true,json:async()=>({
+  theme:'light',advanced_mode:false,max_workers:2,replacement_search_url:''
+ })};
+};
+const setTimeout=(callback,delay)=>{
+ const id=nextTimerId++;
+ pendingTimers.set(id,callback);
+ return id;
+};
+const clearTimeout=id=>{
+ clearedTimers.push(id);
+ pendingTimers.delete(id);
+};
+const settingsApplyTheme=()=>{},settingsUpdateRenderedLinks=()=>{};
+const libRenderAlbumQueue=()=>{},libLoadFiles=async()=>{},libShowError=()=>{};
+const toast=message=>toastMessages.push(message);
+const libIncludeReviewQueue=false;
+"""
+    program += dismiss_match.group(0) + "\n";
+    program += load_match.group(0) + "\n";
+    program += "const runSave=async()=>{" + save_match.group(1) + r"""
+};
+(async()=>{
+ const saving=runSave();
+ // The async save handler may yield while constructing its request before the
+ // timeout promise is registered. Flush microtasks before inspecting timers.
+ for(let i=0;i<10&&pendingTimers.size===0;i++)await Promise.resolve();
+ const loading=settingsLoad(); // Waits on the in-flight save barrier.
+ if(settingsLoadPending!==0)throw new Error('Settings load did not wait for the pending save');
+ const saveTimer=[...pendingTimers.entries()][0];
+ if(!saveTimer)throw new Error('save timeout was not scheduled');
+ if(!$('settings-save').disabled)throw new Error('Save button was not disabled during save');
+ saveTimer[1]();
+ await saving;
+ await loading;
+ if(abortCount!==1)throw new Error('timed-out save did not abort its request');
+ if(!putSignal||putSignal.aborted!==true)throw new Error('timed-out PUT request did not receive an aborted signal');
+ if(settingsSavePending||settingsSaveInFlight!==null)throw new Error('save barrier was not released');
+ if($('settings-save').disabled)throw new Error('Save button remained disabled after timeout');
+ if($('settings-error').hidden)throw new Error('save timeout warning was not shown inside Settings');
+ if(!$('settings-error-message').textContent.includes('outcome is unknown'))throw new Error('persistent warning did not explain that save outcome is unknown');
+ if(!toastMessages.some(message=>String(message).includes('outcome is unknown')))throw new Error('closed Settings dialog did not notify the user about the save failure');
+ if(typeof dismissHandlers.click!=='function')throw new Error('persistent warning has no dismiss action');
+ dismissHandlers.click();
+ if(!$('settings-error').hidden||$('settings-error-message').textContent!=='')throw new Error('dismiss action did not clear the persistent warning');
+ if(pendingTimers.size!==0||!clearedTimers.includes(saveTimer[0]))throw new Error('save timeout was not cleaned up');
+
+ // The waiting Settings load must resume after the save timeout and clean up
+ // its own timeout after the GET succeeds.
+ if($('settings-theme').value!=='light'||$('settings-workers').value!=='2')throw new Error('Settings load did not resume after save timeout');
+ if(settingsLoadPending!==0)throw new Error('settings load counter was not released');
+ if(pendingTimers.size!==0)throw new Error('successful Settings load left a timeout behind');
+ if(clearedTimers.length!==2)throw new Error('save/load timeout timers were not both cleared');
+
+ // A later successful save must clear the stale warning before closing Settings.
+ $('settings-dialog').open=true;
+ $('settings-error').hidden=false;
+ $('settings-error-message').textContent='Previous save outcome is unknown';
+ putMode='success';
+ const successfulSave=runSave();
+ await successfulSave;
+ if(!$('settings-error').hidden||$('settings-error-message').textContent!=='')throw new Error('successful save did not clear the stale Settings warning');
+ if($('settings-dialog').open!==false)throw new Error('successful save did not close Settings');
+ if(!toastMessages.includes('Settings saved'))throw new Error('successful save did not show its confirmation');
+ console.log('ok');
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, check=False, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok", "Node Settings timeout regression did not complete"
