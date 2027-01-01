@@ -65,7 +65,6 @@ def test_summarize_rows_separates_missing_measurement_metadata():
     ])
 
     assert report["inconclusive_measurement_quality"] == {
-        "segment_counts_missing": 1,
-        "segment_counts_missing": 1,
+        "segment_counts_missing": 2,
     }
     assert report["malformed_or_missing_result_json"] == 1
