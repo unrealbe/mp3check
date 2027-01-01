@@ -4,6 +4,29 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+def test_analyze_core_persists_explicit_coverage_state(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "probe", lambda path: {"codec": "mp3", "sample_rate": 44_100, "duration": 10.0})
+    monkeypatch.setattr(main, "stft_db", lambda samples: object())
+    monkeypatch.setattr(main, "analyze_segments", lambda *args: {
+        "cutoff_hz": 18_750, "segment_cutoffs_hz": [18_750],
+        "valid_segment_count": 1, "total_segment_count": 1,
+        "valid_segment_ratio": 1.0, "cutoff_spread_hz": 0, "cutoff_stable": True,
+    })
+    monkeypatch.setattr(main, "assess_file", lambda info, measurements: {})
+
+    monkeypatch.setattr(main, "_decode_for_analysis", lambda path, info: main.Decoded([1.0], []))
+    _, _, clean, _ = main._analyze_core("clean.mp3")
+    assert clean["coverage_unknown"] is False
+
+    monkeypatch.setattr(main, "_decode_for_analysis", lambda path, info: main.Decoded(
+        [1.0], [], skipped_windows=((2.0, 4.0),)
+    ))
+    _, _, partial, _ = main._analyze_core("partial.mp3")
+    assert partial["coverage_unknown"] is True
+
+
 
 def test_fastapi_application_imports():
     from app.main import app
@@ -555,3 +578,103 @@ def test_mp3_frame_sampling_reads_each_window_in_one_batch(tmp_path, monkeypatch
     assert len(bitrates) >= 32
     assert set(bitrates) == {9}
     assert counts == {"seek": 8, "read": 8}
+
+
+
+def test_decode_recovery_without_duration_keeps_coverage_unknown(monkeypatch):
+    from app import main
+
+    windows = [(0.0, 20.0), (76.0, 96.0), (152.0, 172.0),
+               (228.0, 248.0), (304.0, 324.0), (380.0, 400.0)]
+
+    def failed_initial_decode(*args, **kwargs):
+        raise main.HTTPException(400, "initial decode failed")
+
+    monkeypatch.setattr(main, "sample_windows", lambda duration: windows)
+    monkeypatch.setattr(main, "decode", failed_initial_decode)
+    monkeypatch.setattr(main, "decoded_duration", lambda path: None)
+    monkeypatch.setattr(
+        main, "_decode_windows_individually",
+        lambda *args, **kwargs: main.Decoded([0.0], windows),
+    )
+
+    recovered = main._decode_for_analysis(
+        "damaged.mp3", {"sample_rate": 44_100, "duration": 400.0}
+    )
+
+    assert recovered.windows == windows
+    assert recovered.decode_interrupted is True
+
+
+def test_decode_recovery_after_confirmed_clean_eof_remains_coverage_known(monkeypatch):
+    from app import main
+
+    windows = [(0.0, 20.0), (56.0, 76.0), (112.0, 132.0),
+               (168.0, 188.0), (224.0, 244.0), (280.0, 300.0)]
+
+    def failed_initial_decode(*args, **kwargs):
+        raise main.HTTPException(400, "initial decode failed")
+
+    monkeypatch.setattr(main, "sample_windows", lambda duration: windows)
+    monkeypatch.setattr(main, "decode", failed_initial_decode)
+    monkeypatch.setattr(
+        main, "decoded_duration",
+        lambda path: main.DurationMeasurement(300.0, True),
+    )
+    monkeypatch.setattr(
+        main, "_decode_windows_individually",
+        lambda *args, **kwargs: main.Decoded([0.0], windows),
+    )
+
+    recovered = main._decode_for_analysis(
+        "clean-eof.mp3", {"sample_rate": 44_100, "duration": 400.0}
+    )
+
+    assert recovered.decoded_seconds == 300.0
+    assert recovered.decode_interrupted is False
+    assert recovered.stopped_at_seconds is None
+
+
+
+@pytest.mark.parametrize(
+    "recovered_samples,expected_interrupted",
+    [(80_500, True), (82_000, False)],
+)
+@pytest.mark.parametrize("retry_raises", [False, True])
+def test_short_tolerant_fallback_checks_recovered_duration_coverage(
+    monkeypatch, recovered_samples, expected_interrupted, retry_raises
+):
+    from app import main
+
+    windows = [(0.0, 20.0), (76.0, 96.0), (152.0, 172.0),
+               (228.0, 248.0), (304.0, 324.0), (380.0, 400.0)]
+    monkeypatch.setattr(main, "N_FFT", 10)
+    monkeypatch.setattr(
+        main, "sample_windows",
+        lambda duration: windows if duration > 120 else [],
+    )
+    decode_calls = 0
+
+    def decode_with_optional_retry_error(*args, **kwargs):
+        nonlocal decode_calls
+        decode_calls += 1
+        if retry_raises and decode_calls == 2:
+            raise main.HTTPException(400, "corrected decode failed")
+        return [0.0]
+
+    monkeypatch.setattr(main, "decode", decode_with_optional_retry_error)
+    monkeypatch.setattr(
+        main, "decoded_duration",
+        lambda path: main.DurationMeasurement(90.0, True),
+    )
+    monkeypatch.setattr(
+        main, "_decode_prefix_tolerantly",
+        lambda *args, **kwargs: main.Decoded([0.0] * recovered_samples, []),
+    )
+
+    recovered = main._decode_for_analysis(
+        "short-recovery.mp3", {"sample_rate": 1_000, "duration": 400.0}
+    )
+
+    assert recovered.decoded_seconds == 90.0
+    assert recovered.decode_interrupted is expected_interrupted

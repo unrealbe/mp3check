@@ -392,6 +392,10 @@ def _assess_file(info: dict, measurements: dict) -> dict:
             and claimed == 320
             and int(info.get("sample_rate") or 0) == 44_100
             and cutoff >= UNKNOWN_MODE_320_MIN_CUTOFF_HZ
+            and not measurements.get("coverage_unknown", False)
+            and not measurements.get("skipped_windows")
+            and not measurements.get("decode_interrupted", False)
+            and measurements.get("decode_stopped_at_seconds") is None
         ):
             findings.append({
                 "key": "high_bitrate_spectral_compatibility",
@@ -414,6 +418,75 @@ def _assess_file(info: dict, measurements: dict) -> dict:
                     "measurement does not prove the file's encoding history."
                 ),
             }
+        # Unknown-mode 320 kbps files can still provide strong transcode
+        # review evidence when the detected cliffs are coherent, even if they
+        # do not meet the high-confidence profile threshold below. This mirrors
+        # the conservative partial-coverage path used for explicit CBR files.
+        # It is a review signal only: no recovered source bitrate is claimed.
+        partial_profile = estimate_mp3_bitrate(cutoff) if not is_vbr else None
+        partial_ratio = float(measurements.get("valid_segment_ratio") or 0.0)
+        partial_spread = measurements.get("cutoff_spread_hz")
+        partial_valid = int(measurements.get("valid_segment_count") or 0)
+        partial_total = int(measurements.get("total_segment_count") or 0)
+        high_confidence_profile = (
+            stable
+            and partial_valid >= MIN_VALID_SEGMENTS
+            and partial_total >= MIN_VALID_SEGMENTS
+            and partial_ratio >= 0.9
+            and partial_spread is not None
+            and partial_spread <= 300
+            and cutoff < HIGH_BITRATE_BOUNDARY_HZ - HIGH_BITRATE_BOUNDARY_MARGIN_HZ
+        )
+        partial_coverage_ok = (
+            not measurements.get("coverage_unknown", False)
+            and not measurements.get("skipped_windows")
+            and not measurements.get("decode_interrupted", False)
+            and measurements.get("decode_stopped_at_seconds") is None
+        )
+        if (
+            not is_vbr
+            and claimed == 320
+            and int(info.get("sample_rate") or 0) == 44_100
+            and partial_profile is not None
+            and partial_profile <= 192
+            and partial_valid >= 3
+            and partial_total >= 3
+            and partial_ratio >= 0.5
+            and partial_spread is not None
+            and partial_spread <= 1_200
+            and partial_coverage_ok
+            and measurements.get("coverage_unknown") is False
+        ):
+            findings.append({
+                "key": "strong_spectral_profile_mismatch",
+                "label": "Coherent lower-bitrate spectral signature in a reported 320 kbps MP3",
+                "level": "warning",
+                "detail": (
+                    f"The file reports 320 kbps, while {partial_valid}/{partial_total} "
+                    f"segments show a coherent cutoff closest to the {partial_profile} kbps "
+                    f"LAME CBR reference (spread {partial_spread} Hz). Encoding mode is "
+                    "unknown, so this is a review signal—not a recovered source bitrate or "
+                    "proof of a transcode. Naturally band-limited masters and other encoders "
+                    "can produce similar profiles."
+                ),
+            })
+            return {
+                "status": "likely_transcoded",
+                "estimated_kbps": None,
+                # Preserve the existing bulk-confirm policy for profiles that
+                # already satisfy the stable high-confidence fallback. Only
+                # newly admitted lower-confidence profiles remain review-only.
+                "bulk_confirmation_eligible": high_confidence_profile,
+                "spectral_profile_kbps": partial_profile,
+                "findings": findings,
+                "explanation": (
+                    f"The file reports 320 kbps, but its coherent spectral signature "
+                    f"resembles the {partial_profile} kbps LAME CBR reference. The encoding "
+                    "mode is unknown; this is a likely-transcode review candidate, not a "
+                    "recovered source bitrate or proof of provenance."
+                ),
+            }
+
         # When mode is unknown, a stable cliff can still be compared with the
         # LAME CBR calibration as a reference profile. This is deliberately
         # not treated as a source-bitrate estimate or transcode verdict.
@@ -441,6 +514,10 @@ def _assess_file(info: dict, measurements: dict) -> dict:
                     and cutoff < HIGH_BITRATE_BOUNDARY_HZ - HIGH_BITRATE_BOUNDARY_MARGIN_HZ
                     and int(measurements.get("valid_segment_count") or 0) >= MIN_VALID_SEGMENTS
                     and int(measurements.get("total_segment_count") or 0) >= MIN_VALID_SEGMENTS
+                    and not measurements.get("coverage_unknown", False)
+                    and not measurements.get("skipped_windows")
+                    and not measurements.get("decode_interrupted", False)
+                    and measurements.get("decode_stopped_at_seconds") is None
                 )
                 findings.append({
                     "key": "unknown_mode_spectral_profile",

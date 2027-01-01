@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.analysis import assess_file
 
-ASSESSMENT_REVISION = 3
+ASSESSMENT_REVISION = 5
 LOSSLESS_CODECS = {"flac", "alac", "ape", "wavpack", "wv", "tta", "tak", "wav"}
 MEASUREMENT_KEYS = {
     "cutoff_hz", "segment_cutoffs_hz", "valid_segment_count",
@@ -90,6 +90,8 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
         return None
     if "decode_interrupted" in stored and not isinstance(stored["decode_interrupted"], bool):
         return None
+    if "coverage_unknown" in stored and not isinstance(stored["coverage_unknown"], bool):
+        return None
     for key, minimum in (("cutoff_hz", 0), ("cutoff_spread_hz", 0)):
         value = stored[key]
         if value is not None and (
@@ -144,12 +146,14 @@ def _assessment_input(stored: dict, row: sqlite3.Row):
     # coverage is unknown; it is not evidence of an actual decoder error.
     # Keep this separate so the assessor can withhold full-coverage
     # compatibility verdicts without displaying a false decode warning.
-    if "skipped_windows" not in stored and not all(
+    if "coverage_unknown" not in stored and "skipped_windows" not in stored and not all(
         key in stored for key in (
             "decoded_duration_seconds", "decode_stopped_at_seconds",
             "decode_interrupted",
         )
     ):
+        # Legacy sparse records remain conservative. New live results persist
+        # this flag explicitly, including the known-clean (False) case.
         measurements["coverage_unknown"] = True
     return info, measurements
 
@@ -173,7 +177,31 @@ def _calculate(row: sqlite3.Row):
         assessment = assess_file(info, measurements)
     except (TypeError, ValueError, OverflowError, KeyError):
         return None, "invalid_measurements"
-    updated = {**stored, **assessment, "assessment_revision": ASSESSMENT_REVISION}
+    coverage_incomplete = bool(
+        measurements.get("coverage_unknown")
+        or measurements.get("skipped_windows")
+        or measurements.get("decode_interrupted")
+        or measurements.get("decode_stopped_at_seconds") is not None
+    )
+    # This assessment-only backfill introduces a new review cohort; it must
+    # not revoke a verdict that the previous analyzer already exposed merely
+    # because older measurements now fail the stricter coverage gate. Preserve
+    # existing verdicts on incomplete/legacy coverage, while withholding any
+    # new promotion from those same measurements.
+    if row["status"] in ("likely_transcoded", "consistent") and coverage_incomplete:
+        preserved = dict(stored)
+        preserved["assessment_revision"] = ASSESSMENT_REVISION
+        return preserved, None
+
+    # A previous review-only marker is assessment output, not measurement
+    # evidence. Remove it before merging so it cannot survive when the new
+    # assessment no longer emits that restriction.
+    updated = {
+        key: value for key, value in stored.items()
+        if key != "bulk_confirmation_eligible"
+    }
+    updated.update(assessment)
+    updated["assessment_revision"] = ASSESSMENT_REVISION
     if "message" in updated:
         updated["message"] = assessment.get("explanation", updated.get("message"))
     return updated, None

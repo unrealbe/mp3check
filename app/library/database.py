@@ -442,7 +442,7 @@ class Database:
                     "LEFT JOIN reviews ON reviews.path=files.path "
                     "AND reviews.size=files.size AND reviews.mtime_ns=files.mtime_ns "
                     "WHERE files.path >= ? AND files.path < ? "
-                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override,0)=0 AND reviews.path IS NULL",
+                    "AND files.status IN ('likely_transcoded','inconclusive') AND lower(coalesce(files.codec,'')) NOT IN ('flac','alac','ape','wavpack','wv','tta','wav') AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) AND COALESCE(files.compatibility_override,0)=0 AND COALESCE(json_extract(CASE WHEN json_valid(files.result_json) THEN files.result_json ELSE '{}' END, '$.bulk_confirmation_eligible'), 1)=1 AND reviews.path IS NULL",
                     (prefix, upper),
                 ).fetchall()
                 accepted_at = now()
@@ -476,6 +476,7 @@ class Database:
             "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
             "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
             "AND COALESCE(files.compatibility_override,0)=0 "
+            "AND COALESCE(json_extract(CASE WHEN json_valid(files.result_json) THEN files.result_json ELSE '{}' END, '$.bulk_confirmation_eligible'), 1)=1 "
             "AND reviews.path IS NULL" + direct_clause,
             args,
         )
@@ -509,6 +510,7 @@ class Database:
                     "AND lower(coalesce(files.codec,'')) NOT LIKE 'pcm_%' "
                     "AND NOT (lower(coalesce(files.codec,''))='mp3' AND coalesce(files.vbr,0)=1) "
                     "AND COALESCE(files.compatibility_override,0)=0 "
+                    "AND COALESCE(json_extract(CASE WHEN json_valid(files.result_json) THEN files.result_json ELSE '{}' END, '$.bulk_confirmation_eligible'), 1)=1 "
                     f"AND reviews.path IS NULL{direct_clause}",
                     query_args,
                 ).fetchall()
@@ -597,7 +599,11 @@ class Database:
             rows = self._all(
                 "WITH albums(path, lower_bound, upper_bound) AS (VALUES " + values + ") "
                 "SELECT albums.path AS album_path, files.status, "
-                "reviews.decision AS review_decision, COUNT(*) AS n "
+                "reviews.decision AS review_decision, COUNT(*) AS n, "
+                "SUM(CASE WHEN reviews.path IS NULL "
+                "AND files.status IN ('likely_transcoded','inconclusive') "
+                "AND COALESCE(json_extract(CASE WHEN json_valid(files.result_json) THEN files.result_json ELSE '{}' END, '$.bulk_confirmation_eligible'), 1)=1 "
+                "THEN 1 ELSE 0 END) AS bulk_review_n "
                 "FROM albums JOIN files ON files.path >= albums.lower_bound "
                 "AND files.path < albums.upper_bound "
                 "AND instr(substr(files.path, length(albums.lower_bound) + 1), '/') = 0 "
@@ -615,10 +621,12 @@ class Database:
                 for key in ("tracks", "total_tracks", "likely_transcoded",
                             "inconclusive", "consistent", "reviewed",
                             "validated_not_transcode", "confirmed_transcodes",
-                            "automatic_likely_transcoded", "error", "not_analyzed", "analyzed_tracks"):
+                            "automatic_likely_transcoded", "error", "not_analyzed",
+                            "analyzed_tracks", "bulk_review_tracks"):
                     item.setdefault(key, 0)
                 count = row["n"]
                 item["total_tracks"] += count
+                item["bulk_review_tracks"] += row["bulk_review_n"] or 0
                 status = row["status"] or "unknown"
                 if status in ("likely_transcoded", "inconclusive", "consistent"):
                     item["analyzed_tracks"] += count

@@ -81,8 +81,11 @@ def test_album_queue_uses_analyzer_status_for_replacement_candidates():
     assert "const flagged=Number(x.tracks)||0,total=Number(x.total_tracks)||flagged;" in renderer
     assert "suspect+' likely transcodes</span>" in renderer
     assert "uncertain+' inconclusive</span>" in renderer
-    assert "data-count=\"'+flagged+'\"" in renderer
-    assert "Confirm '+flagged+' as transcodes" in renderer
+    assert "const bulkCount=Number(x.bulk_review_tracks??flagged)||0;" in renderer
+    assert "data-count=\"'+bulkCount+'\"" in renderer
+    assert "Confirm '+bulkCount+' eligible tracks" in renderer
+    assert "Validate '+bulkCount+' eligible tracks" in renderer
+    assert "x.path==='.'||!bulkCount" in renderer
     assert "summary_only=true" in source
 
 

@@ -3036,3 +3036,66 @@ def test_album_queue_includes_album_with_only_automatic_replacement_candidates(t
     assert total == 1
     assert rows[0]["path"] == str(path)
     assert db.count_folder_review_candidates(str(album)) == 1
+
+
+def test_review_only_assessments_are_excluded_from_all_folder_bulk_actions(library):
+    folder = library.root / "ReviewOnly"
+    reject_folder = library.root / "ReviewOnlyReject"
+    eligible = folder / "eligible.mp3"
+    review_only = folder / "review-only.mp3"
+    reject_only = reject_folder / "review-only.mp3"
+    for path, marker in (
+        (eligible, "{}"),
+        (review_only, '{"bulk_confirmation_eligible": false}'),
+        (reject_only, '{"bulk_confirmation_eligible": false}'),
+    ):
+        library.db._run(
+            "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr,reported_kbps,result_json) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (str(path), 100, 1, "v1", "inconclusive", "mp3", 0, 320, marker),
+        )
+
+    assert library.db.count_folder_review_candidates(str(folder)) == 1
+    assert library.db.accept_folder_transcodes(str(folder)) == 1
+    reviews = {
+        row["path"]: row["decision"]
+        for row in library.db._all("SELECT path,decision FROM reviews")
+    }
+    assert reviews == {str(eligible): "indeed_transcode"}
+    assert library.db.count_folder_review_candidates(str(folder)) == 0
+
+    # Review-only candidates also remain untouched by folder-level false-positive
+    # decisions; they require an explicit per-file human decision.
+    assert library.db.review_folder_unreviewed(
+        str(reject_folder), "not_a_transcode"
+    ) == 0
+    reject_id = library.db._all(
+        "SELECT id FROM files WHERE path=?", (str(reject_only),)
+    )[0]["id"]
+    assert library.db.accept_file(reject_id, "indeed_transcode") is True
+
+
+
+def test_album_bulk_review_count_excludes_review_only_tracks_but_keeps_them_visible(library):
+    album = library.root / "Mixed Album"
+    eligible = album / "eligible.mp3"
+    review_only = album / "review-only.mp3"
+    for path, result_json in (
+        (eligible, "{}"),
+        (review_only, '{"bulk_confirmation_eligible": false}'),
+    ):
+        library.db._run(
+            "INSERT INTO files(path,size,mtime_ns,analyzer_version,status,codec,vbr,reported_kbps,result_json) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (str(path), 100, 1, "v1", "inconclusive", "mp3", 0, 320, result_json),
+        )
+
+    albums = library.db.albums_needing_review(str(library.root), include_details=True)
+    summary = next(item for item in albums if item["path"] == str(album))
+
+    assert summary["tracks"] == 2
+    assert summary["inconclusive"] == 2
+    assert summary["bulk_review_tracks"] == 1
+    assert {track["name"] for track in summary["suspicious_tracks"]} == {
+        "eligible.mp3", "review-only.mp3"
+    }

@@ -93,6 +93,37 @@ def test_dry_run_uses_saved_measurements_and_does_not_write(tmp_path):
     assert after == before
 
 
+def test_unknown_mode_partial_320_is_reassessed_from_saved_measurements(tmp_path):
+    path = tmp_path / "mp3check.db"
+    stored = result(
+        vbr=None,
+        cutoff_hz=18_750,
+        segment_cutoffs_hz=[18_740, 18_750, 18_760, 18_755, None, None],
+        valid_segment_count=4,
+        total_segment_count=6,
+        valid_segment_ratio=4 / 6,
+        cutoff_spread_hz=250,
+        cutoff_stable=True,
+        coverage_unknown=False,
+    )
+    # Model the sparse live payload: clean short decodes omit empty skipped-window
+    # and decoder metadata fields, but persist explicit known-clean coverage.
+    stored.pop("skipped_windows")
+    stored.pop("decoded_duration_seconds")
+    stored.pop("decode_stopped_at_seconds")
+    stored.pop("decode_interrupted")
+    db = Database(path)
+    db.save_result("/music/unknown-mode-320.mp3", 1000, 10, "old-version", stored, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["assessment_revision"] == ASSESSMENT_REVISION == 5
+    assert report["status_counts"] == {"likely_transcoded": 1}
+    assert report["audio_files_read"] is False
+    assert report["analyzer_revision_changed"] is False
+
+
 def test_legacy_measurements_without_decoder_metadata_are_reassessed(tmp_path):
     path = tmp_path / "mp3check.db"
     legacy = result()
@@ -413,3 +444,140 @@ def test_file_replaced_after_initial_check_is_skipped_before_update(tmp_path, mo
     ).fetchone()[0])
     conn.close()
     assert "assessment_revision" not in stored
+
+
+def test_live_analyzer_result_round_trips_through_stored_reassessment(tmp_path, monkeypatch):
+    """The exact live payload must retain its verdict when reassessed from SQLite."""
+    from app import main
+
+    monkeypatch.setattr(main, "probe", lambda path: {
+        "codec": "mp3",
+        "lossless": False,
+        "claimed_kbps": 320,
+        "vbr": None,
+        "sample_rate": 44_100,
+        "duration": 120.0,
+    })
+    monkeypatch.setattr(main, "_decode_for_analysis", lambda path, info: main.Decoded(
+        samples=[0.0] * (main.N_FFT * 4),
+        windows=[],
+    ))
+    monkeypatch.setattr(main, "stft_db", lambda samples: object())
+    monkeypatch.setattr(main, "analyze_segments", lambda *args: {
+        "cutoff_hz": 18_750,
+        "segment_cutoffs_hz": [18_740, 18_750, 18_760, 18_755, None, None],
+        "valid_segment_count": 4,
+        "total_segment_count": 6,
+        "valid_segment_ratio": 4 / 6,
+        "cutoff_spread_hz": 250,
+        "cutoff_stable": True,
+    })
+
+    info, _, measurements, live_assessment = main._analyze_core("live.mp3")
+    assert live_assessment["status"] == "likely_transcoded"
+    assert measurements["coverage_unknown"] is False
+
+    # This is the same payload shape persisted by the library scanner.
+    live_payload = {**info, **measurements, **live_assessment}
+    path = tmp_path / "mp3check.db"
+    db = Database(path)
+    db.save_result("/music/live.mp3", 1000, 10, "old-version", live_payload, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["status_counts"] == {"likely_transcoded": 1}
+    assert report["audio_files_read"] is False
+
+
+def test_reassessment_preserves_existing_likely_verdict_with_skipped_window(tmp_path):
+    path = tmp_path / "mp3check.db"
+    previous = result(
+        status="likely_transcoded",
+        cutoff_hz=18_750,
+        segment_cutoffs_hz=[18_740, 18_750, 18_760, 18_755, None, None],
+        valid_segment_count=5,
+        total_segment_count=6,
+        valid_segment_ratio=5 / 6,
+        cutoff_spread_hz=250,
+        skipped_windows=[{"start_seconds": 80.0, "end_seconds": 100.0}],
+    )
+    db = Database(path)
+    db.save_result("/music/previously-suspect.mp3", 1000, 10, "old-version", previous, 15)
+    db._conn.close()
+
+    report = reassess_database(path, apply=True)
+
+    assert report["status_counts"] == {"likely_transcoded": 1}
+    conn = sqlite3.connect(path)
+    stored = json.loads(conn.execute(
+        "SELECT result_json FROM files WHERE path='/music/previously-suspect.mp3'"
+    ).fetchone()[0])
+    conn.close()
+    assert stored["status"] == "likely_transcoded"
+    assert stored["assessment_revision"] == ASSESSMENT_REVISION
+
+
+def test_reassessment_preserves_existing_consistent_verdict_when_legacy_coverage_is_unknown(tmp_path):
+    path = tmp_path / "mp3check.db"
+    previous = result(
+        status="consistent", vbr=None, cutoff_hz=20_100,
+    )
+    for key in ("coverage_unknown", "skipped_windows", "decoded_duration_seconds",
+                "decode_stopped_at_seconds", "decode_interrupted"):
+        previous.pop(key, None)
+    db = Database(path)
+    db.save_result("/music/previously-consistent.mp3", 1000, 10, "old-version", previous, 15)
+    db._conn.close()
+
+    report = reassess_database(path, apply=True)
+
+    assert report["status_counts"] == {"consistent": 1}
+    conn = sqlite3.connect(path)
+    status = conn.execute(
+        "SELECT status FROM files WHERE path='/music/previously-consistent.mp3'"
+    ).fetchone()[0]
+    conn.close()
+    assert status == "consistent"
+
+
+def test_legacy_low_confidence_unknown_mode_profile_is_not_promoted_without_explicit_clean_coverage(tmp_path):
+    path = tmp_path / "mp3check.db"
+    legacy = result(
+        vbr=None,
+        cutoff_hz=18_750,
+        segment_cutoffs_hz=[18_740, 18_750, 18_760, 18_755, None, None],
+        valid_segment_count=4,
+        total_segment_count=6,
+        valid_segment_ratio=4 / 6,
+        cutoff_spread_hz=250,
+    )
+    legacy.pop("coverage_unknown", None)
+    db = Database(path)
+    db.save_result("/music/legacy-partial-320.mp3", 1000, 10, "old-version", legacy, 15)
+    db._conn.close()
+
+    report = reassess_database(path)
+
+    assert report["status_counts"] == {"inconclusive": 1}
+
+
+def test_reassessment_clears_stale_bulk_confirmation_marker_when_not_emitted(tmp_path):
+    path = tmp_path / "mp3check.db"
+    stored = result(
+        vbr=None, cutoff_hz=19_700, coverage_unknown=False,
+        bulk_confirmation_eligible=False,
+    )
+    db = Database(path)
+    db.save_result("/music/stale-marker.mp3", 1000, 10, "old-version", stored, 15)
+    db._conn.close()
+
+    reassess_database(path, apply=True)
+
+    conn = sqlite3.connect(path)
+    updated = json.loads(conn.execute(
+        "SELECT result_json FROM files WHERE path='/music/stale-marker.mp3'"
+    ).fetchone()[0])
+    conn.close()
+    assert updated["status"] == "inconclusive"
+    assert "bulk_confirmation_eligible" not in updated

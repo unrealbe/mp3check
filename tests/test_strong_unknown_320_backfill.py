@@ -39,6 +39,7 @@ def test_strong_unknown_mode_backfill_dry_run_then_apply_preserves_measurements(
     ))
     _save(db, "/music/cbr.mp3", _result(vbr=False))
     _save(db, "/music/vbr.mp3", _result(vbr=True))
+    _save(db, "/music/unknown-coverage.mp3", _result(coverage_unknown=True))
     db._conn.close()
 
     dry = migrate_database(db_path, apply=False)
@@ -71,7 +72,10 @@ def test_strong_unknown_mode_backfill_dry_run_then_apply_preserves_measurements(
     assert stored["spectral_profile_confidence"] == "high"
     assert stored["status"] == "likely_transcoded"
     assert any(x["key"] == "strong_spectral_profile_mismatch" for x in stored["findings"])
-    for path in ("/music/boundary-256.mp3", "/music/medium.mp3", "/music/cbr.mp3", "/music/vbr.mp3"):
+    for path in (
+        "/music/boundary-256.mp3", "/music/medium.mp3", "/music/cbr.mp3",
+        "/music/vbr.mp3", "/music/unknown-coverage.mp3",
+    ):
         file_id = db._all("SELECT id FROM files WHERE path=?", (path,))[0]["id"]
         assert db.get(file_id)["status"] == "inconclusive"
     db._conn.close()

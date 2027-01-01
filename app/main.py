@@ -556,6 +556,14 @@ def _decode_for_analysis(path, info):
             if fallback is not None:
                 return fallback._replace(decode_interrupted=True)
             raise failure
+        # A zero exit code is not sufficient evidence that FFmpeg decoded the
+        # complete short track: damaged inputs can yield a truncated prefix
+        # while still exiting successfully. Require at least 90% of the
+        # duration reported by ffprobe before treating coverage as complete.
+        expected = min(float(duration), MAX_SECONDS) * sr
+        minimum = max(N_FFT * 4, 0.9 * expected)
+        if len(x) < minimum:
+            return Decoded(x, windows, decode_interrupted=True)
         return Decoded(x, windows)
 
     requested = sum(end - start for start, end in windows) * sr
@@ -588,6 +596,7 @@ def _decode_for_analysis(path, info):
             # The confirmed decodable duration is now a short track. Decode
             # that complete prefix normally; the 80-second damaged-prefix
             # fallback is not appropriate for a clean, shorter EOF.
+            expected = min(float(measured_seconds), MAX_SECONDS) * sr
             try:
                 retry = decode(path, sr, measured_seconds)
             except HTTPException as exc:
@@ -595,12 +604,17 @@ def _decode_for_analysis(path, info):
                     raise
                 failure = failure or exc
             else:
-                expected = min(float(measured_seconds), MAX_SECONDS) * sr
                 if len(retry) >= max(N_FFT * 4, 0.9 * expected):
                     return Decoded(retry, [], measured_seconds)
             fallback = _decode_prefix_tolerantly(path, sr)
             if fallback is not None:
-                return fallback._replace(decoded_seconds=measured_seconds)
+                fallback_covers_duration = len(fallback.samples) >= max(
+                    N_FFT * 4, 0.9 * expected
+                )
+                return fallback._replace(
+                    decoded_seconds=measured_seconds,
+                    decode_interrupted=not fallback_covers_duration,
+                )
 
     # Incomplete decode: preserve the original full-track sample positions.
     # This allows windows after a damaged stretch to be inspected as well.
@@ -608,7 +622,12 @@ def _decode_for_analysis(path, info):
         path, sr, windows, stopped_at=measured_seconds if measured and not complete else None
     )
     if result is not None:
-        return result
+        # If the initial full decode failed and FFmpeg could not establish a
+        # decoded duration, successful window recovery does not prove complete
+        # coverage. A confirmed clean EOF recovery above remains eligible.
+        return result._replace(
+            decode_interrupted=result.decode_interrupted or measured is None
+        )
 
     # Short, damaged tracks may not have four 20-second windows. Decode a
     # bounded prefix while tolerating errors, without claiming it is the full file.
@@ -631,6 +650,12 @@ def _analyze_core(path):
     windows = decoded.windows
     S = stft_db(decoded.samples)
     measurements = analyze_segments(S, info["sample_rate"], HOP, N_FFT)
+    # Persist explicit coverage knowledge so stored-measurement reassessment can
+    # distinguish a clean decode from legacy rows with missing decoder metadata.
+    measurements["coverage_unknown"] = bool(
+        decoded.skipped_windows or decoded.decode_interrupted
+        or decoded.stopped_at_seconds is not None
+    )
     if decoded.decoded_seconds is not None:
         measurements["decoded_duration_seconds"] = round(decoded.decoded_seconds, 1)
     if decoded.stopped_at_seconds is not None:
