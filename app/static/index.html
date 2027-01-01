@@ -272,7 +272,7 @@ $('settings-save').addEventListener('click',async()=>{
    new Promise((_,reject)=>{
     timeoutId=setTimeout(()=>{
      controller.abort();
-     reject(new Error('Settings save timed out after 10 seconds; the save outcome is unknown. Reopen Settings to verify the stored value.'));
+     reject(new Error('Settings save timed out after 10 seconds; the server may still finish saving later, so the outcome is unknown. Do not retry immediately. Wait, reopen Settings and check the stored value; recheck after a short interval before retrying.'));
     },10000);
    })
   ])
@@ -284,7 +284,7 @@ $('settings-save').addEventListener('click',async()=>{
   $('settings-replacement-search-url').value=replacementSearchTemplate;
   settingsUpdateRenderedLinks();libRenderAlbumQueue();
   saved=true;toast('Settings saved');$('settings-dialog').close();
- }catch(error){$('settings-error-message').textContent=error.message;$('settings-error').hidden=false}
+ }catch(error){$('settings-error-message').textContent=error.message;$('settings-error').hidden=false;if(!$('settings-dialog').open)toast(error.message)}
  finally{if(timeoutId!==null)clearTimeout(timeoutId);button.disabled=false;settingsSavePending=false;resolveSettingsSave();settingsSaveInFlight=null}
  if(saved){try{await libLoadFiles(libIncludeReviewQueue)}catch(refreshError){libShowError(refreshError)}}
 });
