@@ -114,31 +114,32 @@ def summarize_rows(rows) -> dict:
         ] += 1
         by_sample_rate[_bucket(row["sample_rate"])] += 1
 
-        try:
-            valid = result.get("valid_segment_count")
-            total = result.get("total_segment_count")
-            ratio = float(result.get("valid_segment_ratio"))
-            spread = float(result.get("cutoff_spread_hz"))
-            if type(valid) is not int or type(total) is not int:
-                quality = "segment_counts_missing"
-            elif total <= 0 or valid < 0 or valid > total:
-                quality = "segment_counts_invalid"
-            elif valid == 0:
-                quality = "no_valid_segments"
-            elif valid < 3:
-                quality = "one_or_two_valid_segments"
-            elif valid < 4:
-                quality = "three_valid_segments"
-            elif ratio < 0.5:
-                quality = "four_plus_but_low_coverage"
-            elif ratio < 0.9:
-                quality = "partial_coverage_50_to_89"
-            elif spread > 300:
-                quality = "high_spread_over_300hz"
-            else:
-                quality = "stable_high_coverage"
-        except (TypeError, ValueError, OverflowError):
-            quality = "measurement_fields_invalid"
+        valid = result.get("valid_segment_count")
+        total = result.get("total_segment_count")
+        if type(valid) is not int or type(total) is not int:
+            quality = "segment_counts_missing"
+        elif total <= 0 or valid < 0 or valid > total:
+            quality = "segment_counts_invalid"
+        elif valid == 0:
+            quality = "no_valid_segments"
+        elif valid < 3:
+            quality = "one_or_two_valid_segments"
+        elif valid < 4:
+            quality = "three_valid_segments"
+        else:
+            try:
+                ratio = float(result.get("valid_segment_ratio"))
+                spread = float(result.get("cutoff_spread_hz"))
+                if ratio < 0.5:
+                    quality = "four_plus_but_low_coverage"
+                elif ratio < 0.9:
+                    quality = "partial_coverage_50_to_89"
+                elif spread > 300:
+                    quality = "high_spread_over_300hz"
+                else:
+                    quality = "stable_high_coverage"
+            except (TypeError, ValueError, OverflowError):
+                quality = "measurement_fields_invalid"
         measurement_quality[quality] += 1
 
         # The calibrated profile is CBR-equivalent. Keep unknown-mode rows
