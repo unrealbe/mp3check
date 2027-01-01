@@ -283,6 +283,7 @@ $('settings-save').addEventListener('click',async()=>{
   settingsLoadedSearchTemplate=replacementSearchTemplate;
   $('settings-replacement-search-url').value=replacementSearchTemplate;
   settingsUpdateRenderedLinks();libRenderAlbumQueue();
+  $('settings-error').hidden=true;$('settings-error-message').textContent='';
   saved=true;toast('Settings saved');$('settings-dialog').close();
  }catch(error){$('settings-error-message').textContent=error.message;$('settings-error').hidden=false;if(!$('settings-dialog').open)toast(error.message)}
  finally{if(timeoutId!==null)clearTimeout(timeoutId);button.disabled=false;settingsSavePending=false;resolveSettingsSave();settingsSaveInFlight=null}
